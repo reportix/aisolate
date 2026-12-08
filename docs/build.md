@@ -81,8 +81,8 @@ case; an account without an e-mail is no tester, and neither is a program asking
 **Try it** opens the sample chat on your draft, where you sign in as the person you are. If your admin runs two identity
 providers, one for the AIsolate UI and one for the people who ask airlocks, you need an account at the second with the
 same e-mail and a role the airlock lists, or your own draft refuses you. The rules give you what any version would give
-you. To see how the draft answers another role, name a tester who holds that role. When the AIsolate UI was built
-without the chat's address, the row offers **Copy endpoint** instead, and you ask the endpoint from any chat that signs
+you. To see how the draft answers another role, name a tester who holds that role. When the AIsolate UI has no chat address (neither `platform.frontend.chatUrl` nor `platform.chat.enabled`,
+[Configuration](configuration.md#clients)), the row offers **Copy endpoint** instead, and you ask the endpoint from any chat that signs
 in. Once you have asked a question, a chat keeps the version it talks to: when your draft stops running, or you are no
 longer one of its testers, the sample chat says so and answers nothing until you choose another version; before the
 first question it moves to the airlock's newest version instead, and only the version shown beside the airlock's name

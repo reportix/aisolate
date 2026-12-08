@@ -175,5 +175,6 @@ aisolate-cli-installer.pkg aisolate-cli-installer.pkg.sha256`. The CLI guide lin
 
 `./gradlew :apps:controller:syncCrds` writes the CRDs into `crds/` from the controller's resource classes; a
 change to those classes commits the regenerated files with it. The chart is released on its own, with a version
-of its own, in [`aisolate-chart`](https://github.com/reportix/aisolate-chart): its pin script sets the chart's
-`appVersion` and the image digests of a release `X.Y.Z` and copies `crds/` from that tag.
+of its own, in [`aisolate-chart`](https://github.com/reportix/aisolate-chart): its `scripts/sync-app.sh` sets the chart's
+`appVersion` and copies `crds/` from the tag of a release `X.Y.Z`, and the pipeline's `release-deploy` and
+`chart-prepare-release` pin the images by tag (`digest` stays the installer's choice and wins).

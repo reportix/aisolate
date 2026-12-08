@@ -383,32 +383,33 @@ whole number of at least 1: the chart refuses to render anything else.
 | `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
 
 Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods
-builders start. The AIsolate UI's **Try it** opens the chart's sample chat when `platform.chat.enabled` is set, or the address in
-`platform.frontend.chatUrl` ([Configuration](configuration.md#clients)); without either a row offers the endpoint to copy.
+builders start. The AIsolate UI's **Try it** opens the sample chat at `platform.frontend.chatUrl`, else the chart's chat when `platform.chat.enabled` is set, when `platform.frontend.chatUrl` is not set (that value wins) ([Configuration](configuration.md#clients)); without either a row offers the endpoint to copy.
 
 ## Upgrade
 
-**The AIsolate UI and the chat read their addresses from the pod.** Before this release their addresses were build
-arguments, baked into images each install built itself. Two cases:
+**The AIsolate UI and the chat read their addresses from the pod.** Up to 0.1.58 their addresses were build
+arguments, baked into images each install built itself. Each build argument now has a home in the chart's values:
 
-- **You keep building your own images.** Nothing breaks under the new chart: an image built from 0.1.58 or older
-  ignores the new variables and keeps what it was built with. An image built from the new source ignores build
-  arguments and takes the chart's values; a pod without the new variables does not start, and its log names the
-  variable and the build argument it replaces.
-- **You move onto the published images.** Drop `platform.frontend.image` and `platform.chat.image` from your values,
-  so the chart's pins apply, and move each build argument that the chart does not derive to its value:
+| Build argument | Now |
+|---|---|
+| `NEXT_PUBLIC_TRACE_URL` | `platform.frontend.traceUrl` |
+| `NEXT_PUBLIC_OIDC_CLIENT_ID`, when not `aisolate-ui` | `platform.frontend.oidcClientId` |
+| `NEXT_PUBLIC_CHAT_URL`, for a chat outside the chart | `platform.frontend.chatUrl` |
+| `NEXT_PUBLIC_AISOLATE_DOCS_URL`, `NEXT_PUBLIC_AISOLATE_SOURCE_URL` | `platform.frontend.docsUrl`, `platform.frontend.sourceUrl` |
+| `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` | `platform.chat.airlockId` |
 
-  | Build argument | Now |
-  |---|---|
-  | `NEXT_PUBLIC_TRACE_URL` | `platform.frontend.traceUrl` |
-  | `NEXT_PUBLIC_OIDC_CLIENT_ID`, when not `aisolate-ui` | `platform.frontend.oidcClientId` |
-  | `NEXT_PUBLIC_CHAT_URL`, for a chat outside the chart | `platform.frontend.chatUrl` |
-  | `NEXT_PUBLIC_AISOLATE_DOCS_URL`, `NEXT_PUBLIC_AISOLATE_SOURCE_URL` | `platform.frontend.docsUrl`, `platform.frontend.sourceUrl` |
-  | `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` | `platform.chat.airlockId` |
+The backend's address (`NEXT_PUBLIC_AISOLATE_URL` of the UI) and the operators' provider (`NEXT_PUBLIC_OIDC_AUTHORITY`)
+come from the hosts the chart serves and trusts: check that they are the ones the old image was built with. The chat's
+release address comes from `platform.ingress.publicUrl`. Two cases:
 
-  The backend's address (`NEXT_PUBLIC_AISOLATE_URL` of the UI) and the operators' provider
-  (`NEXT_PUBLIC_OIDC_AUTHORITY`) come from the hosts: check that they are the ones the old image was built with.
-  The chat's release address comes from `platform.ingress.publicUrl`.
+- **You keep building your own images.** An image built from 0.1.58 or older ignores the new variables and keeps what
+  it was built with, so it works under the chart release that pins 0.1.59 as it did. An image built from the new
+  source ignores every build argument and takes the chart's values: a client id other than `aisolate-ui`, a trace
+  link, a chat elsewhere, docs and source links and a preselected airlock are lost until you move them to the values
+  of the table. A pod without the new variables does not start, and its log names the variable and the build
+  argument it replaces.
+- **You move onto the published images.** Drop `platform.frontend.image` and `platform.chat.image` from your values:
+  the chart's overrides win over its pins, so only then do the pins apply. Move each build argument of the table.
 
 Without the chart (`docker run`), set the variables of [Configuration](configuration.md#clients).
 

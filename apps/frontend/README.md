@@ -17,8 +17,7 @@ Environment (`apps/frontend/.env.local`, read by the server when it starts; `.en
 `AISOLATE_UI_TRACE_URL`, `AISOLATE_UI_CHAT_URL`, and for the Help menu's Documentation and Source links `AISOLATE_UI_DOCS_URL`
 (default the docs on aisolate.ai) and `AISOLATE_UI_SOURCE_URL` (AGPL-3.0 section 13; default the GitHub repository).
 `AISOLATE_UI_ALLOW_HTTP=true` admits the compose stack's `http://localhost` hosts. Every variable, its rule and the
-chart value that sets it: [Configuration](../../docs/configuration.md#clients). The image builds from the repository
-root, with no build argument: `docker build -f apps/frontend/Dockerfile .`. Sign-in is
+chart value that sets it: [Configuration](../../docs/configuration.md#clients). Sign-in is
 AIsolate's own identity provider (the operators': locally the realm `aisolate`, not the organisation's `acme`, whose
 users ask the airlocks); the realm role `aisolate-admin` may do everything, and each space names its
 developers (its airlocks) and roles (who only ask), which the space's `caller_role` tells the pages.

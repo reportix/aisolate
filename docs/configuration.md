@@ -384,22 +384,22 @@ public addresses and a public client id: the browser would receive them either w
 
 | Image | Variable | Required | Default | Chart value |
 |---|---|---|---|---|
-| UI | `AISOLATE_UI_BACKEND_URL` | yes | | none: `<scheme>://<platform.backend.host>` |
+| UI | `AISOLATE_UI_BACKEND_URL` (the backend's address) | yes | | none: `<scheme>://<platform.backend.host>` |
 | UI | `AISOLATE_UI_OIDC_AUTHORITY` (the operators' provider: demo realm `aisolate`) | yes | | none: the issuer the backend trusts for operators |
-| UI | `AISOLATE_UI_OIDC_CLIENT_ID` | no | `aisolate-ui` | `platform.frontend.oidcClientId` |
+| UI | `AISOLATE_UI_OIDC_CLIENT_ID` (the UI's client at that provider) | no | `aisolate-ui` | `platform.frontend.oidcClientId` |
 | UI | `AISOLATE_UI_TRACE_URL` (a trace viewer, with `{trace_id}`, for an audit event's View trace) | no | none: no View trace link | `platform.frontend.traceUrl` |
 | UI | `AISOLATE_UI_CHAT_URL` (the sample chat's address, where a built version's **Try it** opens: the chat reads `?airlock=` and `?version=` from it) | no | none: a built version's row offers Copy endpoint | `platform.frontend.chatUrl`, else `<scheme>://<platform.chat.host>` when `platform.chat.enabled` |
 | UI | `AISOLATE_UI_DOCS_URL` (the Help menu's Documentation) | no | `https://aisolate.ai/docs` | `platform.frontend.docsUrl` |
 | UI | `AISOLATE_UI_SOURCE_URL` (the Help menu's Source) | no | `https://github.com/reportix/aisolate` | `platform.frontend.sourceUrl` |
-| UI | `AISOLATE_UI_ALLOW_HTTP` | no | `false` | `"true"` when `platform.ingress.publicUrl` is `http://` |
+| UI | `AISOLATE_UI_ALLOW_HTTP` (admit `http:` addresses) | no | `false` | `"true"` when `platform.ingress.publicUrl` is `http://` |
 | chat | `AISOLATE_CHAT_RELEASE_URL` (the release host, whose ingress serves the airlocks) | yes | | none: `platform.ingress.publicUrl` |
 | chat | `AISOLATE_CHAT_AIRLOCK_ID` (an airlock to preselect) | no | none: the person picks one | `platform.chat.airlockId` |
-| chat | `AISOLATE_CHAT_ALLOW_HTTP` | no | `false` | `"true"` when `platform.ingress.publicUrl` is `http://` |
+| chat | `AISOLATE_CHAT_ALLOW_HTTP` (admit `http:` addresses) | no | `false` | `"true"` when `platform.ingress.publicUrl` is `http://` |
 
-The chat discovers the identity provider from the release host; it is not configured
-([`apps/chat`](../apps/chat/README.md), [`apps/frontend`](../apps/frontend/README.md)). The chart renders the
-backend's address, the authority and the release address from the hosts it already serves, so each has no value of
-its own; the chart's README lists every value. The Source link points at the fork's source when a fork sets
+A blank variable counts as unset. The chat discovers the identity provider from the release host; it is not configured
+([`apps/chat`](../apps/chat/README.md)); the UI's page is [`apps/frontend`](../apps/frontend/README.md). The chart renders the backend's address, the authority and the release
+address from what it already serves or trusts (the hosts, and the issuer from `platform.identity.operators.issuerUri`,
+else the shared provider's), so each has no value of its own; the chart's README lists every value. The Source link points at the fork's source when a fork sets
 `AISOLATE_UI_SOURCE_URL` or changes its default in the code (AGPL-3.0 section 13).
 
 The rules, for every address:
@@ -417,5 +417,5 @@ The rules, for every address:
 A missing required variable or a malformed one stops the pod at start. The log names the variable and the rule,
 never the value: `AIsolate: AISOLATE_UI_BACKEND_URL is not set (it replaces the build argument NEXT_PUBLIC_AISOLATE_URL)`.
 A value that is set is meant: an optional one that is malformed stops the pod too, and nothing is dropped in silence.
-In local development the variables are in `.env.local` of the image's directory ([`apps/frontend`](../apps/frontend/README.md),
+In local development the variables are in `.env.local` of its source directory ([`apps/frontend`](../apps/frontend/README.md),
 [`apps/chat`](../apps/chat/README.md)).
