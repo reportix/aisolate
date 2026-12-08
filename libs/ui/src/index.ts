@@ -6,6 +6,7 @@ export * from "./components/icons";
 export { Ledger, Stat } from "./components/Ledger";
 export { Muted } from "./components/Muted";
 export { FigureMark, GroundedAnswer, QuoteMark, TableMark } from "./components/Provenance";
+export { GateView, RuntimeConfigGate } from "./components/RuntimeConfigGate";
 export { Section } from "./components/Section";
 export { Skeleton, TableSkeleton } from "./components/Skeleton";
 export { EmptyRow, Table, Td, Th, Tr, rowLinkClass, tableFrame } from "./components/Table";
@@ -26,3 +27,4 @@ export {
 } from "./lib/http";
 export { displayName, rolesFromClaims, userManagerSettings } from "./lib/oidc";
 export * from "./lib/provenance";
+export { createRuntimeConfig, type RuntimeConfig } from "./lib/runtimeConfig";

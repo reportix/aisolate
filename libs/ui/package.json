@@ -4,7 +4,8 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./runtime-config": "./src/runtime-config.ts"
   },
   "scripts": {
     "lint": "eslint && tsc --noEmit",
