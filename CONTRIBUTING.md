@@ -72,7 +72,9 @@ part of `check` and `build`, runs the Python modules' tests and the Python templ
 gets a test that fails when it breaks; a fix without such a test is not finished. CI (`.gitlab-ci.yml`) runs
 `check` (Spotless; lint, format, unit tests, build and `npm audit` of the web workspace), `test`
 (`./gradlew test` with Docker-in-Docker; `./gradlew pythonTest` with uv) and a version gate (every merge request
-bumps `version=` in `gradle.properties`) on every pipeline, and `package` (`cli-windows-installer`, the Windows
+bumps `version=` in `gradle.properties`) on every pipeline, `web-images` (the AIsolate UI's and the chat's images,
+built and pushed nowhere, since publishing builds all nine before it pushes any) in a branch's pipeline that changes
+what goes into them, and `package` (`cli-windows-installer`, the Windows
 CLI's installer built from source on the Windows runner) on every tag, by hand on a branch
 (`cli-windows-installer-manual`). Every merge to `main` publishes the images as `<version>-<sha10>` to the internal
 registry through the fleet's release component, and the fleet's vulnerability scan runs on `main`; a tag `X.Y.Z`
