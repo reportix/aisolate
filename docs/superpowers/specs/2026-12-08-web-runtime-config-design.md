@@ -1,7 +1,8 @@
 # The web images take their addresses at start: design
 
 - **Date:** 2026-12-08
-- **Status:** designed on 2026-12-08; awaits review; not yet built
+- **Status:** approved by Federico Cavalieri on 2026-12-08, the chart's merge request merging first; built by
+  [the plan](../plans/2026-12-08-web-runtime-config.md)
 - **Related:** [Configuration, Clients](../../configuration.md#clients); [Install, Install the chart](../../install.md#install-the-chart);
   the chart `aisolate/charts/aisolate` (`chart/templates/_helpers.tpl`, `aisolate.web`); handoff H75 (the demo's Try it)
 
@@ -56,7 +57,7 @@ costs supply-chain safety instead: installs run images nobody scanned.
 Both images, the same shape:
 
 - `src/lib/config.ts` (server only): `readConfig(env)`, a pure function from an environment to the values, applying §3's
-  rules and throwing an error that names the variable. Its result is computed once per process.
+  rules and throwing an error that names the variable. It reads the environment on each call: a few URL parses.
 - `src/instrumentation.ts`: `register()` calls it on the Node runtime; on an error it logs and exits 1.
 - `src/app/api/config/route.ts`: `GET()` answers `readConfig(process.env)` as JSON with `Cache-Control: no-store`.
 - A client gate at the root layout (`RuntimeConfigGate`, shared in `libs/ui`): fetches `/api/config` once (one
