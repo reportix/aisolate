@@ -27,3 +27,4 @@ Demo operators: `jasmine` (a developer once an admin lists her e-mail as a devel
 Shared look and helpers come from `../../libs/ui` (`@aisolate/ui`): the design tokens are in its `theme.css`. The words
 the UI keeps to: Roles and Developers (never Members or Users), Models (never LLMs), Data sources, Versions
 (a version, never an AirlockVersion), Overview, Graph, Details, Tools. Gates, from the repository root: `npm run lint && npm run format && npm test && npm run build`.
+The image builds from the repository root: `docker build -f apps/frontend/Dockerfile .`, with no build argument.
