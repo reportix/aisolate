@@ -32,9 +32,9 @@ describe("readChatConfig", () => {
   });
 
   it.each([
-    ["absent", {}],
-    ["empty", { AISOLATE_CHAT_AIRLOCK_ID: "" }],
-  ])("givenNoAirlock_whenRead_thenNull_%s", (_, airlock) => {
+    ["Absent", {}],
+    ["Empty", { AISOLATE_CHAT_AIRLOCK_ID: "" }],
+  ])("givenNoAirlock%s_whenRead_thenNull", (_, airlock) => {
     // Arrange
     const env = { AISOLATE_CHAT_RELEASE_URL: RELEASE_URL, ...airlock };
 
@@ -59,22 +59,24 @@ describe("readChatConfig", () => {
     );
   });
 
-  it.each(["Acme", "a", "acme_hr", "acme-hr-"])(
-    "givenAMalformedAirlockId_whenRead_thenRefused_%s",
-    (airlockId) => {
-      // Arrange
-      const env = { AISOLATE_CHAT_RELEASE_URL: RELEASE_URL, AISOLATE_CHAT_AIRLOCK_ID: airlockId };
+  it.each([
+    ["WithACapital", "Acme"],
+    ["OfOneCharacter", "a"],
+    ["WithAnUnderscore", "acme_hr"],
+    ["EndingInAHyphen", "acme-hr-"],
+  ])("givenAnAirlockId%s_whenRead_thenRefused", (_, airlockId) => {
+    // Arrange
+    const env = { AISOLATE_CHAT_RELEASE_URL: RELEASE_URL, AISOLATE_CHAT_AIRLOCK_ID: airlockId };
 
-      // Act
-      const error = refusal(() => readChatConfig(env));
+    // Act
+    const error = refusal(() => readChatConfig(env));
 
-      // Assert
-      expect(error).toBeInstanceOf(ConfigError);
-      expect(error.message).toBe(
-        "AISOLATE_CHAT_AIRLOCK_ID must be an airlock id: a-z, 0-9 and -, starting with a letter, 2 to 41 characters",
-      );
-    },
-  );
+    // Assert
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(error.message).toBe(
+      "AISOLATE_CHAT_AIRLOCK_ID must be an airlock id: a-z, 0-9 and -, starting with a letter, 2 to 41 characters",
+    );
+  });
 });
 
 describe("parseChatConfig", () => {
@@ -90,11 +92,11 @@ describe("parseChatConfig", () => {
   });
 
   it.each([
-    ["null", null],
-    ["an empty object", {}],
-    ["a number for the address", { ...ANSWER, releaseUrl: 1 }],
-    ["the airlock missing", { ...ANSWER, airlockId: undefined }],
-  ])("givenAMalformedAnswer_whenParsed_thenRefused_%s", (_, answer) => {
+    ["Null", null],
+    ["AnEmptyObject", {}],
+    ["ANumberForTheAddress", { ...ANSWER, releaseUrl: 1 }],
+    ["TheAirlockMissing", { ...ANSWER, airlockId: undefined }],
+  ])("given%s_whenParsed_thenRefused", (_, answer) => {
     // Arrange / Act
     const error = refusal(() => parseChatConfig(answer));
 

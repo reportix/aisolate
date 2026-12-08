@@ -32,7 +32,7 @@ describe("settings", () => {
   beforeEach(() => runtime.set({ releaseUrl: "http://localhost:8080", airlockId: "acme-hr" }));
   afterEach(() => runtime.set(undefined));
 
-  it("givenNothingStored_whenLoaded_thenTheEnvironmentDefaults", () => {
+  it("givenNothingStored_whenLoaded_thenTheInstallsDefaults", () => {
     // Arrange
     const storage = memoryStorage();
     // Act
