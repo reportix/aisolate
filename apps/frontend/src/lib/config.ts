@@ -29,7 +29,9 @@ export function readUiConfig(env: Env): UiConfig {
     traceUrl: read.url("AISOLATE_UI_TRACE_URL", { placeholder: "{trace_id}" }),
     chatUrl: read.url("AISOLATE_UI_CHAT_URL", { base: true }),
     docsUrl: read.url("AISOLATE_UI_DOCS_URL") ?? "https://aisolate.ai/docs",
-    sourceUrl: read.url("AISOLATE_UI_SOURCE_URL") ?? "https://github.com/reportix/aisolate",
+    // A base: the lending help joins the path of its page to it.
+    sourceUrl:
+      read.url("AISOLATE_UI_SOURCE_URL", { base: true }) ?? "https://github.com/reportix/aisolate",
   };
 }
 

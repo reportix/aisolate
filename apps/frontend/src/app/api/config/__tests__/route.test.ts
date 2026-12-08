@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readUiConfig } from "@/lib/config";
 import { GET } from "../route";
@@ -20,6 +21,7 @@ describe("GET /api/config", () => {
     vi.stubEnv("AISOLATE_UI_BACKEND_URL", "https://api.example.com");
     vi.stubEnv("AISOLATE_UI_OIDC_AUTHORITY", "https://id.example.com/realms/aisolate");
     vi.stubEnv("AISOLATE_UI_CHAT_URL", "https://chat.example.com");
+    vi.mocked(connection).mockClear();
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -41,7 +43,8 @@ describe("GET /api/config", () => {
     // Arrange / Act
     const res = await GET();
 
-    // Assert
+    // Assert: connection() is what keeps the answer from being prerendered at build
     expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(connection).toHaveBeenCalledOnce();
   });
 });

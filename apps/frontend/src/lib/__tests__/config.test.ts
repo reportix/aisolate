@@ -83,9 +83,9 @@ describe("readUiConfig", () => {
   });
 
   it.each([
-    ["AISOLATE_UI_BACKEND_URL", "NEXT_PUBLIC_AISOLATE_URL"],
-    ["AISOLATE_UI_OIDC_AUTHORITY", "NEXT_PUBLIC_OIDC_AUTHORITY"],
-  ])("givenARequiredVariableMissing_whenRead_thenItsBuildArgumentIsNamed_%s", (variable, arg) => {
+    ["TheBackendUrl", "AISOLATE_UI_BACKEND_URL", "NEXT_PUBLIC_AISOLATE_URL"],
+    ["TheOidcAuthority", "AISOLATE_UI_OIDC_AUTHORITY", "NEXT_PUBLIC_OIDC_AUTHORITY"],
+  ])("given%sMissing_whenRead_thenItsBuildArgumentIsNamed", (_, variable, arg) => {
     // Arrange
     const env: Record<string, string> = { ...REQUIRED };
     delete env[variable];
@@ -96,6 +96,29 @@ describe("readUiConfig", () => {
     // Assert
     expect(error).toBeInstanceOf(ConfigError);
     expect(error.message).toBe(`${variable} is not set (it replaces the build argument ${arg})`);
+  });
+
+  it("givenASourceUrlWithAQuery_whenRead_thenRefused", () => {
+    // Arrange: the lending help joins a path to the source address, which a query would break
+    const env = { ...REQUIRED, AISOLATE_UI_SOURCE_URL: "https://git.example.com/aisolate?tab=x" };
+
+    // Act
+    const error = refusal(() => readUiConfig(env));
+
+    // Assert
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(error.message).toBe("AISOLATE_UI_SOURCE_URL must not carry a query or a fragment");
+  });
+
+  it("givenASourceUrlWithATrailingSlash_whenRead_thenTrimmed", () => {
+    // Arrange
+    const env = { ...REQUIRED, AISOLATE_UI_SOURCE_URL: "https://git.example.com/fork/" };
+
+    // Act
+    const config = readUiConfig(env);
+
+    // Assert
+    expect(config.sourceUrl).toBe("https://git.example.com/fork");
   });
 });
 
@@ -112,11 +135,11 @@ describe("parseUiConfig", () => {
   });
 
   it.each([
-    ["null", null],
-    ["an empty object", {}],
-    ["a number for an address", { ...DEFAULTS, backendUrl: 1 }],
-    ["an optional address missing", { ...DEFAULTS, traceUrl: undefined }],
-  ])("givenAMalformedAnswer_whenParsed_thenRefused_%s", (_, answer) => {
+    ["Null", null],
+    ["AnEmptyObject", {}],
+    ["ANumberForAnAddress", { ...DEFAULTS, backendUrl: 1 }],
+    ["AnOptionalAddressMissing", { ...DEFAULTS, traceUrl: undefined }],
+  ])("given%s_whenParsed_thenRefused", (_, answer) => {
     // Arrange / Act
     const error = refusal(() => parseUiConfig(answer));
 
