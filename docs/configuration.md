@@ -406,11 +406,14 @@ The rules, for every address:
 
 - It is a URL with a host, without a user or a password.
 - Its scheme is `https:`. `http:` is accepted only when the image's `AISOLATE_UI_ALLOW_HTTP` or
-  `AISOLATE_CHAT_ALLOW_HTTP` is `true`, as for the compose stack's `http://localhost` hosts. The rule also keeps
-  `javascript:` out of the Help menu's links.
+  `AISOLATE_CHAT_ALLOW_HTTP` is `true`, as for the compose stack's `http://localhost` hosts. The chart sets the flags on
+  an `http://` release alone, so on an `https://` release every address must be `https:`, the trace, chat, docs and
+  source links included, and the chart refuses to render an `http://` one. The rule also keeps `javascript:` out of the
+  Help menu's links.
 - The addresses the code joins paths to (the backend, the authority, the chat, the source and the release) carry no
   query and no fragment, and lose a trailing `/`.
-- The trace URL contains `{trace_id}` and is a valid URL with it replaced.
+- The trace URL contains `{trace_id}` and is a valid URL with it replaced; parsed, it still holds the id (a `/..` after
+  `{trace_id}` would drop it).
 - The airlock id is an airlock's id: `a-z`, `0-9` and `-`, starting with a letter, 2 to 41 characters.
 - A flag is `true` or `false`.
 

@@ -19,6 +19,7 @@ tests start the same images through Testcontainers.
 ```bash
 docker compose -f docker/compose.yaml up -d
 AISOLATE_DB_PASSWORD=aisolate ./gradlew :apps:backend:bootRun # :8080, runs the migrations
+for d in apps/frontend apps/chat; do cp -n "$d/.env.example" "$d/.env.local"; done # once: each server stops at start without its variables
 npm ci && npm run dev -w apps/frontend     # :3001
 npm run dev -w apps/chat                   # :3000
 ```

@@ -400,16 +400,21 @@ arguments, baked into images each install built itself. Each build argument now 
 
 The backend's address (`NEXT_PUBLIC_AISOLATE_URL` of the UI) and the operators' provider (`NEXT_PUBLIC_OIDC_AUTHORITY`)
 come from the hosts the chart serves and trusts: check that they are the ones the old image was built with. The chat's
-release address comes from `platform.ingress.publicUrl`. Two cases:
+release address comes from `platform.ingress.publicUrl`. On an `https://` release every address must be `https:`, the
+links of the table included: the UI refuses an `http:` one at start, so the chart refuses to render an `http://`
+`traceUrl`, `chatUrl`, `docsUrl` or `sourceUrl` there. Two cases:
 
 - **You keep building your own images.** An image built from 0.1.58 or older ignores the new variables and keeps what
   it was built with, so it works under the chart release that pins 0.1.59 as it did. An image built from the new
   source ignores every build argument and takes the chart's values: a client id other than `aisolate-ui`, a trace
   link, a chat elsewhere, docs and source links and a preselected airlock are lost until you move them to the values
   of the table. A pod without the new variables does not start, and its log names the variable and the build
-  argument it replaces.
+  argument it replaces. The UI's and the chat's `registry` was empty and is now `docker-public.sonatype.reportix.com`:
+  if you left it empty and named your registry in `repository`, or load your images locally, set `registry: ""` or
+  name your registry in `registry`.
 - **You move onto the published images.** Drop `platform.frontend.image` and `platform.chat.image` from your values:
-  the chart's overrides win over its pins, so only then do the pins apply. Move each build argument of the table.
+  the installer's own image values win over the chart's pins, so only then do the pins apply. Move each build argument
+  of the table.
 
 Without the chart (`docker run`), set the variables of [Configuration](configuration.md#clients).
 
