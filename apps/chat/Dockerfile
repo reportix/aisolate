@@ -1,5 +1,7 @@
 # The AIsolate chat, a demo AIsolate client; the chart installs it as platform.chat (headless or not).
-# Build context is the repository root (the npm workspace). NEXT_PUBLIC_* are inlined at build time.
+# Build context is the repository root (the npm workspace). The image is the same for every install:
+# its server reads the install's addresses from the pod's environment at start (AISOLATE_CHAT_*,
+# docs/configuration.md#clients); a build argument changes nothing.
 FROM node:26-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -8,11 +10,7 @@ COPY apps/chat/package.json apps/chat/
 RUN npm ci
 COPY libs/ui libs/ui
 COPY apps/chat apps/chat
-ARG NEXT_PUBLIC_AISOLATE_URL
-ARG NEXT_PUBLIC_AISOLATE_AIRLOCK_ID=
-ENV NEXT_PUBLIC_AISOLATE_URL=$NEXT_PUBLIC_AISOLATE_URL \
-    NEXT_PUBLIC_AISOLATE_AIRLOCK_ID=$NEXT_PUBLIC_AISOLATE_AIRLOCK_ID \
-    NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w apps/chat
 
 FROM node:26-alpine

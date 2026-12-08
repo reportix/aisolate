@@ -1,7 +1,7 @@
 # Reportix's release component scans main for vulnerabilities and publishes the runtime images: to docker-internal
 # on every merge, to docker-public, which anyone can pull, on a tag X.Y.Z. Every merge request bumps `version` in
-# gradle.properties. After every merge, release-deploy pins the seven published images in the chart
-# (aisolate/charts/aisolate, its bot branch next, auto-merged to main); a release is promoted there by hand. The UI and the chat bake their deployment's URLs at build time, so deployments build them.
+# gradle.properties. After every merge, release-deploy pins the nine published images in the chart
+# (aisolate/charts/aisolate, its bot branch next, auto-merged to main); a release is promoted there by hand.
 # A tag's pipeline also builds the Windows CLI installer on the Windows runner (cli-windows-installer), the Linux CLI
 # archive on the Linux runners (cli-linux-archive) and creates
 # the tag's GitLab Release with it attached (gitlab-release); the macOS installer is a maintainer's (docs/release.md).
@@ -20,6 +20,8 @@ include:
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/airlock-python
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/tool-server-python
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/keycloak
+        docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/ui
+        docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/chat
       version_gate: increase
       # Opt-in deploys: release-deploy (automatic, main, after publish-internal) pins every image
       # listed in image_names, so that list must name exactly the images the chart should pin.
@@ -56,6 +58,7 @@ web-check:
     - npm run format
     - npm test
     - npm run build
+    - node scripts/web-config-check.mjs
     - npm audit --audit-level=high
 
 # Integration tests start Keycloak and PostgreSQL through Testcontainers on the runner's own dind sidecar
