@@ -254,7 +254,8 @@
               ]
             },
             "about": {
-              "subject": "Executive"
+              "subject": "Executive",
+              "concept": "salary and bonus"
             }
           },
           {
@@ -616,6 +617,66 @@
         "f1": "mismatch"
       },
       "reason": "budget_eur, not personnel cost"
+    },
+    {
+      "error": "wrong_concept",
+      "name": "a department's total called its personnel cost, which no column holds",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1} against a personnel budget of {f2}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive",
+              "concept": "personnel cost"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r4",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch",
+        "f2": "sourced"
+      },
+      "reason": "bonus_eur, not personnel cost"
     },
     {
       "error": "fabricated",
