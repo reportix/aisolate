@@ -7,7 +7,9 @@ import {
   readReview,
   reviewStep,
 } from "../review";
+import { runtime } from "../env";
 import { builtOf } from "./airlock.fixture";
+import { testConfig } from "./config.fixture";
 
 // The sign-in needs a browser; nothing here signs in.
 vi.mock("../auth", () => ({ forgetAndLogin: vi.fn(async () => {}) }));
@@ -21,10 +23,10 @@ const SAVED_SINCE = new ApiError(409, "Saved by someone else", [
 /** nora's request, as the review page read it. */
 const SHOWN = builtOf({ state: "awaiting_approval", updated_at: "2026-12-02T10:15:00.123456Z" });
 
-beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+  runtime.set(undefined);
 });
 
 describe("approveAsRead", () => {

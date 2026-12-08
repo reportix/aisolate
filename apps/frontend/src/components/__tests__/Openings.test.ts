@@ -2,8 +2,10 @@ import { createElement, type ComponentProps, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
+import { testConfig } from "@/lib/__tests__/config.fixture";
 import { approved, requested } from "@/lib/__tests__/openings.fixture";
 import type { AuditSummary } from "@/lib/audit";
+import { runtime } from "@/lib/env";
 import type { Opening, OpeningEventBody, OpeningRecordEntry, OpeningsChain } from "@/lib/openings";
 import { AuditTable } from "../AuditTable";
 import { OpeningRequestForm, requestFromAddress } from "../OpeningForm";
@@ -499,10 +501,10 @@ describe("a refused read of the lines says the key service's wait as the event p
       headers: { "Content-Type": "application/problem+json" },
     });
 
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it.each<[string, () => Promise<unknown>]>([

@@ -18,7 +18,9 @@ import {
   summary,
 } from "@/lib/__tests__/audit.fixture";
 import { spaceOf } from "@/lib/__tests__/airlock.fixture";
+import { testConfig } from "@/lib/__tests__/config.fixture";
 import type { AuditDetail, AuditLine } from "@/lib/audit";
+import { runtime } from "@/lib/env";
 import { mayRequestFor } from "@/lib/roles";
 import type { Space } from "@/lib/types";
 import {
@@ -246,10 +248,10 @@ describe("an event waiting for the key service shows nothing of its text", () =>
     return fetch;
   }
 
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenTheKeyServiceCannotServe_whenTheEventIsReadWithinItsOpening_thenTheBannerOverTheSealedLine", async () => {

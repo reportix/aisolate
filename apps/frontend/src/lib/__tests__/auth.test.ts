@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { login, logout, onSignInUnreachable, reauthenticate, returnTo } from "../auth";
+import { runtime } from "../env";
+import { testConfig } from "./config.fixture";
 
 const signin = vi.hoisted(() => vi.fn());
 
@@ -34,12 +36,13 @@ describe("returnTo", () => {
 describe("onSignInUnreachable", () => {
   beforeEach(() => {
     vi.stubGlobal("window", { location: { origin: "http://ui.test", pathname: "/", search: "" } });
-    vi.stubEnv("NEXT_PUBLIC_OIDC_AUTHORITY", "http://idp.test/realms/aisolate");
-    vi.stubEnv("NEXT_PUBLIC_OIDC_CLIENT_ID", "aisolate-ui");
+    runtime.set(
+      testConfig({ oidcAuthority: "http://idp.test/realms/aisolate", oidcClientId: "aisolate-ui" }),
+    );
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it.each([
@@ -64,13 +67,14 @@ describe("reauthenticate", () => {
     vi.stubGlobal("window", {
       location: { origin: "http://ui.test", pathname: "/llms/gpt", search: "?x=1" },
     });
-    vi.stubEnv("NEXT_PUBLIC_OIDC_AUTHORITY", "http://idp.test/realms/aisolate");
-    vi.stubEnv("NEXT_PUBLIC_OIDC_CLIENT_ID", "aisolate-ui");
+    runtime.set(
+      testConfig({ oidcAuthority: "http://idp.test/realms/aisolate", oidcClientId: "aisolate-ui" }),
+    );
     signin.mockClear();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenAStaleLogin_whenReauthenticate_thenSigninRedirectCarriesPromptLoginAndMaxAge300", async () => {

@@ -15,7 +15,6 @@ export { Tile } from "./components/Tile";
 export { UserMenu } from "./components/UserMenu";
 export { useStoredToggle } from "./hooks";
 export { cx } from "./cx";
-export { required } from "./lib/env";
 export {
   ApiError,
   Unauthorized,

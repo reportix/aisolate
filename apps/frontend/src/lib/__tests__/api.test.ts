@@ -23,6 +23,8 @@ import type {
   VersionInput,
 } from "../types";
 import { emptyVersionForm } from "../version";
+import { runtime } from "../env";
+import { testConfig } from "./config.fixture";
 import { approved } from "./openings.fixture";
 
 // The sign-in itself needs a browser; only whether a 401 starts it matters here.
@@ -100,10 +102,10 @@ function stubFetch(response: () => Response = () => Response.json({})) {
   return () => fetch.mock.calls[0] as unknown as [string, RequestInit];
 }
 
-beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+  runtime.set(undefined);
 });
 
 describe("call", () => {

@@ -1,30 +1,33 @@
-import { required } from "@aisolate/ui";
+import { createRuntimeConfig, type RuntimeConfig } from "@aisolate/ui";
+import { parseUiConfig, type UiConfig } from "./config";
 
-// Literal process.env.NEXT_PUBLIC_* member access is required: Next inlines these at build time.
+/** The values of this install's server, filled by ConfigGate before any page reads them. */
+export const runtime: RuntimeConfig<UiConfig> = createRuntimeConfig(parseUiConfig);
+
 export const env = {
-  get aisolateUrl() {
-    return required("NEXT_PUBLIC_AISOLATE_URL", process.env.NEXT_PUBLIC_AISOLATE_URL);
+  get aisolateUrl(): string {
+    return runtime.get().backendUrl;
   },
-  get oidcAuthority() {
-    return required("NEXT_PUBLIC_OIDC_AUTHORITY", process.env.NEXT_PUBLIC_OIDC_AUTHORITY);
+  get oidcAuthority(): string {
+    return runtime.get().oidcAuthority;
   },
   /** Optional: a trace viewer's address with `{trace_id}` in it, for an audit event's View trace. */
-  get traceUrl() {
-    return process.env.NEXT_PUBLIC_TRACE_URL || undefined;
+  get traceUrl(): string | undefined {
+    return runtime.get().traceUrl ?? undefined;
   },
   /** Optional: the sample chat's address, where a built version's Try it opens. */
-  get chatUrl() {
-    return process.env.NEXT_PUBLIC_CHAT_URL || undefined;
+  get chatUrl(): string | undefined {
+    return runtime.get().chatUrl ?? undefined;
   },
-  /** The Help menu's Documentation: the docs on the AIsolate website. */
-  get docsUrl() {
-    return process.env.NEXT_PUBLIC_AISOLATE_DOCS_URL || "https://aisolate.ai/docs";
+  /** The Help menu's Documentation: the docs on the AIsolate website unless the install sets its own. */
+  get docsUrl(): string {
+    return runtime.get().docsUrl;
   },
-  /** The Help menu's Source: where this AIsolate's source lives (AGPL section 13); a fork's build points it at the fork. */
-  get sourceUrl() {
-    return process.env.NEXT_PUBLIC_AISOLATE_SOURCE_URL || "https://github.com/reportix/aisolate";
+  /** The Help menu's Source: where this AIsolate's source lives (AGPL section 13). */
+  get sourceUrl(): string {
+    return runtime.get().sourceUrl;
   },
-  get oidcClientId() {
-    return required("NEXT_PUBLIC_OIDC_CLIENT_ID", process.env.NEXT_PUBLIC_OIDC_CLIENT_ID);
+  get oidcClientId(): string {
+    return runtime.get().oidcClientId;
   },
 };
