@@ -1,10 +1,11 @@
-import { env } from "@/lib/env";
+import { ConfigError } from "@aisolate/ui/runtime-config";
+import { readChatConfig } from "@/lib/config";
 import { trimSlash } from "@/ui";
 import { NextResponse } from "next/server";
 
 // Browsers cannot register anonymously at the identity provider (Keycloak rejects requests with an
 // Origin header), so this same-origin route forwards the standard RFC 7591 registration. Nothing the
-// caller sends picks a host: the chain starts at the image's own AIsolate URL, and the client it
+// caller sends picks a host: the chain starts at the pod's own AIsolate URL, and the client it
 // registers redirects to this chat's /callback only. "This chat" is the Host the ingress forwards: a
 // caller reaching the pod directly can forge it, so the identity provider's own check that a client's
 // URIs match is what holds there.
@@ -32,12 +33,13 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (!env.aisolateUrl) {
+  const base = releaseUrl();
+  if (!base) {
     return NextResponse.json({ error: "This chat has no AIsolate URL" }, { status: 500 });
   }
   // Upstream text is never echoed: a caller learns nothing about what answered, or failed to.
   try {
-    const provider = await discover(trimSlash(env.aisolateUrl));
+    const provider = await discover(base);
     if ("error" in provider) return NextResponse.json({ error: provider.error }, { status: 502 });
 
     // Signing out returns to the chat's origin; the provider refuses any URI the client did not register.
@@ -57,6 +59,16 @@ export async function POST(req: Request) {
 }
 
 const REFUSED = "The identity provider did not register this chat";
+
+/** The pod's release URL, read at each request; null when the pod has none it could start with. */
+function releaseUrl(): string | null {
+  try {
+    return readChatConfig(process.env).releaseUrl;
+  } catch (e) {
+    if (e instanceof ConfigError) return null;
+    throw e;
+  }
+}
 
 /** The origin the browser reached: behind a proxy, req.url names the server's bind address instead. */
 function ownOrigin(req: Request): string {
