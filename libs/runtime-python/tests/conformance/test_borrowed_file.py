@@ -21,7 +21,7 @@ def test_given_a_borrowed_file_when_read_then_its_lendings_when_it_is_the_contro
     read = borrowed.read(str(tmp_path))
 
     # Assert: the secrets apart, as the case holds them
-    lendings = [{"space": entry.space, "airlock": entry.airlock, "version": entry.version, "url": entry.url,
-                 "tools": list(entry.tools)} for entry in read.lendings]
+    lendings = [{"space": entry.space, "airlock": entry.airlock, "version": entry.version, "kind": entry.kind,
+                 "url": entry.url, "tools": list(entry.tools)} for entry in read.lendings]
     assert lendings == case["expect"]["lendings"]
     assert {entry.airlock: entry.secret for entry in read.lendings} == case["expect"].get("secrets", {})

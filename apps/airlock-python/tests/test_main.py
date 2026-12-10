@@ -314,8 +314,8 @@ def test_given_a_lending_directory_when_started_then_its_exchanges_borrow_what_i
 
 def borrowed_json(*lendings: borrowed.Entry) -> str:
     """borrowed.json as the controller writes it for these lendings."""
-    return json.dumps({"from": [{"space": e.space, "airlock": e.airlock, "version": e.version, "url": e.url,
-                                 "secret": e.secret, "tools": list(e.tools)} for e in lendings]})
+    return json.dumps({"from": [{"space": e.space, "airlock": e.airlock, "version": e.version, "kind": e.kind,
+                                 "url": e.url, "secret": e.secret, "tools": list(e.tools)} for e in lendings]})
 
 
 # The pod's own start in a process of its own, as its image runs it, its three ports moved to the free ones given:

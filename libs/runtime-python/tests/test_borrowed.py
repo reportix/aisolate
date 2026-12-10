@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import re
 from collections.abc import Callable
@@ -14,32 +15,52 @@ credential."""
 _LIKE_A_SECRET = re.compile("[A-Za-z0-9_-]{43}")
 """What a secret looks like wherever it is: 43 characters of the base64url alphabet in a row."""
 
-_HR_CONTRACTS = borrowed.Entry("hr-acme", "hr-contracts", "v2", "http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp",
-                               SECRET, ("read_headcount", "read_salaries"))
+_HR_CONTRACTS = borrowed.Entry("hr-acme", "hr-contracts", "v2", borrowed.AIRLOCK,
+                               "http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp", SECRET,
+                               ("read_headcount", "read_salaries"))
 
 
-def _borrowed_file(version: str) -> str:
-    """The controller's file lending hr-contracts' two tools from that version under SECRET."""
-    return ('{"from":[{"space":"hr-acme","airlock":"hr-contracts","version":"' + version
+def _borrowed_file(version: str, kind: str = borrowed.AIRLOCK) -> str:
+    """The controller's file lending hr-contracts' two tools from that version, of that kind, under SECRET."""
+    return ('{"from":[{"space":"hr-acme","airlock":"hr-contracts","version":"' + version + '","kind":"' + kind
             + '","url":"http://hr-acme-hr-contracts-' + version + '-airlock:8082/lending/mcp","secret":"' + SECRET
             + '","tools":["read_headcount","read_salaries"]}]}')
 
 
-def test_given_an_entry_when_printed_then_the_secret_is_nowhere() -> None:
+def test_given_an_entry_when_printed_then_its_kind_and_no_secret() -> None:
     # Arrange: an entry may land in a log line or an exception's message, and the secret goes in the AIsolate-Lending
-    # header alone
-    lending = borrowed.Borrowed((_HR_CONTRACTS,))
+    # header alone; hr-contracts lent by a connector, so that its kind is a word no other field of the entry holds
+    connector = dataclasses.replace(_HR_CONTRACTS, kind=borrowed.CONNECTOR)
+    lending = borrowed.Borrowed((connector,))
 
     # Act
-    entry = repr(_HR_CONTRACTS)
+    entry = repr(connector)
     whole = repr(lending)
 
-    # Assert: nor any part long enough to be one; the rest stays, so a line still tells which lending it is
-    for printed in (entry, whole, str(_HR_CONTRACTS), str(lending)):
+    # Assert: nor any part long enough to be one; the rest stays, so a line still tells which lending it is and what
+    # lends it
+    for printed in (entry, whole, str(connector), str(lending)):
         assert SECRET not in printed
         assert _LIKE_A_SECRET.search(printed) is None
-    assert all(part in entry for part in ("hr-acme", "hr-contracts", "v2", _HR_CONTRACTS.url, "read_salaries"))
+    assert all(part in entry
+               for part in ("hr-acme", "hr-contracts", "v2", "kind='connector'", connector.url, "read_salaries"))
     assert entry in whole
+
+
+@pytest.mark.parametrize(("kind", "connector"), [(borrowed.AIRLOCK, False), (borrowed.CONNECTOR, True)],
+                         ids=["an airlock", "a connector"])
+def test_given_an_entry_of_each_kind_when_parsed_then_connector_tells_them(kind: str, connector: bool) -> None:
+    # Arrange: the controller's word on what lends, which the asking pod takes from this file alone and never from what
+    # a lender answers
+    text = _borrowed_file("v2", kind)
+
+    # Act
+    entry = borrowed.parse(text).lending("hr-contracts")
+
+    # Assert
+    assert entry is not None
+    assert entry.kind == kind
+    assert entry.connector is connector
 
 
 def _not_utf8(file: Path) -> None:
@@ -137,7 +158,8 @@ def test_given_a_lending_airlock_when_its_entry_is_asked_then_its_own_or_none(
         airlock: str | None, space: str | None) -> None:
     # Arrange: what the pod reads for a borrowed tool of that airlock
     lendings = borrowed.Borrowed((
-        borrowed.Entry("finance", "budget", "v3", "http://finance-budget-v3-airlock:8082/lending/mcp", SECRET, ()),
+        borrowed.Entry("finance", "budget", "v3", borrowed.AIRLOCK, "http://finance-budget-v3-airlock:8082/lending/mcp",
+                       SECRET, ()),
         _HR_CONTRACTS,
     ))
 

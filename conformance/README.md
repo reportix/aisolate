@@ -1579,10 +1579,10 @@ absent (the entries under `to`, lent.json's member); a url of another host (the 
 `https`, of another port (the lending pod's chat port, 8080), of another path, with a trailing slash, or of another
 version's pod; a version that is no label, a space or an airlock that is no id, an empty airlock; a `kind` left out of
 every entry, as a file written before it, or of one entry beside a whole one, another word (`gateway`), in another case
-(`Connector`), a number, `null` or an array; a secret of 42 characters, with padding, with a `+` of the standard
-alphabet, absent, or a number of 43 digits; `tools` a string or absent, a tool that is empty or a number; one airlock in
-two entries; a member written twice, `NaN`, and a number of more than 1,000 digits, the last two in a member the reader
-does not know.
+(`Connector`), with a space after it (`connector `, which neither reader trims), a number, `null` or an array; a secret
+of 42 characters, with padding, with a `+` of the standard alphabet, absent, or a number of 43 digits; `tools` a string
+or absent, a tool that is empty or a number; one airlock in two entries; a member written twice, `NaN`, and a number of
+more than 1,000 digits, the last two in a member the reader does not know.
 
 `kind` is the controller's word on what the lender is, written from the lending version's document (`Renderer`, from
 `LendingView.Borrowed`, which `Releases.lendingOf` gives `airlock` for every lending until a connector may lend): the

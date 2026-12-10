@@ -37,7 +37,7 @@ LENT = read_case("lending", "lent-file.json")
 # What the controller writes into the borrowing pod's borrowed.json for that lending: the lending pod's address, the
 # secret whose hash its lent.json holds, the tool its version lists
 BORROWED = jsonw.dumps({"from": [{"space": "hr-acme", "airlock": "hr-contracts", "version": "v2",
-                                  "url": borrowed.address("hr-acme", "hr-contracts", "v2"),
+                                  "kind": borrowed.AIRLOCK, "url": borrowed.address("hr-acme", "hr-contracts", "v2"),
                                   "secret": LENT["secrets"]["workforce-cost"], "tools": ["read_records"]}]})
 # The borrowing version, which admits planners and employees; the lending airlock admits employees alone
 BORROWING = dataclasses.replace(workforce_cost("hr-contracts/read_records"), roles=("employee", "planner"))

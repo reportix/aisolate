@@ -34,11 +34,12 @@ TOKEN = "eyJhbGciOiJSUzI1NiJ9.a-persons-token.signature"
 # lending/borrowed-file.json has them
 HR_SECRET = "Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE"
 BUDGET_SECRET = "Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI"
-HR_CONTRACTS = Entry("hr-acme", "hr-contracts", "v2", borrowed.address("hr-acme", "hr-contracts", "v2"), HR_SECRET,
-                     ("read_headcount", "read_salaries"))
-BUDGET = Entry("finance", "budget", "v3", borrowed.address("finance", "budget", "v3"), BUDGET_SECRET, ("read_budget",))
+HR_CONTRACTS = Entry("hr-acme", "hr-contracts", "v2", borrowed.AIRLOCK,
+                     borrowed.address("hr-acme", "hr-contracts", "v2"), HR_SECRET, ("read_headcount", "read_salaries"))
+BUDGET = Entry("finance", "budget", "v3", borrowed.AIRLOCK, borrowed.address("finance", "budget", "v3"), BUDGET_SECRET,
+               ("read_budget",))
 # hr-contracts at a name no resolver knows (RFC 6761 keeps .invalid for that): reached only by the pod's own client
-HR_CONTRACTS_UNRESOLVED = Entry("hr-acme", "hr-contracts", "v2",
+HR_CONTRACTS_UNRESOLVED = Entry("hr-acme", "hr-contracts", "v2", borrowed.AIRLOCK,
                                 "http://hr-acme-hr-contracts-v2-airlock.invalid:8082/lending/mcp", HR_SECRET,
                                 ("read_headcount",))
 
@@ -512,8 +513,8 @@ async def test_given_a_header_value_no_request_can_hold_when_listed_or_called_th
         stub, lenders, asked, bearer, secret):
     # Arrange: httpx2 refuses such a value by quoting it in its message, or, through a transport that sends no bytes,
     # does not refuse it at all
-    lending = Entry(HR_CONTRACTS.space, HR_CONTRACTS.airlock, HR_CONTRACTS.version, HR_CONTRACTS.url, secret,
-                    HR_CONTRACTS.tools)
+    lending = Entry(HR_CONTRACTS.space, HR_CONTRACTS.airlock, HR_CONTRACTS.version, HR_CONTRACTS.kind, HR_CONTRACTS.url,
+                    secret, HR_CONTRACTS.tools)
 
     # Act
     with pytest.raises(RuntimeError) as refused:
@@ -599,8 +600,8 @@ def test_given_a_borrowing_pods_word_when_a_tool_server_sends_it_then_it_reads_a
 def _borrowed_file(*lendings: Entry) -> str:
     """borrowed.json as the controller writes it for these lendings."""
     return json.dumps({"from": [{"space": lending.space, "airlock": lending.airlock, "version": lending.version,
-                                 "url": lending.url, "secret": lending.secret, "tools": list(lending.tools)}
-                                for lending in lendings]})
+                                 "kind": lending.kind, "url": lending.url, "secret": lending.secret,
+                                 "tools": list(lending.tools)} for lending in lendings]})
 
 
 @contextlib.contextmanager
