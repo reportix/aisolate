@@ -1295,7 +1295,12 @@ class RendererTest {
                             PLANNING, BORROWER, List.of("read_records"), SECRET_SHA256)),
                     List.of(
                         new LendingView.Borrowed(
-                            HR, LENDER, "v2", SECRET, List.of("read_headcount")))))));
+                            HR,
+                            LENDER,
+                            "v2",
+                            Borrowed.AIRLOCK,
+                            SECRET,
+                            List.of("read_headcount")))))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1400,8 +1405,18 @@ class RendererTest {
   @Test
   void givenABorrowing_whenItsBorrowedFileIsRendered_thenTheReaderHoldsTheSameEntries() {
     // Arrange: workforce-cost borrows two tools of hr-contracts' v2, in an order that is not their
-    // names'
-    LendingView view = borrows("v2", "read_vacancies", "read_headcount");
+    // names', and v2 is a connector, so that the kind read back is the view's and no default
+    LendingView view =
+        new LendingView(
+            List.of(),
+            List.of(
+                new LendingView.Borrowed(
+                    HR,
+                    LENDER,
+                    "v2",
+                    Borrowed.CONNECTOR,
+                    SECRET,
+                    List.of("read_vacancies", "read_headcount"))));
 
     // Act: the file under the name the borrowing version's airlock pod reads it by, read as it
     // reads it
@@ -1419,6 +1434,7 @@ class RendererTest {
             HR,
             LENDER,
             "v2",
+            Borrowed.CONNECTOR,
             "http://"
                 + Renderer.airlockPodName(HR, LENDER, "v2")
                 + ":"
@@ -1476,6 +1492,7 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json"))
         .isEqualTo(
             "{\"from\":[{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://hr-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[\"read_headcount\"]}]}");
@@ -1603,7 +1620,8 @@ class RendererTest {
   @Test
   void givenTwoLendings_whenRendered_thenTheFilesAndTheRulesAreSortedByAirlock() {
     // Arrange: hr-contracts' v2 lends to two airlocks and its airlock borrows from two, each pair
-    // given out of order; tools in an order of their own
+    // given out of order; tools in an order of their own; payroll lent by a connector, so that
+    // each entry's kind is seen to follow it
     String otherSecret = "Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7Ba6_-Yx";
     String otherSha256 = LendingSecrets.sha256Hex(otherSecret);
     LendingView view =
@@ -1614,9 +1632,19 @@ class RendererTest {
                     "finance", "budget", List.of("read_vacancies", "read_headcount"), otherSha256)),
             List.of(
                 new LendingView.Borrowed(
-                    "finance", "payroll", "v3", SECRET, List.of("read_payroll")),
+                    "finance",
+                    "payroll",
+                    "v3",
+                    Borrowed.CONNECTOR,
+                    SECRET,
+                    List.of("read_payroll")),
                 new LendingView.Borrowed(
-                    HR, "hr-contracts-eu", "v1", otherSecret, List.of("read_contracts"))));
+                    HR,
+                    "hr-contracts-eu",
+                    "v1",
+                    Borrowed.AIRLOCK,
+                    otherSecret,
+                    List.of("read_contracts"))));
 
     // Act
     List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
@@ -1638,10 +1666,12 @@ class RendererTest {
         .isEqualTo(
             "{\"from\":["
                 + "{\"space\":\"hr\",\"airlock\":\"hr-contracts-eu\",\"version\":\"v1\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://hr-hr-contracts-eu-v1-airlock:8082/lending/mcp\",\"secret\":\""
                 + otherSecret
                 + "\",\"tools\":[\"read_contracts\"]},"
                 + "{\"space\":\"finance\",\"airlock\":\"payroll\",\"version\":\"v3\","
+                + "\"kind\":\"connector\","
                 + "\"url\":\"http://finance-payroll-v3-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[\"read_payroll\"]}]}");
@@ -1667,7 +1697,9 @@ class RendererTest {
     LendingView view =
         new LendingView(
             List.of(new LendingView.Lent(PLANNING, BORROWER, List.of(), SECRET_SHA256)),
-            List.of(new LendingView.Borrowed("finance", "budget", "v1", SECRET, List.of())));
+            List.of(
+                new LendingView.Borrowed(
+                    "finance", "budget", "v1", Borrowed.AIRLOCK, SECRET, List.of())));
 
     // Act
     List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
@@ -1683,6 +1715,7 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json"))
         .isEqualTo(
             "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v1\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://finance-budget-v1-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[]}]}");
@@ -1698,7 +1731,10 @@ class RendererTest {
   /** workforce-cost borrows {@code tools} of hr-contracts, lent by its version {@code version}. */
   private static LendingView borrows(String version, String... tools) {
     return new LendingView(
-        List.of(), List.of(new LendingView.Borrowed(HR, LENDER, version, SECRET, List.of(tools))));
+        List.of(),
+        List.of(
+            new LendingView.Borrowed(
+                HR, LENDER, version, Borrowed.AIRLOCK, SECRET, List.of(tools))));
   }
 
   /** hr's release: hr-contracts with {@code lending}, or none, and its v1 and v2. */

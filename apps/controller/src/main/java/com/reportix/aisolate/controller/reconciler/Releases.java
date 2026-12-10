@@ -1,6 +1,7 @@
 package com.reportix.aisolate.controller.reconciler;
 
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.Borrowing;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.GlobalDocument;
@@ -270,11 +271,13 @@ public class Releases {
       // Every chat version of the airlock holds every lending's secret, also one that lists
       // none of its tools: its tools are what this version lists and is given
       if (secret != null) {
+        // Every lending version is an airlock's until a connector may lend
         borrowed.add(
             new LendingView.Borrowed(
                 lending.lenderSpace(),
                 lending.lender(),
                 lending.version(),
+                Borrowed.AIRLOCK,
                 secret,
                 checked.admitted().getOrDefault(lending.lender(), List.of())));
       }

@@ -47,7 +47,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/tool-servers.json` | The outside tool servers an airlock defines (`spec.toolServers`), as the loader reads them, and the loader's refusals of an entry it cannot take, the address rule among them | `ConfigurationLoader`, `AirlockDocument.ToolServer`, `ConnectorRules.toolServerProblems`, `Names.DATA_SOURCE_ID_RULE` | `libs/config` `ToolServersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_servers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
-| `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
+| `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending version's kind, an airlock or a connector, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Borrowed.AIRLOCK`, `Borrowed.CONNECTOR`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
 | `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable` | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
@@ -1557,28 +1557,37 @@ writes from (`LendingView.Lent`) and the one the pods read (`Lent`) stay in step
 Shared inputs: `secrets`, the two lendings' secrets by lending airlock (`hr-contracts`, `budget`); `file`, the text the
 controller writes for those two lendings to one airlock (`Renderer`, from `LendingView.Borrowed`): compact, sorted by
 airlock, `budget` of `finance` lent by its `v3` with `read_budget`, `hr-contracts` of `hr-acme` lent by its `v2` with
-`read_headcount` and `read_salaries`, each `url` its address. The secrets are no credentials: each is the base64url,
-without padding, of a plain English sentence (`borrowing conformance secret #01` for `hr-contracts`, `… #02` for
-`budget`), 43 characters as a secret the controller makes is. A case: optionally `file`, the text in the file's place
-(`null`: no file; absent: the shared `file`); `expect.lendings`, the `{space, airlock, version, url, tools}` of each
-entry read, in the file's order, its tools in the file's order, or `[]` for nothing; and `expect.secrets`, each entry's
-secret by its airlock, compared apart (absent: none). The runner writes the text as `borrowed.json` into an empty
-directory, or nothing for `null`, and reads the directory (Java `Borrowed.read`, Python `borrowed.read`).
+`read_headcount` and `read_salaries`, each of kind `airlock`, each `url` its address. The secrets are no credentials:
+each is the base64url, without padding, of a plain English sentence (`borrowing conformance secret #01` for
+`hr-contracts`, `… #02` for `budget`), 43 characters as a secret the controller makes is. A case: optionally `file`, the
+text in the file's place (`null`: no file; absent: the shared `file`); `expect.lendings`, the
+`{space, airlock, version, kind, url, tools}` of each entry read, in the file's order, its tools in the file's order, or
+`[]` for nothing; and `expect.secrets`, each entry's secret by its airlock, compared apart (absent: none). The runner
+writes the text as `borrowed.json` into an empty directory, or nothing for `null`, and reads the directory (Java
+`Borrowed.read`, Python `borrowed.read`).
 
 Pinned: the file is the controller's or it lends nothing. It is read only when it is one JSON object whose `from` is an
 array of objects, each with `space` and `airlock` ids (`Names.SLUG`), `version` a version's label
-(`Names.VERSION_LABEL`), `url` exactly the address its own `space`, `airlock` and `version` give,
-`http://<space>-<airlock>-<version>-airlock:8082/lending/mcp` (`Borrowed.address`, which the controller writes), `secret`
-43 characters of `A-Z a-z 0-9 - _` (`Lent.isSecret`) and `tools` an array of strings that are not empty (`[]` lends no
-tool: `tools-empty`), with no airlock in two entries. A member the reader does not know is ignored, in an entry or
-beside `from` (`an-unknown-member`), so a newer controller's file still reads. Any other text lends nothing whole, and
-so does a missing file: the empty text, a text cut short, YAML, the array alone, `from` an object or absent (the entries
-under `to`, lent.json's member); a url of another host (the pod's name with a domain after it), with `https`, of
-another port (the lending pod's chat port, 8080), of another path, with a trailing slash, or of another version's pod; a
-version that is no label, a space or an airlock that is no id, an empty airlock; a secret of 42 characters, with
-padding, with a `+` of the standard alphabet, absent, or a number of 43 digits; `tools` a string or absent, a tool that
-is empty or a number; one airlock in two entries; a member written twice, `NaN`, and a number of more than 1,000
-digits, the last two in a member the reader does not know.
+(`Names.VERSION_LABEL`), `kind` the string `airlock` or `connector` exactly (`Borrowed.AIRLOCK`, `Borrowed.CONNECTOR`; a
+connector's entry is read with its kind: `kind-connector`), `url` exactly the address its own `space`, `airlock` and
+`version` give, `http://<space>-<airlock>-<version>-airlock:8082/lending/mcp` (`Borrowed.address`, which the controller
+writes), `secret` 43 characters of `A-Z a-z 0-9 - _` (`Lent.isSecret`) and `tools` an array of strings that are not
+empty (`[]` lends no tool: `tools-empty`), with no airlock in two entries. A member the reader does not know is ignored,
+in an entry or beside `from` (`an-unknown-member`), so a newer controller's file still reads. Any other text lends
+nothing whole, and so does a missing file: the empty text, a text cut short, YAML, the array alone, `from` an object or
+absent (the entries under `to`, lent.json's member); a url of another host (the pod's name with a domain after it), with
+`https`, of another port (the lending pod's chat port, 8080), of another path, with a trailing slash, or of another
+version's pod; a version that is no label, a space or an airlock that is no id, an empty airlock; a `kind` left out of
+every entry, as a file written before it, or of one entry beside a whole one, another word (`gateway`), in another case
+(`Connector`), a number, `null` or an array; a secret of 42 characters, with padding, with a `+` of the standard
+alphabet, absent, or a number of 43 digits; `tools` a string or absent, a tool that is empty or a number; one airlock in
+two entries; a member written twice, `NaN`, and a number of more than 1,000 digits, the last two in a member the reader
+does not know.
+
+`kind` is the controller's word on what the lender is, written from the lending version's document (`Renderer`, from
+`LendingView.Borrowed`, which `Releases.lendingOf` gives `airlock` for every lending until a connector may lend): the
+asking pod takes it from this file alone, never from what a lender answers, so it is required and read exactly, and a
+file without it lends nothing whole.
 
 The url check is what keeps the person's token to the lending pod: a file that names any other address lends nothing,
 and the address has one definition, `Borrowed.address`, which the controller's `Renderer` calls. The id and label checks
@@ -1590,10 +1599,10 @@ too). No entry of a file that is not the controller's is believed, an intact one
 entry breaks the last one, `hr-contracts`', and leaves `budget`'s intact, which a reader that kept the entries before a
 broken one, or skipped the broken one, would read; `one-airlock-in-two-entries` adds a third entry, of `hr-contracts`'
 `v1`, for the same reason. Neither reader logs the text nor raises, neither prints a secret (an entry's `toString` and
-`repr` leave it out), and each reads the file at each exchange, with no cache, so a lending made, moved or withdrawn
-holds at the next one (`BorrowedTest`, `test_borrowed.py`). The controller's `RendererTest` reads the file it renders
-for a borrowing with `Borrowed.parse`, so the record the controller writes from (`LendingView.Borrowed`) and the one the
-pod reads (`Borrowed`) stay in step.
+`repr` leave it out, and keep its kind), and each reads the file at each exchange, with no cache, so a lending made,
+moved or withdrawn holds at the next one (`BorrowedTest`, `test_borrowed.py`). The controller's `RendererTest` reads the
+file it renders for a borrowing with `Borrowed.parse`, so the record the controller writes from (`LendingView.Borrowed`)
+and the one the pod reads (`Borrowed`) stay in step.
 
 ## lending/entry.json
 
@@ -1730,7 +1739,8 @@ answer say, and the audit line. Shared inputs: `token`, `door/door.json`'s; `ver
 `hr-contracts/read_headcount`, `hr-contracts/read_salaries` and `budget/read_budget`, which other airlocks lend it);
 `tool_server`, its MCP server, which lists and answers `estimate_cost` as in `door/door.json`; `borrowed`, the text of
 the pod's `borrowed.json`, `lending/borrowed-file.json`'s `file`: `hr-contracts` of `hr-acme` lends `read_headcount`
-and `read_salaries` by its `v2`, `budget` of `finance` lends `read_budget` by its `v3`; `lenders`, by lending airlock,
+and `read_salaries` by its `v2`, `budget` of `finance` lends `read_budget` by its `v3`, each of kind `airlock` (a case's
+own `borrowed` text likewise); `lenders`, by lending airlock,
 what its lending entry answers: `list`, its answer to every `tools/list`, and `calls`, by tool, its answer to that
 tool's `tools/call` (each lists its tools with a description and an input schema, and answers each with its rows:
 `hr.headcount` and `hr.compensation`, with labels, at `hr-contracts`' revision, and `finance.budget`); `person`, the

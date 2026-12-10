@@ -1037,7 +1037,7 @@ public final class Renderer {
   /**
    * What the version's pods read of lending, both files always there: {@link #LENT_FILE}, the
    * airlocks it lends to with the hash of each lending's secret, and {@link #BORROWED_FILE}, the
-   * lendings to its airlock with each one's address and secret. No revision label: a lending
+   * lendings to its airlock with each one's kind, address and secret. No revision label: a lending
    * rewrites the files, and nothing else of the version changes with it.
    */
   private HasMetadata buildLendingSecret(Target t, LendingView lending) {
@@ -1060,6 +1060,7 @@ public final class Renderer {
                   .put("space", entry.space())
                   .put("airlock", entry.airlock())
                   .put("version", entry.version())
+                  .put("kind", entry.kind())
                   .put("url", Borrowed.address(entry.space(), entry.airlock(), entry.version()))
                   .put("secret", entry.secret());
           ArrayNode tools = json.putArray("tools");

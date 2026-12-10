@@ -33,7 +33,7 @@ class BorrowedFileConformanceTest {
 
   /** An entry as the case expects it: everything but the secret, which is compared apart. */
   private record Lending(
-      String space, String airlock, String version, String url, List<String> tools) {}
+      String space, String airlock, String version, String kind, String url, List<String> tools) {}
 
   static Stream<Arguments> cases() {
     return StreamSupport.stream(FILE.path("cases").spliterator(), false)
@@ -56,7 +56,8 @@ class BorrowedFileConformanceTest {
     // Assert
     List<Lending> read =
         borrowed.lendings().stream()
-            .map(e -> new Lending(e.space(), e.airlock(), e.version(), e.url(), e.tools()))
+            .map(
+                e -> new Lending(e.space(), e.airlock(), e.version(), e.kind(), e.url(), e.tools()))
             .toList();
     List<Lending> expected =
         c.path("expect")
@@ -67,6 +68,7 @@ class BorrowedFileConformanceTest {
                     e.path("space").asString(),
                     e.path("airlock").asString(),
                     e.path("version").asString(),
+                    e.path("kind").asString(),
                     e.path("url").asString(),
                     strings(e.path("tools"))))
             .toList();

@@ -150,8 +150,8 @@ public final class FakeLenders implements Lenders {
   }
 
   /**
-   * A lending as the controller writes it: its url the address of its fields, its secret the
-   * base64url of {@code borrowing conformance secret <number>}, which says it is none.
+   * A lending as the controller writes it, of an airlock: its url the address of its fields, its
+   * secret the base64url of {@code borrowing conformance secret <number>}, which says it is none.
    */
   private static Borrowed.Entry entry(
       String space, String airlock, String version, String number, List<String> tools) {
@@ -161,6 +161,12 @@ public final class FakeLenders implements Lenders {
             .encodeToString(
                 ("borrowing conformance secret " + number).getBytes(StandardCharsets.UTF_8));
     return new Borrowed.Entry(
-        space, airlock, version, Borrowed.address(space, airlock, version), secret, tools);
+        space,
+        airlock,
+        version,
+        Borrowed.AIRLOCK,
+        Borrowed.address(space, airlock, version),
+        secret,
+        tools);
   }
 }

@@ -38,11 +38,19 @@ public record LendingView(List<Lent> lent, List<Borrowed> borrowed) {
    *
    * @param version the label of the lending version, for example {@code v2}, whose airlock pod
    *     answers it
+   * @param kind what the lending version is, {@link com.reportix.aisolate.config.Borrowed#AIRLOCK}
+   *     or {@link com.reportix.aisolate.config.Borrowed#CONNECTOR}, from its document: the
+   *     borrowing pod takes it from its file alone
    * @param secret the text the borrowing pod sends
    * @param tools those this version lists and may borrow, in the order given
    */
   public record Borrowed(
-      String space, String airlock, String version, String secret, List<String> tools) {
+      String space,
+      String airlock,
+      String version,
+      String kind,
+      String secret,
+      List<String> tools) {
     public Borrowed {
       tools = tools == null ? List.of() : List.copyOf(tools);
     }
@@ -56,6 +64,8 @@ public record LendingView(List<Lent> lent, List<Borrowed> borrowed) {
           + airlock
           + ", version="
           + version
+          + ", kind="
+          + kind
           + ", tools="
           + tools
           + "]";

@@ -719,14 +719,14 @@ class LendingReconcileTest {
     return "{\"from\":[" + borrowedEntry(LENDER, version, secret, List.of(tools)) + "]}";
   }
 
-  /** One entry of a borrowed.json, a lender of hr. */
+  /** One entry of a borrowed.json, a lender of hr, of kind airlock as every lender is for now. */
   private static String borrowedEntry(
       String lender, String version, String secret, List<String> tools) {
     return "{\"space\":\"hr\",\"airlock\":\""
         + lender
         + "\",\"version\":\""
         + version
-        + "\",\"url\":\"http://"
+        + "\",\"kind\":\"airlock\",\"url\":\"http://"
         + Renderer.airlockPodName("hr", lender, version)
         + ":8082/lending/mcp\",\"secret\":\""
         + secret

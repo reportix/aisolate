@@ -38,6 +38,7 @@ class BorrowedTest {
           "hr-acme",
           "hr-contracts",
           "v2",
+          Borrowed.AIRLOCK,
           "http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp",
           SECRET,
           List.of("read_headcount", "read_salaries"));
@@ -45,22 +46,54 @@ class BorrowedTest {
   @TempDir Path dir;
 
   @Test
-  void givenAnEntry_whenPrinted_thenTheSecretIsNowhere() {
+  void givenAnEntry_whenPrinted_thenItsKindAndNoSecret() {
     // Arrange: an entry may land in a log line or an exception's message, and the secret goes in
-    // the AIsolate-Lending header alone
-    Borrowed borrowed = new Borrowed(List.of(HR_CONTRACTS));
+    // the AIsolate-Lending header alone; hr-contracts lent by a connector, so that its kind is a
+    // word no other field of the entry holds
+    Borrowed.Entry connector =
+        new Borrowed.Entry(
+            HR_CONTRACTS.space(),
+            HR_CONTRACTS.airlock(),
+            HR_CONTRACTS.version(),
+            Borrowed.CONNECTOR,
+            HR_CONTRACTS.url(),
+            SECRET,
+            HR_CONTRACTS.tools());
+    Borrowed borrowed = new Borrowed(List.of(connector));
 
     // Act
-    String entry = HR_CONTRACTS.toString();
+    String entry = connector.toString();
     String whole = borrowed.toString();
 
     // Assert: nor any part long enough to be one; the rest stays, so a line still tells which
-    // lending it is
+    // lending it is and what lends it
     assertThat(entry).doesNotContain(SECRET).doesNotContainPattern(LIKE_A_SECRET);
     assertThat(whole).doesNotContain(SECRET).doesNotContainPattern(LIKE_A_SECRET);
     assertThat(entry)
-        .contains("hr-acme", "hr-contracts", "v2", HR_CONTRACTS.url(), "read_salaries");
+        .contains(
+            "hr-acme", "hr-contracts", "v2", "kind=connector", HR_CONTRACTS.url(), "read_salaries");
     assertThat(whole).contains(entry);
+  }
+
+  static Stream<Arguments> kinds() {
+    return Stream.of(
+        arguments(named("an airlock", Borrowed.AIRLOCK), false),
+        arguments(named("a connector", Borrowed.CONNECTOR), true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("kinds")
+  void givenAnEntryOfEachKind_whenParsed_thenConnectorTellsThem(String kind, boolean connector) {
+    // Arrange: the controller's word on what lends, which the asking pod takes from this file
+    // alone and never from what a lender answers
+    String text = borrowedFile("v2", kind);
+
+    // Act
+    Borrowed.Entry entry = Borrowed.parse(text).lending("hr-contracts").orElseThrow();
+
+    // Assert
+    assertThat(entry.kind()).isEqualTo(kind);
+    assertThat(entry.connector()).isEqualTo(connector);
   }
 
   static Stream<Arguments> unreadableFiles() {
@@ -174,6 +207,7 @@ class BorrowedTest {
                     "finance",
                     "budget",
                     "v3",
+                    Borrowed.AIRLOCK,
                     "http://finance-budget-v3-airlock:8082/lending/mcp",
                     SECRET,
                     List.of()),
@@ -199,8 +233,15 @@ class BorrowedTest {
 
   /** The controller's file lending hr-contracts' two tools from that version under SECRET. */
   private static String borrowedFile(String version) {
+    return borrowedFile(version, Borrowed.AIRLOCK);
+  }
+
+  /** The same, its lending version of that kind. */
+  private static String borrowedFile(String version, String kind) {
     return "{\"from\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\""
         + version
+        + "\",\"kind\":\""
+        + kind
         + "\",\"url\":\"http://hr-acme-hr-contracts-"
         + version
         + "-airlock:8082/lending/mcp\",\"secret\":\""

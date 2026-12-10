@@ -19,7 +19,7 @@
       "estimate_cost": {"text": "{\"entity\":\"planning.cost\",\"row_count\":1,\"columns\":[\"headcount\",\"salary\",\"cost\"],\"rows\":[{\"headcount\":12,\"salary\":84000,\"cost\":1008000.00}],\"rule_version\":\"3f1c0a9e2b7d\",\"rules\":[],\"sql_hash\":\"\",\"labels\":null,\"obligations_hash\":\"\",\"data_source\":null}", "isError": false, "_meta": null}
     }
   },
-  "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+  "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"kind\":\"airlock\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
   "lenders": {
     "hr-contracts": {
       "list": {"result": {"tools": [{"name": "read_headcount", "description": "Headcount by department.", "inputSchema": {"type": "object", "properties": {"department": {"type": "string"}}}}, {"name": "read_salaries", "description": "Gross salaries by department.", "inputSchema": {"type": "object", "properties": {"department": {"type": "string"}}}}]}},
@@ -150,7 +150,7 @@
     {
       "id": "not-in-the-borrowed-file",
       "description": "borrowed.json has no entry for budget: budget is not asked anything, and budget/read_budget is not_lent, told with no call id before the model is asked, so before the first tool_call, and on the line in unavailable. The tools hr-contracts lends are offered and called.",
-      "borrowed": "{\"from\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+      "borrowed": "{\"from\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
       "model": [
         {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
         {"answer": "{\"text\":\"Finance has {f1} people.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"headcount\"}}],\"quotes\":[],\"dont_know\":false}"}
@@ -252,7 +252,7 @@
       "id": "lent-in-part",
       "description": "borrowed.json's hr-contracts entry lends read_headcount alone, though its list holds both tools: hr-contracts/read_salaries is not_lent without regard to the list, offered under no name, and on the line in unavailable. What the file lends is decided per tool, not per lending airlock.",
       "question": "Hello",
-      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\"]}]}",
+      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"kind\":\"airlock\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\"]}]}",
       "model": [
         {"answer": "Hello!"},
         {"answer": "Hello!"}
@@ -283,7 +283,7 @@
       "id": "a-lending-of-no-tool",
       "description": "borrowed.json's budget entry lends no tool: budget receives no request at all, so neither the person's token nor the lending's secret goes to it, and budget/read_budget is not_lent. Only an airlock that lends one of the version's tools is listed.",
       "question": "Hello",
-      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"kind\":\"airlock\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
       "model": [
         {"answer": "Hello!"},
         {"answer": "Hello!"}
@@ -1196,7 +1196,7 @@
       "description": "Two exchanges, budget's lending withdrawn from borrowed.json between them: the second reads the file anew and lists hr-contracts anew; budget/read_budget is offered in the first and not_lent in the second. Nothing of the first exchange's file, lists or descriptions is kept.",
       "question": "Hello",
       "exchanges": 2,
-      "borrowed_between": "{\"from\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+      "borrowed_between": "{\"from\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
       "model": [
         {"answer": "Hello!"},
         {"answer": "Hello!"},
