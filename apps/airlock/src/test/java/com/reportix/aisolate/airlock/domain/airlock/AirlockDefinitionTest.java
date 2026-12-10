@@ -148,10 +148,98 @@ class AirlockDefinitionTest {
     assertThat(gateway.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
     assertThat(gateway.keepsConversations()).isFalse();
     assertThat(gateway.testers()).isNull();
+    assertThat(gateway.connector()).isNull();
+    assertThat(gateway.chat()).isFalse();
     // The chat version beside it is mapped as before
     assertThat(chat.gateway()).isNull();
     assertThat(chat.model()).isEqualTo("ollama");
     assertThat(chat.dataSources()).containsExactly("payroll");
+    assertThat(chat.keepsConversations()).isTrue();
+    assertThat(chat.connector()).isNull();
+    assertThat(chat.chat()).isTrue();
+  }
+
+  @Test
+  void givenAConnector_whenMapped_thenNoModelDataSourceBorrowedToolOrConversationAndItsBlock() {
+    // Arrange: a connector of its airlock's tool server, whose airlock keeps conversations and
+    // reads a data source, its space with a model of its own, and a chat version beside it
+    Configuration configuration =
+        parse(
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Space
+            metadata: {name: records}
+            spec:
+              access: {roles: [employee]}
+              llms: [{id: granite, provider: ollama, url: http://localhost:11434, model: m}]
+              dataSources:
+                - {id: minutes, url: "jdbc:postgresql://db.example.com:5432/minutes", secretRef: s1}
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: archive}
+            spec:
+              space: records
+              displayName: Archive
+              access: {roles: [analyst], callers: ["*"], toolCallers: [agents]}
+              conversations: {keep: true}
+              dataSources:
+                - {id: board, url: "jdbc:postgresql://db.example.com:5432/board", secretRef: s2}
+              toolServers:
+                - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: s3}
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: archive-v1}
+            spec:
+              airlock: archive
+              version: v1
+              description: The board's minutes, to lend.
+              connector: {toolServer: archive}
+              tools: [search_minutes, read_minutes]
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: archive-chat}
+            spec:
+              airlock: archive
+              version: chat
+              llm: granite
+              prompt: p
+            """);
+
+    // Act
+    AirlockDefinition connector =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("archive-v1"));
+    AirlockDefinition chat =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("archive-chat"));
+
+    // Assert: its airlock's identity and admission, its block, its tools as listed, in their
+    // order; no model, prompt, data source, borrowed tool, handler or conversation of its own
+    assertThat(connector.id()).isEqualTo("archive");
+    assertThat(connector.version()).isEqualTo("v1");
+    assertThat(connector.description()).isEqualTo("The board's minutes, to lend.");
+    assertThat(connector.revision()).isEqualTo(configuration.revision());
+    assertThat(connector.spaceId()).isEqualTo("records");
+    assertThat(connector.name()).isEqualTo("Archive");
+    assertThat(connector.access().roles()).containsExactly("employee", "analyst");
+    assertThat(connector.access().toolCallers()).containsExactly("agents");
+    assertThat(connector.connector()).isEqualTo(new AirlockVersionDocument.Connector("archive"));
+    assertThat(connector.chat()).isFalse();
+    assertThat(connector.gateway()).isNull();
+    assertThat(connector.model()).isNull();
+    assertThat(connector.systemPrompt()).isNull();
+    assertThat(connector.tools()).containsExactly("search_minutes", "read_minutes");
+    assertThat(connector.borrowed()).isEmpty();
+    assertThat(connector.dataSources()).isEmpty();
+    assertThat(connector.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
+    assertThat(connector.keepsConversations()).isFalse();
+    assertThat(connector.testers()).isNull();
+    // The chat version beside it is mapped as before
+    assertThat(chat.connector()).isNull();
+    assertThat(chat.chat()).isTrue();
+    assertThat(chat.model()).isEqualTo("ollama");
+    assertThat(chat.dataSources()).containsExactly("board", "minutes");
     assertThat(chat.keepsConversations()).isTrue();
   }
 

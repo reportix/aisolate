@@ -1,0 +1,9 @@
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: archive-v1}
+spec:
+  airlock: archive
+  version: v1
+  # The tool server's own tools, by its names; no model, prompt or code.
+  connector: {toolServer: archive}
+  tools: [search_minutes]

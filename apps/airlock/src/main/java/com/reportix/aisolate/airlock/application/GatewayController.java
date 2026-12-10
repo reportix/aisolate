@@ -1,6 +1,7 @@
 package com.reportix.aisolate.airlock.application;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
+import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockNotFoundException;
 import com.reportix.aisolate.airlock.domain.airlock.AuditUnavailableException;
 import com.reportix.aisolate.airlock.domain.airlock.GatewayAdmission;
@@ -36,7 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
  * format, a refusal's included, so the client shows it; the airlock's problem documents stay the
  * chat path's. Which version the path names decides: a chat version is handed to {@link
  * AirlockOpenAi}, before any of a gateway's tracing, and answers as the exchange it is; a gateway
- * answers here; a path that names no version of this pod is 404 {@code not_found}.
+ * answers here; a path that names no version of this pod, or a connector, is 404 {@code not_found}.
  */
 @RestController
 @RequiredArgsConstructor
@@ -157,12 +158,15 @@ public class GatewayController {
         });
   }
 
-  /** A version of this pod that is no gateway. */
+  /**
+   * A chat version of this pod. Anything else goes to the gateway's admission, which answers 404
+   * for what is no gateway: a connector among them, which is never asked.
+   */
   private boolean chatVersion(String space, String airlock, String version) {
     return airlocks
         .findAirlock(airlock, version)
         .filter(found -> found.spaceId().equals(space))
-        .filter(found -> found.gateway() == null)
+        .filter(AirlockDefinition::chat)
         .isPresent();
   }
 

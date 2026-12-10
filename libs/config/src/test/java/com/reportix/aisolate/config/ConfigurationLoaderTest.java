@@ -726,6 +726,96 @@ class ConfigurationLoaderTest {
     assertThat(json).doesNotContain("knime").doesNotContain("granite4.1");
   }
 
+  /** The tool server archive, as one line of flow YAML under an Airlock's spec. */
+  private static final String ARCHIVE_TOOL_SERVER =
+      "toolServers: [{id: archive, url: 'https://archive.internal.example/mcp',"
+          + " audience: archive-api, secretRef: hr-acme-archive-ts-archive-k3x9pa}]";
+
+  /** A connector of {@code airlock}'s tool server archive, labelled {@code version}. */
+  private static String connector(String airlock, String version) {
+    return "{apiVersion: aisolate.dev/v1, kind: AirlockVersion, metadata: {name: "
+        + airlock
+        + "-"
+        + version
+        + "}, spec: {airlock: "
+        + airlock
+        + ", version: "
+        + version
+        + ", connector: {toolServer: archive}, tools: [search_minutes]}}";
+  }
+
+  /** An Airlock of hr-acme any caller may reach, with {@code more} after its access. */
+  private static String airlockOfHrAcme(String name, String more) {
+    return "{apiVersion: aisolate.dev/v1, kind: Airlock, metadata: {name: "
+        + name
+        + "}, spec: {space: hr-acme, displayName: "
+        + name
+        + ", access: {callers: ['*']}"
+        + more
+        + "}}";
+  }
+
+  @Test
+  void givenAnAirlockWithAChatVersionAndAConnector_whenDiscovered_thenTheChatVersionAloneIsListed()
+      throws IOException {
+    // Arrange: hr-assistant's v1 is a chat version, its archive a connector of its tool server
+    Map<String, String> files =
+        edited(
+            "displayName: Acme HR assistant",
+            "displayName: Acme HR assistant\n  " + ARCHIVE_TOOL_SERVER);
+    files.put("connector.yaml", connector("hr-assistant", "archive"));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert: discovery lists the endpoints a client may use, and a connector has none
+    assertThat(discovered.get(0).id()).isEqualTo("hr-assistant");
+    assertThat(discovered.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::version)
+        .containsExactly("v1");
+    assertThat(DiscoveredAirlock.toJson(discovered)).doesNotContain("search_minutes");
+  }
+
+  @Test
+  void givenAnAirlockWhoseOnlyVersionIsAConnector_whenDiscovered_thenTheAirlockIsNotListed()
+      throws IOException {
+    // Arrange: archive of hr-acme, its one version a connector
+    Map<String, String> files = read(FIXTURES);
+    files.put(
+        "archive.yaml",
+        airlockOfHrAcme("archive", ", " + ARCHIVE_TOOL_SERVER)
+            + "\n---\n"
+            + connector("archive", "v1"));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert: listed with none it would read as an airlock before its first deploy
+    assertThat(configuration.versionsOf("archive")).hasSize(1);
+    assertThat(discovered)
+        .extracting(DiscoveredAirlock::id)
+        .containsExactlyInAnyOrder("hr-assistant", "founders-finance");
+  }
+
+  @Test
+  void givenAnAirlockWithoutAVersion_whenDiscovered_thenItIsListedWithNone() throws IOException {
+    // Arrange: travel-desk of hr-acme, before its first deploy
+    Map<String, String> files = read(FIXTURES);
+    files.put("travel-desk.yaml", airlockOfHrAcme("travel-desk", ""));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert
+    assertThat(discovered)
+        .filteredOn(airlock -> airlock.id().equals("travel-desk"))
+        .singleElement()
+        .satisfies(airlock -> assertThat(airlock.versions()).isEmpty());
+  }
+
   @Test
   void givenGateway_whenCanonicalAndLoadedBack_thenTheSameGatewayAndRevision() throws IOException {
     // Arrange: the controller serves a version's pods the canonical form, never the file

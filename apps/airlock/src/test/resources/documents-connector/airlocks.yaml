@@ -1,0 +1,15 @@
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata: {name: archive}
+spec:
+  space: records
+  displayName: Archive
+  # The chat would admit eric through acme-chat and the door through agents, were its version a chat
+  # version.
+  access: {roles: [], callers: [acme-chat], toolCallers: [agents]}
+  toolServers:
+    - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: records-archive-ts-archive-k3x9pa}
+  lending:
+    version: v1
+    to:
+      - {space: planning, airlock: workforce-cost, tools: [search_minutes]}

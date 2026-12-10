@@ -161,13 +161,14 @@ public class ChatConfig {
   /**
    * The catalog as the controller renders it for what this pod serves. A pod whose one version is a
    * gateway is given that gateway's models and no main one, and each of them must be there, as a
-   * chat version's main one must; any other pod, one serving several versions among them, has its
-   * main one.
+   * chat version's main one must; a pod whose one version is a connector is given no model at all,
+   * since it answers no exchange and forwards to no model; any other pod, one serving several
+   * versions among them, has its main one.
    */
   static LlmCatalog catalogOf(List<AirlockDefinition> served, UnaryOperator<String> env) {
-    AirlockVersionDocument.Gateway gateway =
-        served.size() == 1 ? served.getFirst().gateway() : null;
-    LlmCatalog catalog = LlmCatalog.read(env, gateway == null);
+    AirlockDefinition only = served.size() == 1 ? served.getFirst() : null;
+    AirlockVersionDocument.Gateway gateway = only == null ? null : only.gateway();
+    LlmCatalog catalog = LlmCatalog.read(env, only == null || only.chat());
     if (gateway != null) {
       Set<String> given =
           catalog.entries().stream().map(LlmCatalog.Entry::id).collect(Collectors.toSet());
