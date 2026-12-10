@@ -17,11 +17,14 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockDocument.Borrower;
 import com.reportix.aisolate.config.AirlockDocument.Lending;
+import com.reportix.aisolate.config.AirlockDocument.ToolServer;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.AirlockVersionDocument.Connector;
 import com.reportix.aisolate.config.AirlockVersionDocument.Draft;
 import com.reportix.aisolate.config.AirlockVersionDocument.Jar;
 import com.reportix.aisolate.config.AirlockVersionDocument.Spec;
 import com.reportix.aisolate.config.BedrockModels.CrossRegion;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Metadata;
@@ -63,6 +66,16 @@ class LendingsTest {
   private static final String V2 = "hr-contracts-v2";
   private static final String EU = "hr-contracts-eu";
   private static final String EU_V2 = "hr-contracts-eu-v2";
+  private static final String MINUTES = "hr-contracts-minutes";
+
+  /**
+   * hr-contracts' tool server, behind the egress proxy so the release lets a connector naming it
+   * through.
+   */
+  private static final ToolServer TOOL_SERVER =
+      new ToolServer(
+          "minutes", "https://" + TestSettings.PROXIED_HOST + "/mcp", "minutes", null, "minutes");
+
   private static final String NOT_IN_PLANNING =
       "Airlock hr-contracts: spec.lending.to[0]: no airlock workforce-cost in space planning: it"
           + " lends to nobody";
@@ -84,11 +97,97 @@ class LendingsTest {
     assertThat(resolved.live())
         .containsExactly(
             new Live(
-                HR, LENDER, "v2", PLANNING, BORROWER, List.of("read_vacancies", "read_headcount")));
+                HR,
+                LENDER,
+                "v2",
+                Borrowed.AIRLOCK,
+                PLANNING,
+                BORROWER,
+                List.of("read_vacancies", "read_headcount")));
     assertThat(resolved.notes()).isEmpty();
     assertThat(resolved.live()).isUnmodifiable();
     assertThat(resolved.live().getFirst().tools()).isUnmodifiable();
     assertThat(resolved.notes()).isUnmodifiable();
+  }
+
+  @Test
+  void givenAConnectorAsTheLendingVersion_whenResolved_thenLiveUnderKindConnectorWithItsTools() {
+    // Arrange: hr-contracts' connector minutes lends both its tools, in an order of the block's own
+    List<Airlock> airlocks =
+        List.of(
+            lenderWithToolServer(
+                lending("minutes", entry(PLANNING, BORROWER, "search_minutes", "read_minutes"))),
+            airlock(BORROWER, airlockIn(PLANNING)));
+    Release release = release(airlocks, withConnector());
+
+    // Act
+    Resolved resolved = Lendings.resolve(LENDER, airlocks, release);
+
+    // Assert: it lends as a chat version does, under the kind its borrower is told
+    assertThat(release.serves("AirlockVersion", MINUTES)).isTrue();
+    assertThat(resolved.live())
+        .containsExactly(
+            new Live(
+                HR,
+                LENDER,
+                "minutes",
+                Borrowed.CONNECTOR,
+                PLANNING,
+                BORROWER,
+                List.of("search_minutes", "read_minutes")));
+    assertThat(resolved.notes()).isEmpty();
+  }
+
+  @Test
+  void givenAChatLendingVersion_whenResolved_thenKindAirlock() {
+    // Arrange: hr-contracts also holds the connector minutes, and lends its chat version v2
+    List<Airlock> airlocks =
+        List.of(
+            lenderWithToolServer(lending("v2", entry(PLANNING, BORROWER, "read_headcount"))),
+            airlock(BORROWER, airlockIn(PLANNING)));
+    Release release = release(airlocks, withConnector());
+
+    // Act
+    Resolved resolved = Lendings.resolve(LENDER, airlocks, release);
+
+    // Assert: the kind is the lending version's, never its airlock's
+    assertThat(release.serves("AirlockVersion", MINUTES)).isTrue();
+    assertThat(resolved.live())
+        .containsExactly(
+            new Live(
+                HR, LENDER, "v2", Borrowed.AIRLOCK, PLANNING, BORROWER, List.of("read_headcount")));
+    assertThat(resolved.notes()).isEmpty();
+  }
+
+  @Test
+  void givenAToolTheConnectorDoesNotList_whenResolved_thenTheOthersAreLentAndTheNote() {
+    // Arrange: read_headcount is a tool of v2, a chat version of the same airlock, and not of the
+    // connector lent
+    List<Airlock> airlocks =
+        List.of(
+            lenderWithToolServer(
+                lending("minutes", entry(PLANNING, BORROWER, "search_minutes", "read_headcount"))),
+            airlock(BORROWER, airlockIn(PLANNING)));
+    Release release = release(airlocks, withConnector());
+
+    // Act
+    Resolved resolved = Lendings.resolve(LENDER, airlocks, release);
+
+    // Assert: a tool is matched against the connector's own list, as any lending version's
+    assertThat(resolved.live())
+        .containsExactly(
+            new Live(
+                HR,
+                LENDER,
+                "minutes",
+                Borrowed.CONNECTOR,
+                PLANNING,
+                BORROWER,
+                List.of("search_minutes")));
+    assertThat(resolved.notes())
+        .containsExactly(
+            "Airlock hr-contracts: spec.lending.to[0].tools read_headcount is not a tool of version"
+                + " minutes");
   }
 
   static Stream<Arguments> borrowersNotInTheSpaceNamed() {
@@ -148,7 +247,16 @@ class LendingsTest {
             named("another airlock's version whose name reads the same", "eu-v2"),
             List.of(eu),
             Stream.concat(versions().stream(), Stream.of(euV2)).toList(),
-            true));
+            true),
+        // hr-contracts defines no tool server here, so the loader holds the connector back
+        arguments(
+            named("a connector the release holds back", "minutes"),
+            List.of(),
+            Stream.concat(
+                    versions().stream(),
+                    Stream.of(version(MINUTES, connector(List.of("read_headcount")))))
+                .toList(),
+            false));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -172,18 +280,22 @@ class LendingsTest {
     // from lending; one held back or missing is a resource that does not serve
     assertThat(release.serves("AirlockVersion", LENDER + "-" + label)).isEqualTo(nameServed);
     assertThat(resolved.live()).isEmpty();
-    assertThat(resolved.notes())
-        .containsExactly(
-            "Airlock hr-contracts: spec.lending.version "
-                + label
-                + " is no chat version of it that is served and no draft: it lends nothing");
+    assertThat(resolved.notes()).containsExactly(lendsNothing(label));
   }
 
   static Stream<Arguments> lackedTools() {
     return Stream.of(
         arguments(
             named("one lacked", List.of("read_headcount", "read_payroll")),
-            List.of(new Live(HR, LENDER, "v2", PLANNING, BORROWER, List.of("read_headcount"))),
+            List.of(
+                new Live(
+                    HR,
+                    LENDER,
+                    "v2",
+                    Borrowed.AIRLOCK,
+                    PLANNING,
+                    BORROWER,
+                    List.of("read_headcount"))),
             List.of(
                 "Airlock hr-contracts: spec.lending.to[0].tools read_payroll is not a tool of"
                     + " version v2")),
@@ -238,7 +350,15 @@ class LendingsTest {
         arguments(
             named("one built by hand, past the loader", byHand(release(loads, versions), borrowed)),
             new Resolved(
-                List.of(new Live(HR, LENDER, "v2", PLANNING, BORROWER, List.of("read_headcount"))),
+                List.of(
+                    new Live(
+                        HR,
+                        LENDER,
+                        "v2",
+                        Borrowed.AIRLOCK,
+                        PLANNING,
+                        BORROWER,
+                        List.of("read_headcount"))),
                 List.of(
                     "Airlock hr-contracts: spec.lending.to[0].tools budget/read_budget is not a"
                         + " tool of version v2"))));
@@ -338,7 +458,9 @@ class LendingsTest {
 
     // Assert
     assertThat(resolved.live())
-        .containsExactly(new Live(HR, LENDER, "v2", PLANNING, BORROWER, List.of("read_headcount")));
+        .containsExactly(
+            new Live(
+                HR, LENDER, "v2", Borrowed.AIRLOCK, PLANNING, BORROWER, List.of("read_headcount")));
     assertThat(resolved.notes())
         .containsExactly(
             "Airlock hr-contracts: spec.lending.to[0]: no airlock budget in space planning: it"
@@ -368,8 +490,10 @@ class LendingsTest {
     // developer wrote it
     assertThat(resolved.live())
         .containsExactly(
-            new Live(HR, LENDER, "v2", FINANCE, BUDGET, List.of("read_headcount")),
-            new Live(HR, LENDER, "v2", PLANNING, BORROWER, List.of("read_headcount")));
+            new Live(
+                HR, LENDER, "v2", Borrowed.AIRLOCK, FINANCE, BUDGET, List.of("read_headcount")),
+            new Live(
+                HR, LENDER, "v2", Borrowed.AIRLOCK, PLANNING, BORROWER, List.of("read_headcount")));
     assertThat(resolved.notes())
         .containsExactly(
             "Airlock hr-contracts: spec.lending.to[0].tools read_payroll is not a tool of version"
@@ -433,17 +557,16 @@ class LendingsTest {
 
     // Assert
     assertThat(resolved.live()).isEmpty();
-    assertThat(resolved.notes())
-        .containsExactly(
-            "Airlock hr-contracts: spec.lending.version eu-v2 is no chat version of it that is"
-                + " served and no draft: it lends nothing");
+    assertThat(resolved.notes()).containsExactly(lendsNothing("eu-v2"));
   }
 
   @Test
   void givenIdsThatJoinAlikeWithAHyphen_whenTheirSecretsAreNamed_thenTheNamesDiffer() {
     // Arrange: a-b lending to c, and a lending to b-c
-    Live first = new Live(HR, "a-b", "v1", PLANNING, "c", List.of("read_headcount"));
-    Live second = new Live(HR, "a", "v1", PLANNING, "b-c", List.of("read_headcount"));
+    Live first =
+        new Live(HR, "a-b", "v1", Borrowed.AIRLOCK, PLANNING, "c", List.of("read_headcount"));
+    Live second =
+        new Live(HR, "a", "v1", Borrowed.AIRLOCK, PLANNING, "b-c", List.of("read_headcount"));
 
     // Act
     String firstName = first.secretName();
@@ -474,6 +597,35 @@ class LendingsTest {
             chatVersion(BORROWER, "v1", List.of("estimate_cost", "hr-contracts/read_headcount"))));
   }
 
+  /** {@link #versions()} and hr-contracts' connector minutes, which lists two tools of its own. */
+  private static List<AirlockVersion> withConnector() {
+    return Stream.concat(
+            versions().stream(),
+            Stream.of(version(MINUTES, connector(List.of("search_minutes", "read_minutes")))))
+        .toList();
+  }
+
+  /**
+   * hr-contracts' connector labelled minutes, listing {@code tools} of the tool server minutes:
+   * none of a chat version's fields, which the loader refuses beside the block.
+   */
+  private static Spec connector(List<String> tools) {
+    return new Spec(
+        LENDER,
+        "minutes",
+        null,
+        null,
+        null,
+        null,
+        tools,
+        null,
+        List.of(),
+        null,
+        null,
+        null,
+        new Connector(TOOL_SERVER.id()));
+  }
+
   private static List<AirlockVersion> replacing(String name, Spec spec) {
     return versions().stream()
         .map(v -> v.getMetadata().getName().equals(name) ? version(name, spec) : v)
@@ -482,6 +634,30 @@ class LendingsTest {
 
   private static Airlock lender(Lending lending) {
     return airlock(LENDER, withLending(airlockIn(HR), lending));
+  }
+
+  /** {@link #lender} defining the tool server its connector names. */
+  private static Airlock lenderWithToolServer(Lending lending) {
+    AirlockDocument.Spec spec = withLending(airlockIn(HR), lending);
+    return airlock(
+        LENDER,
+        new AirlockDocument.Spec(
+            spec.space(),
+            spec.displayName(),
+            spec.description(),
+            spec.access(),
+            spec.llms(),
+            spec.dataSources(),
+            spec.conversations(),
+            spec.lending(),
+            List.of(TOOL_SERVER)));
+  }
+
+  /** The note of a lending version that cannot lend, whatever the reason. */
+  private static String lendsNothing(String label) {
+    return "Airlock hr-contracts: spec.lending.version "
+        + label
+        + " is no chat version or connector of it that is served and no draft: it lends nothing";
   }
 
   private static Lending lending(String version, Borrower... to) {

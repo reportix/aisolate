@@ -2,6 +2,7 @@ package com.reportix.aisolate.controller.release;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.controller.api.v1.Airlock;
 import java.util.ArrayList;
@@ -25,12 +26,15 @@ public final class Lendings {
    * One lending that holds now, as the resources say it.
    *
    * @param version the lending version's label
+   * @param kind {@link Borrowed#CONNECTOR} when the lending version is a connector, else {@link
+   *     Borrowed#AIRLOCK}: what the borrower is told it calls, from the lending version's document
    * @param tools what the borrower is lent, in the entry's order, at least one
    */
   public record Live(
       String lenderSpace,
       String lender,
       String version,
+      String kind,
       String borrowerSpace,
       String borrower,
       List<String> tools) {
@@ -79,9 +83,13 @@ public final class Lendings {
               at
                   + "spec.lending.version "
                   + lending.version()
-                  + " is no chat version of it that is served and no draft: it lends nothing"));
+                  + " is no chat version or connector of it that is served and no draft: it"
+                  + " lends nothing"));
     }
+    // A connector's tools are its tool server's names, none with a slash: matched as any lending
+    // version's own tools are
     List<String> own = version.ownTools();
+    String kind = version.isConnector() ? Borrowed.CONNECTOR : Borrowed.AIRLOCK;
     List<Live> live = new ArrayList<>();
     List<String> notes = new ArrayList<>();
     for (int i = 0; i < lending.to().size(); i++) {
@@ -112,6 +120,7 @@ public final class Lendings {
                 airlock.spec().space(),
                 lender,
                 lending.version(),
+                kind,
                 entry.space(),
                 entry.airlock(),
                 tools));
@@ -122,10 +131,11 @@ public final class Lendings {
   }
 
   /**
-   * The served chat version {@code <lender>-<label>} that is no draft, or null. Looked up whole and
-   * then checked against its own spec: {@code hr-contracts-eu}'s {@code v2} bears the name {@code
-   * hr-contracts}' {@code eu-v2} would. A gateway runs no tool, and a draft answers its testers
-   * alone.
+   * The served chat version or connector {@code <lender>-<label>} that is no draft, or null. Looked
+   * up whole and then checked against its own spec: {@code hr-contracts-eu}'s {@code v2} bears the
+   * name {@code hr-contracts}' {@code eu-v2} would. A gateway runs no tool, and a draft answers its
+   * testers alone; a connector runs its tool server's, which it lends as a chat version lends its
+   * code's.
    */
   private static AirlockVersionDocument lendingVersion(
       Configuration served, String lender, String label) {

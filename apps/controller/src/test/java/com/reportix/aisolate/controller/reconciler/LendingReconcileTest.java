@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
 
 import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.SpaceDocument;
 import com.reportix.aisolate.controller.api.v1.Airlock;
 import com.reportix.aisolate.controller.api.v1.AirlockVersion;
@@ -309,7 +310,13 @@ class LendingReconcileTest {
         .resource(
             LendingSecrets.build(
                 new Lendings.Live(
-                    "hr", LENDER, "v2", "finance", "budget", List.of("read_headcount")),
+                    "hr",
+                    LENDER,
+                    "v2",
+                    Borrowed.AIRLOCK,
+                    "finance",
+                    "budget",
+                    List.of("read_headcount")),
                 FORGED,
                 ownedBy(LENDER, airlock(LENDER).getMetadata().getUid()),
                 NS))
@@ -352,7 +359,13 @@ class LendingReconcileTest {
         .resource(
             LendingSecrets.build(
                 new Lendings.Live(
-                    "hr", LENDER, "v2", "planning", BORROWER, List.of("read_headcount")),
+                    "hr",
+                    LENDER,
+                    "v2",
+                    Borrowed.AIRLOCK,
+                    "planning",
+                    BORROWER,
+                    List.of("read_headcount")),
                 FORGED,
                 ownedBy(owner.equals("another airlock") ? BORROWER : LENDER, uid),
                 NS))
@@ -386,7 +399,13 @@ class LendingReconcileTest {
         .resource(
             LendingSecrets.build(
                 new Lendings.Live(
-                    "finance", "budget", "v1", "planning", BORROWER, List.of("read_headcount")),
+                    "finance",
+                    "budget",
+                    "v1",
+                    Borrowed.AIRLOCK,
+                    "planning",
+                    BORROWER,
+                    List.of("read_headcount")),
                 FORGED,
                 ownedBy("budget", airlock("budget").getMetadata().getUid()),
                 NS))

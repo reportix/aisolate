@@ -339,7 +339,8 @@ class AirlockReconcilerTest {
     assertThat(valueOf(secret)).isEqualTo(first);
     assertThat(jsonOf(secret))
         .isEqualTo(
-            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"},"
+            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"airlock\"},"
                 + "\"borrower\":{\"space\":\"planning\",\"airlock\":\"workforce-cost\"},"
                 + "\"tools\":[\"read_headcount\",\"read_vacancies\"]}");
   }
@@ -360,7 +361,8 @@ class AirlockReconcilerTest {
     assertThat(valueOf(secret)).isEqualTo(first);
     assertThat(jsonOf(secret))
         .isEqualTo(
-            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"},"
+            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"airlock\"},"
                 + "\"borrower\":{\"space\":\"planning\",\"airlock\":\"workforce-cost\"},"
                 + "\"tools\":[\"read_headcount\"]}");
   }

@@ -130,13 +130,19 @@ public final class LendingSecrets {
     }
   }
 
-  /** Built by the mapper, not by hand, so every string is escaped; keys in an operator's order. */
+  /**
+   * Built by the mapper, not by hand, so every string is escaped; keys in an operator's order. The
+   * kind is here, though nobody reads it back, so that a lending version that changes kind changes
+   * the Secret: the lending Airlock's pass rewrites it, and that write's event brings back the pass
+   * of every version that borrows, whose file names the kind.
+   */
   private static String toJson(Lendings.Live lending) {
     ObjectNode json = JSON.createObjectNode();
     json.putObject("lender")
         .put("space", lending.lenderSpace())
         .put("airlock", lending.lender())
-        .put("version", lending.version());
+        .put("version", lending.version())
+        .put("kind", lending.kind());
     json.putObject("borrower")
         .put("space", lending.borrowerSpace())
         .put("airlock", lending.borrower());
