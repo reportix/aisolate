@@ -1176,25 +1176,34 @@ Python loader, whose YAML 1.1 reads null, takes the key for a connector and refu
 
 Pinned: the key makes the connector, as it makes a gateway: `connector` with nothing under it, `{}` or a blank
 `toolServer` is a connector that names no tool server (`spec.connector.toolServer is required`), never a chat version,
-and a tilde, null to a YAML 1.1 reader and a text to Java's, is refused either way (`connector-tilde`). The tool
-server is one its airlock defines (`spec.connector.toolServer <id> is no tool server of this airlock`). A connector
-has no model, no prompt, no stage, no code, is never a draft and is no gateway: beside its block, `llm` (written),
-`llms` (an entry), `prompt` (written, even blank), `preLLM` or `postLLM` (a handler), `jar` (written), `draft` and
-`gateway` (the key, even with nothing under it, which Java's reader takes for an empty block:
-`beside-a-draft-with-nothing-under-it`, `beside-a-gateway-with-nothing-under-it`) are each told, in that order, as
-`spec.connector: a connector has no <field>`; an empty list is no field, since the backend writes empty handler and
-model lists on every version. A version with both blocks is judged as a connector alone: the gateway's own lines are not
-told (`beside-a-gateway`). A connector lists at least one tool (`spec.tools: a connector lists at least one tool`), and
-every distinct name with a `/` is told once, in list order, as `spec.tools: <name> is a borrowed tool: a connector
-borrows nothing`, whatever its form: the borrowed tools' rule of form (`borrowed-tools.json`) does not run for a
-connector (`a-malformed-slash-name`). Still told for a connector: the names every version's tools are held to
-(`spec.tools lists search_minutes twice`, `spec.tools "search minutes" has a space in it`), each own model's lines, a
-draft's own lines (`draft: {}`, and `draft:` with nothing under it, also give `spec.draft.testers is required`) and the
-version's identity. Not told: `spec.llm is required`, `spec.prompt is required`, `lists tools or handlers but has no
-jar`, the code's other lines and the gateway's rule. Every line starts `<file>: AirlockVersion <name>: `.
+while one of a no-break space, not blank to Java's `String.isBlank`, is looked up (`tool-server-a-no-break-space`), and
+a tilde, null to a YAML 1.1 reader and a text to Java's, is refused either way (`connector-tilde`). The tool server is
+one its airlock defines (`spec.connector.toolServer <id> is no tool server of this airlock`). A connector has no model,
+no prompt, no stage, no code, is never a draft and is no gateway: beside its block, `llm` (written), `llms` (an entry),
+`prompt` (written, even blank), `preLLM` or `postLLM` (a handler), `jar` (written), `draft` and `gateway` (the key, even
+with nothing under it, which Java's reader takes for an empty block: `beside-a-draft-with-nothing-under-it`,
+`beside-a-gateway-with-nothing-under-it`) are each told, in that order, as `spec.connector: a connector has no <field>`;
+an empty list is no field, since the backend writes empty handler and model lists on every version. A version with both
+blocks is judged as a connector alone: the gateway's own lines are not told (`beside-a-gateway`). A connector lists at
+least one tool (`spec.tools: a connector lists at least one tool`), and every distinct name with a `/` is told once, in
+list order, as `spec.tools: <name> is a borrowed tool: a connector borrows nothing`, whatever its form: the borrowed
+tools' rule of form (`borrowed-tools.json`) does not run for a connector (`a-malformed-slash-name`). Still told for a
+connector: the names every version's tools are held to (`spec.tools lists search_minutes twice`, `spec.tools "search
+minutes" has a space in it`), each own model's lines, a draft's own lines (`draft: {}`, and `draft:` with nothing under
+it, also give `spec.draft.testers is required`) and the version's identity. Not told: `spec.llm is required`,
+`spec.prompt is required`, `lists tools or handlers but has no jar`, the code's other lines and the gateway's rule.
+Every line starts `<file>: AirlockVersion <name>: `.
 
-Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
-text; the Python loader refuses it.
+Not a case here: a scalar the two readers take differently, since a shared case cannot pin a reading the two do not
+share. Java's reader takes any scalar where a string stands for text, a whole number as written (`-0` as `0`) and a
+decimal as its value (`1.50` as `1.5`, `1e3` as `1000.0`), and only `null`, or nothing, for null; the Python loader's
+YAML 1.1 takes numbers, booleans, `~`, `Null` and `NULL` for what they spell, and `1e3` for text. As the `toolServer`, a
+whole number, a decimal or a boolean is text to Java, looked up among the tool servers, and refused by the Python loader
+(`spec.connector.toolServer must be a string`); `1e3` is looked up in both, as `1000.0` and as `1e3`; `~`, `Null` and
+`NULL` are looked up by Java and told as missing by the Python loader (`is required`). Beside the block, `~`, `Null` or
+`NULL` as `llm`, `prompt`, `jar`, `llms`, `preLLM` or `postLLM` is refused by Java, as a text where none or a block
+stands, and is no field to the Python loader, which loads the connector; as `draft`, `gateway` or `tools`, both refuse.
+None of this opens anything: a Python pod refuses every connector, so only Java's reading serves one.
 
 ## documents/draft.json
 
@@ -1344,14 +1353,28 @@ scalar where an entry stands can quote the scalar, as for every record (Java's r
 holds a space, a tab, a line feed, a vertical tab, a form feed or a carriage return (Java's `\s`), else
 `spec.toolServers[<i>].clientId must be a client id without spaces; leave it out for AIsolate's own`. `secretRef` is not
 the loader's to require: the backend sets it in the airlock's form, and the controller requires it for the tool server a
-connector names. No document holds the secret itself (`the-secret-itself`). Blank is Java's `String.isBlank`, so an
-audience of one no-break space is not blank and loads (`audience-a-no-break-space`). Every line starts `<file>: Airlock
-<name>: `.
+connector names. No document holds the secret itself (`the-secret-itself`). Blank is Java's `String.isBlank` and a space
+Java's `\s`, and a no-break space is neither: an `id` or a `url` of one is told by its rule, never as missing
+(`id-a-no-break-space`, `url-a-no-break-space`), and an `audience` or a `clientId` of one, or a `clientId` holding one,
+loads as read (`audience-a-no-break-space`, `client-id-a-no-break-space`, `client-id-with-a-no-break-space`). Every line
+starts `<file>: Airlock <name>: `.
 
-Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
-text; the Python loader refuses it. Nor `toolServers: ~`: Java's reader takes the tilde for a text and refuses it, while
-YAML 1.1 reads it as null, which defines none, as `lending: ~` already reads differently; neither reading opens
-anything.
+Not a case here: a scalar the two readers take differently, since a shared case cannot pin a reading the two do not
+share. Java's reader takes any scalar where a string stands for text, a whole number as written (`-0` as `0`) and a
+decimal as its value (`1.50` as `1.5`, `1e3` as `1000.0`), and only `null`, or nothing, for null; the Python loader's
+YAML 1.1 takes numbers, booleans, `~`, `Null` and `NULL` for what they spell, and `1e3` for text. The Python loader
+refuses a whole number, a decimal or a boolean (`7`, `010`, `-0`, `1.50`, `true`, `yes`) as `must be a string`, where
+Java reads its text and holds it to the field's rule, so most such values load in Java alone. An `id` of `1e3` loads in
+the Python loader and is refused by Java's rule (`id 1000.0: ...`); an `audience`, a `clientId` or a `secretRef` of
+`1e3` loads in both, read differently. `~`, `Null` and `NULL` are text to Java and null to the Python loader: an
+`audience` of one loads in Java and is required in Python; a `clientId` or a `secretRef` of one loads in both, Java
+reading the text and Python none; an `id` or a `url` of one is refused by both, in other words. Nor `toolServers: ~`:
+Java's reader takes the tilde for a text and refuses it, while the Python loader reads null, which defines none, as
+`lending: ~` already reads differently. None of this opens anything. The controller serves a chat version its Airlock
+without `toolServers`, and a Python pod refuses every connector, so only Java's reading serves a tool server. And in the
+controller's canonical YAML, which every pod is served, a text YAML 1.1 would take for a boolean or null is quoted, so
+both read it alike, while one that looks like a number is written bare, which the Python loader refuses rather than
+reads otherwise.
 
 ## door/door.json
 
