@@ -14,6 +14,8 @@ spec:
     - id: hr-documents
       url: jdbc:postgresql://acme-db.aisolate.svc:5432/acme_hr
       secretRef: hr-acme-hr-assistant-ds-hr-documents-d4e5f6
+  toolServers:
+    - {id: minutes, url: https://models.example.com/mcp, audience: minutes-api, clientId: aisolate-minutes, secretRef: hr-acme-hr-assistant-ts-minutes-m4n5o6}
 ---
 apiVersion: aisolate.dev/v1
 kind: Airlock

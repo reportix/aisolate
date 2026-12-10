@@ -77,8 +77,10 @@ import tools.jackson.databind.node.ObjectNode;
  * version also has its lending Secret, which both pods mount, and its airlock pod a lending port:
  * what a lending changes is that Secret and the airlock pod's NetworkPolicy alone, so it restarts
  * no pod. A gateway is its airlock pod alone, given the models it serves and no other model or data
- * source, and nothing of lending. Pure: documents and settings in, objects out; the golden test
- * pins the output.
+ * source, and nothing of lending. A connector is its airlock pod alone too, which no person asks:
+ * given its tool server and no model or data source, it lends and borrows nothing, so it has a
+ * lending Secret, a Service on the lending port alone and no Ingress. Pure: documents and settings
+ * in, objects out; the golden test pins the output.
  */
 @RequiredArgsConstructor
 public final class Renderer {
@@ -112,12 +114,16 @@ public final class Renderer {
   static final String AUDIT_BUFFER_SIZE_LIMIT = "96Mi";
 
   /**
-   * The lending port of every chat version's airlock pod, on its Service and never on the Ingress:
-   * the pods of the airlocks it lends to call it there, at {@code /lending/mcp}.
+   * The lending port of every chat version's and every connector's airlock pod, on its Service and
+   * never on the Ingress: the pods of the airlocks it lends to call it there, at {@code
+   * /lending/mcp}.
    */
   public static final int LENDING_PORT = 8082;
 
-  /** Where a chat version's pods read its lending Secret, told in {@code AISOLATE_LENDING_DIR}. */
+  /**
+   * Where a chat version's or a connector's pods read its lending Secret, told in {@code
+   * AISOLATE_LENDING_DIR}.
+   */
   public static final String LENDING_DIR = "/var/run/aisolate/lending";
 
   /** What the version lends, with the hash of each lending's secret; both pods read it. */
@@ -125,6 +131,12 @@ public final class Renderer {
 
   /** What its airlock borrows, with each lending's secret: the airlock pod alone reads it. */
   public static final String BORROWED_FILE = "borrowed.json";
+
+  /**
+   * The key of a tool server's Secret that holds its client's secret, which a connector's pod alone
+   * reads, by reference: no object the controller writes holds the value.
+   */
+  public static final String CLIENT_SECRET_KEY = "clientSecret";
 
   /**
    * Every valid space's airlocks as discovery lists them: the ConfigMap, and the Deployment and
@@ -176,8 +188,8 @@ public final class Renderer {
   }
 
   /**
-   * The Secret of what one chat version's pods read of lending, {@link #LENT_FILE} and {@link
-   * #BORROWED_FILE}, there whether it lends and borrows or not.
+   * The Secret of what one chat version's or connector's pods read of lending, {@link #LENT_FILE}
+   * and {@link #BORROWED_FILE}, there whether it lends and borrows or not.
    */
   public static String lendingSecretName(String space, String airlock, String version) {
     return space + "-" + airlock + "-" + version + "-lending";
@@ -205,7 +217,11 @@ public final class Renderer {
             served,
             selectLlms(served, version),
             selectDataSources(served, version),
+            served.toolServerOf(version),
             owners.of("AirlockVersion", version));
+    // A connector lends and borrows nothing: whatever its airlock is lent, its pod holds no
+    // lending's secret and reaches no lending pod.
+    LendingView view = t.connector() ? new LendingView(lending.lent(), List.of()) : lending;
     // Applied in this order: a narrower policy is in force before the pods it narrows start.
     List<HasMetadata> objects = new ArrayList<>();
     objects.add(buildConfigMap(t));
@@ -216,16 +232,19 @@ public final class Renderer {
       objects.add(buildCodeSecret(t));
     }
     if (!t.gateway()) {
-      objects.add(buildLendingSecret(t, lending));
+      objects.add(buildLendingSecret(t, view));
     }
-    objects.add(buildAirlockPolicy(t, lending));
+    objects.add(buildAirlockPolicy(t, view));
     if (t.runsMcpServer()) {
       objects.add(buildMcpServerPolicy(t));
     }
     objects.add(buildAirlockDeployment(t));
     objects.add(
         buildService(t.airlockPod(), buildAirlockServicePorts(t), buildAirlockSelector(t), t));
-    objects.add(buildIngress(t));
+    // No person asks a connector: nothing outside the cluster reaches its pod.
+    if (!t.connector()) {
+      objects.add(buildIngress(t));
+    }
     if (t.runsMcpServer()) {
       objects.add(buildMcpServerDeployment(t));
       objects.add(
@@ -239,42 +258,48 @@ public final class Renderer {
   }
 
   /**
-   * The documents one version's pods serve, alone: the Global, its Space, its Airlock without its
-   * lending block, and itself, whole. The pods check their files against this revision, so a
-   * lending made, changed or withdrawn moves none and restarts no pod; the controller reads the
-   * block from the resource.
+   * The documents one version's pods serve, alone: the Global, its Space, its Airlock as served to
+   * it ({@link AirlockDocument#servedTo}: without its lending block, and with no tool server but
+   * the one a connector names), and itself, whole. The pods check their files against this
+   * revision, so a lending made, changed or withdrawn moves none and restarts no pod, and a tool
+   * server restarts the connector naming it alone; the controller reads the block from the
+   * resource.
    */
   public static Configuration selectServedDocuments(Configuration release, String version) {
     AirlockDocument airlock = release.airlockOf(version);
+    AirlockVersionDocument served = release.airlockVersions().get(version);
     return ConfigurationLoader.parse(
         buildFiles(
             Stream.of(
                 release.global(),
                 release.spaceOf(airlock.name()),
-                airlock.withoutLending(),
-                release.airlockVersions().get(version))));
+                airlock.servedTo(served),
+                served)));
   }
 
   /**
    * The models one version's airlock pod is given, in id order, their index in its env: a gateway's
-   * own, so no other model's entry, credentials or host reach its pod; every one a chat version
-   * sees, which its code may read. The release checks these and no other.
+   * own, so no other model's entry, credentials or host reach its pod; none for a connector, which
+   * runs no model; every one a chat version sees, which its code may read. The release checks these
+   * and no other.
    */
   public static List<Llm> selectLlms(Configuration release, String version) {
-    return release.airlockVersions().get(version).isGateway()
-        ? release.gatewayLlmsOf(version)
-        : release.llmsOf(version);
+    AirlockVersionDocument served = release.airlockVersions().get(version);
+    if (served.isConnector()) {
+      return List.of();
+    }
+    return served.isGateway() ? release.gatewayLlmsOf(version) : release.llmsOf(version);
   }
 
   /**
-   * The data sources one version's pods are given, in id order: none for a gateway, which runs no
-   * handler or tool to read one, so its pod holds no login and reaches no database. The release
-   * checks these and no other.
+   * The data sources one version's pods are given, in id order: none for a gateway or a connector,
+   * which run no handler or tool to read one, so their pods hold no login and reach no database.
+   * The release checks these and no other.
    */
   public static List<DataSource> selectDataSources(Configuration release, String version) {
-    return release.airlockVersions().get(version).isGateway()
-        ? List.of()
-        : release.dataSourcesOf(version);
+    return release.airlockVersions().get(version).isChat()
+        ? release.dataSourcesOf(version)
+        : List.of();
   }
 
   /**
@@ -377,7 +402,7 @@ public final class Renderer {
   /**
    * One version as its pods see it: its space and airlock, its documents, its LLMs and data sources
    * as its pods are given them ({@link #selectLlms}, {@link #selectDataSources}; in id order: their
-   * env index), its owner.
+   * env index), a connector's tool server (null for any other version), its owner.
    */
   private record Target(
       SpaceDocument space,
@@ -386,6 +411,7 @@ public final class Renderer {
       Configuration served,
       List<Llm> llms,
       List<DataSource> dataSources,
+      AirlockDocument.ToolServer toolServer,
       Optional<OwnerReference> owner) {
 
     /** Its name within its airlock, for example {@code v1}. */
@@ -401,6 +427,11 @@ public final class Renderer {
     /** It serves OpenAI's chat completions for its models instead of exchanges. */
     boolean gateway() {
       return version.isGateway();
+    }
+
+    /** It lends the tools of one of its airlock's tool servers, and no person asks it. */
+    boolean connector() {
+      return version.isConnector();
     }
 
     /** Python code runs on the Python images; a version without code on the Java ones. */
@@ -558,8 +589,15 @@ public final class Renderer {
     env.addAll(buildProxyEnv(t.python()));
     env.addAll(buildTracingEnv());
     env.addAll(buildAuditEnv());
-    // A gateway keeps no conversations: its callers send their whole history each time.
-    env.addAll(t.gateway() ? buildGatewayEnv() : buildConversationsEnv());
+    if (t.gateway()) {
+      // A gateway keeps no conversations: its callers send their whole history each time.
+      env.addAll(buildGatewayEnv());
+    } else if (t.connector()) {
+      // A connector keeps none either, as no person asks it: it is told its tool server instead.
+      env.addAll(buildConnectorEnv(t));
+    } else {
+      env.addAll(buildConversationsEnv());
+    }
     List<VolumeMount> mounts =
         surround(
             buildMount("config", CONFIG_DIR, true),
@@ -665,9 +703,11 @@ public final class Renderer {
 
   /**
    * What the airlock pod reaches and what reaches it: the ingress controller on 8080 and a scraper,
-   * then the pods of each airlock this version lends to; DNS, its models' and data sources' hosts,
-   * its MCP server, then each lending version's airlock pod its airlock borrows from, the backend's
-   * ingest and the common peers. The lending rules are a gateway's never: it runs no tool.
+   * then the pods of each airlock this version lends to; DNS, its models' hosts or a connector's
+   * tool server's, the trace collector's, its data sources', its MCP server, then each lending
+   * version's airlock pod its airlock borrows from, the backend's ingest and the common peers. The
+   * lending rules are a gateway's never: it runs no tool. The ingress controller's is a connector's
+   * never: no person asks it.
    */
   private HasMetadata buildAirlockPolicy(Target t, LendingView lending) {
     List<NetworkPolicyEgressRule> egress = new ArrayList<>();
@@ -676,6 +716,7 @@ public final class Renderer {
         buildHostEgress(
             Stream.of(
                     t.llms().stream().map(Llm::url),
+                    Stream.ofNullable(t.toolServer()).map(AirlockDocument.ToolServer::url),
                     Stream.of(settings.otlpEndpoint()),
                     t.dataSources().stream().map(DataSource::url))
                 .flatMap(urls -> urls)));
@@ -692,7 +733,8 @@ public final class Renderer {
               .withPorts(Peers.port(8081, "TCP"))
               .build());
     }
-    List<NetworkPolicyIngressRule> ingress = new ArrayList<>(buildPublicIngress());
+    List<NetworkPolicyIngressRule> ingress =
+        new ArrayList<>(t.connector() ? List.of(buildScraperIngress()) : buildPublicIngress());
     if (!t.gateway()) {
       sortLent(lending).forEach(lent -> ingress.add(buildLendingIngress(lent)));
       sortBorrowed(lending).forEach(borrowed -> egress.add(buildLendingEgress(borrowed)));
@@ -879,13 +921,14 @@ public final class Renderer {
 
   /**
    * The LLM that answers by id, and every LLM the pod is given, indexed in id order: the airlock
-   * pod reads its catalog here, never from the documents. A gateway has no LLM that answers, its
-   * callers name one of its models. A model's keys stay in its Secret: an {@code openai} one's API
-   * key, a {@code bedrock} one's access key id and secret.
+   * pod reads its catalog here, never from the documents. Only a chat version has an LLM that
+   * answers: a gateway's callers name one of its models, and no person asks a connector, which is
+   * given none. A model's keys stay in its Secret: an {@code openai} one's API key, a {@code
+   * bedrock} one's access key id and secret.
    */
   private static List<EnvVar> buildLlmEnv(Target t) {
     List<EnvVar> env = new ArrayList<>();
-    if (!t.gateway()) {
+    if (t.version().isChat()) {
       env.add(buildEnv("AISOLATE_LLM", t.version().spec().llm()));
     }
     for (int i = 0; i < t.llms().size(); i++) {
@@ -1126,9 +1169,10 @@ public final class Renderer {
    * entry, whose limit is the person's, one window with their calls through the door. Rendered for
    * the versions that lend alone, they would change the pod template, and so restart the pods, each
    * time a lending is made or withdrawn. They open no door: a pod opens one from its airlock's tool
-   * callers alone. A gateway serves neither the door nor the entry and gets neither. The price: the
-   * airlock Deployments are {@code Recreate}, so a new limit or a new replica count now restarts
-   * every chat version's airlock pods, where before only the versions with a door restarted.
+   * callers alone. A connector's pod serves the entry, so it gets them too. A gateway serves
+   * neither the door nor the entry and gets neither. The price: the airlock Deployments are {@code
+   * Recreate}, so a new limit or a new replica count now restarts every chat version's airlock
+   * pods, where before only the versions with a door restarted.
    */
   private List<EnvVar> buildToolCallLimitEnv() {
     return List.of(
@@ -1175,6 +1219,32 @@ public final class Renderer {
         buildEnv("AISOLATE_GATEWAY_MAX_REQUEST_BYTES", String.valueOf(gateway.maxRequestBytes())),
         buildEnv("AISOLATE_GATEWAY_MAX_ANSWER_BYTES", String.valueOf(gateway.maxAnswerBytes())),
         buildEnv("AISOLATE_AUDIT_BUFFER_MAX", String.valueOf(gateway.auditBufferBytes())));
+  }
+
+  /**
+   * A connector's tool server, which its pod alone is given: its id, address and audience, the
+   * client of the exchange when one is written (else the pod takes AIsolate's own), that client's
+   * secret, and the largest answer the pod takes from the server. The secret by reference alone,
+   * not optional: the pod reads it from the Secret the tool server names at its start, so no object
+   * the controller writes holds it, and a pod without the Secret does not start.
+   */
+  private List<EnvVar> buildConnectorEnv(Target t) {
+    AirlockDocument.ToolServer toolServer = t.toolServer();
+    List<EnvVar> env = new ArrayList<>();
+    env.add(buildEnv("AISOLATE_CONNECTOR_TOOL_SERVER", toolServer.id()));
+    env.add(buildEnv("AISOLATE_CONNECTOR_URL", toolServer.url()));
+    env.add(buildEnv("AISOLATE_CONNECTOR_AUDIENCE", toolServer.audience()));
+    if (notBlank(toolServer.clientId())) {
+      env.add(buildEnv("AISOLATE_CONNECTOR_CLIENT_ID", toolServer.clientId()));
+    }
+    env.add(
+        buildSecretEnv(
+            "AISOLATE_CONNECTOR_CLIENT_SECRET", toolServer.secretRef(), CLIENT_SECRET_KEY));
+    env.add(
+        buildEnv(
+            "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES",
+            String.valueOf(settings.connectors().maxAnswerBytes())));
+    return env;
   }
 
   private List<EnvVar> buildIdentityEnv() {
@@ -1234,12 +1304,17 @@ public final class Renderer {
 
   /**
    * 8080, and for a chat version the lending port, where the pods of the airlocks it lends to call
-   * it by this Service's name; the Ingress routes to 8080 alone.
+   * it by this Service's name; the Ingress routes to 8080 alone. A connector's, the lending port
+   * alone: no person asks it, so nothing calls its 8080.
    */
   private static List<ServicePort> buildAirlockServicePorts(Target t) {
-    return t.gateway()
-        ? List.of(buildServicePort("http", 8080))
-        : List.of(buildServicePort("http", 8080), buildServicePort("lending", LENDING_PORT));
+    if (t.gateway()) {
+      return List.of(buildServicePort("http", 8080));
+    }
+    if (t.connector()) {
+      return List.of(buildServicePort("lending", LENDING_PORT));
+    }
+    return List.of(buildServicePort("http", 8080), buildServicePort("lending", LENDING_PORT));
   }
 
   private static ServicePort buildServicePort(String name, int port) {

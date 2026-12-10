@@ -1243,6 +1243,71 @@ class ConfigurationLoaderTest {
         .doesNotContain("lending");
   }
 
+  @Test
+  void
+      givenAnAirlockWithTwoToolServersAndALending_whenServedToEachVersion_thenAConnectorGetsItsOwnServerAloneAndAnyOtherVersionNone()
+          throws IOException {
+    // Arrange: hr-assistant defines archive and ledger and lends a tool of its chat version; a
+    // connector of it names ledger
+    AirlockDocument plain = ConfigurationLoader.load(FIXTURES).airlocks().get("hr-assistant");
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n"
+                    + "  toolServers:\n"
+                    + "  - {id: archive, url: 'https://archive.internal.example/mcp',"
+                    + " audience: archive-api, secretRef: hr-acme-hr-assistant-ts-archive-k3x9pa}\n"
+                    + "  - {id: ledger, url: 'https://ledger.internal.example/mcp',"
+                    + " audience: ledger-api, secretRef: hr-acme-hr-assistant-ts-ledger-p4q5r6}\n"
+                    + "  lending:\n"
+                    + "    version: v1\n"
+                    + "    to:\n"
+                    + "    - {space: planning, airlock: workforce-cost, tools: [read_records]}"));
+    AirlockDocument airlock = configuration.airlocks().get("hr-assistant");
+    AirlockVersionDocument connector =
+        new AirlockVersionDocument(
+            new Metadata("hr-assistant-ledger"),
+            new AirlockVersionDocument.Spec(
+                "hr-assistant",
+                "ledger",
+                null,
+                null,
+                null,
+                null,
+                List.of("search_ledger"),
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                new AirlockVersionDocument.Connector("ledger")));
+
+    // Act
+    AirlockDocument toChat =
+        airlock.servedTo(configuration.airlockVersions().get("hr-assistant-v1"));
+    AirlockDocument toConnector = airlock.servedTo(connector);
+
+    // Assert: a version's revision hashes what it is served, so the chat version's is that of the
+    // airlock without either block, and the connector's moves with its own server alone
+    assertThat(toChat).isEqualTo(plain);
+    assertThat(ConfigurationLoader.canonical(toChat)).doesNotContain("toolServers");
+    assertThat(toConnector)
+        .isEqualTo(
+            new AirlockDocument(
+                plain.metadata(),
+                new AirlockDocument.Spec(
+                    plain.spec().space(),
+                    plain.spec().displayName(),
+                    plain.spec().description(),
+                    plain.spec().access(),
+                    plain.spec().llms(),
+                    plain.spec().dataSources(),
+                    plain.spec().conversations(),
+                    null,
+                    List.of(airlock.toolServer("ledger")))));
+  }
+
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',

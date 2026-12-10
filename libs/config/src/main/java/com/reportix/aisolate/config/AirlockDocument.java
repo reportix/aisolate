@@ -78,12 +78,16 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
     }
 
     /**
-     * The same spec without its lending block: what a version's pods are served, since their
-     * revision hashes the Airlock and a new revision restarts them, and a lending must restart
-     * neither airlock. The tool servers stay: a connector's own loader looks up the one its block
-     * names.
+     * The same spec without its lending block, since a version's revision hashes its Airlock, a new
+     * revision restarts its pods, and a lending must restart neither airlock. The tool servers
+     * stay: what a version's pods are served of them is {@link AirlockDocument#servedTo}'s.
      */
     public Spec withoutLending() {
+      return withoutLending(toolServers);
+    }
+
+    /** Without its lending block, and with {@code toolServers} in place of its own. */
+    private Spec withoutLending(List<ToolServer> toolServers) {
       return new Spec(
           space,
           displayName,
@@ -215,5 +219,23 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
   /** The same document without its lending block ({@link Spec#withoutLending}). */
   public AirlockDocument withoutLending() {
     return spec == null ? this : new AirlockDocument(metadata, spec.withoutLending());
+  }
+
+  /**
+   * The document {@code version}'s pods are served: without its lending block, and with the one
+   * tool server a connector's block names, or no {@code toolServers} key for any other version. A
+   * version's revision hashes its Airlock and a new revision restarts its pods, so a tool server
+   * added or changed restarts the connector naming it and no other version; a chat version never
+   * learns a tool server's address; and the connector's own loader still finds the server its block
+   * names.
+   */
+  public AirlockDocument servedTo(AirlockVersionDocument version) {
+    if (spec == null) {
+      return this;
+    }
+    ToolServer named =
+        version.isConnector() ? toolServer(version.spec().connector().toolServer()) : null;
+    return new AirlockDocument(
+        metadata, spec.withoutLending(named == null ? null : List.of(named)));
   }
 }

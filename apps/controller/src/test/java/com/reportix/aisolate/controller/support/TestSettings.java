@@ -3,6 +3,7 @@ package com.reportix.aisolate.controller.support;
 import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.BedrockModels;
 import com.reportix.aisolate.controller.render.ControllerProperties;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -100,6 +101,33 @@ public final class TestSettings {
             s.egress().ingressFrom(),
             s.egress().hosts(),
             new ControllerProperties.Proxy(enabled, proxy.host(), proxy.port(), proxy.domains())),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        s.lending(),
+        s.connectors());
+  }
+
+  /** The same installation with {@code host} mapped to {@code peer}, beside its other hosts. */
+  public static ControllerProperties withEgressHost(
+      ControllerProperties s, String host, Map<String, Object> peer) {
+    Map<String, Map<String, Object>> hosts = new HashMap<>(s.egress().hosts());
+    hosts.put(host, peer);
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        new ControllerProperties.Egress(
+            s.egress().dns(), s.egress().ingressFrom(), hosts, s.egress().proxy()),
         s.airlockPods(),
         s.corsAllowedOrigins(),
         s.observability(),

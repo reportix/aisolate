@@ -29,3 +29,13 @@ spec:
   prompt: |
     You answer the founders only.
   jar: {digest: "sha256:72b809e39ab62fe6d73761c68268c80699a7b45bac07f07be1ea02646e09e412", tools: [forecast]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: hr-assistant-minutes}
+spec:
+  airlock: hr-assistant
+  version: minutes
+  description: The HR committee's minutes, searched on their own server.
+  connector: {toolServer: minutes}
+  tools: [search_minutes]
