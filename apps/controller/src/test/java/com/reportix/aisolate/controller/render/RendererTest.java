@@ -1929,13 +1929,31 @@ class RendererTest {
             mapped,
             Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
                 .flatMap(List::stream)
-                .toList()));
+                .toList()),
+        // A proxied host has no peer of its own, so the collector's goes with it
+        arguments(
+            named(
+                "a mapped tool server, the identity provider reached directly, the collector"
+                    + " proxied",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "tempo.aisolate-monitoring.svc"))),
+            mapped,
+            List.of(
+                "k8s-app=kube-dns:53",
+                MAPPED_TOOL_PEER,
+                "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+                "app=keycloak:8080",
+                proxy)));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("connectorsBesideTheProxy")
   void
-      givenTheProxyOn_whenAConnectorIsRendered_thenItsPolicyNamesTheProxyOnlyWhenItsToolServerOrTheIdentityProviderIsProxied(
+      givenTheProxyOn_whenAConnectorIsRendered_thenItsPolicyNamesTheProxyOnlyWhenItsToolServerTheIdentityProviderOrTheCollectorIsProxied(
           ControllerProperties settings, String url, List<String> peers) {
     // Arrange: the proxy lets every pod it admits through to every domain on its one list, the
     // proxied model hosts among them

@@ -1008,15 +1008,19 @@ public final class Renderer {
   }
 
   /**
-   * Whether a connector's pod needs the egress proxy: its tool server's host is proxied, or the
-   * identity provider's (its issuer's or its JWK set's, as {@link #buildProxyEnv} reads them). The
-   * proxy has one list of domains for every pod it admits, the proxied model hosts among them, so a
+   * Whether a connector's pod needs the egress proxy: its tool server's host is proxied, the
+   * identity provider's (its issuer's or its JWK set's, as {@link #buildProxyEnv} reads them), or
+   * the trace collector's when one is set, which the release accepts behind the proxy. The proxy
+   * has one list of domains for every pod it admits, the proxied model hosts among them, so a
    * connector that reaches it for nothing it needs would reach them all: it would reach more than
-   * its one outside host and the identity provider.
+   * its one outside host, the identity provider and the collector.
    */
   private boolean reachesThroughProxy(Target t) {
     return Stream.of(
-            t.toolServer().url(), settings.identity().issuerUri(), settings.identity().jwkSetUri())
+            t.toolServer().url(),
+            settings.identity().issuerUri(),
+            settings.identity().jwkSetUri(),
+            settings.otlpEndpoint())
         .filter(Renderer::notBlank)
         .map(Urls::host)
         .filter(Objects::nonNull)
