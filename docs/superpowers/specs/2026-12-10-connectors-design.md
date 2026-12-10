@@ -1,7 +1,8 @@
 # Connectors: an outside tool server's tools, lent as an airlock lends: design
 
 - **Date:** 2026-12-10
-- **Status:** designed section by section on 2026-12-10; this document awaits review; not yet built
+- **Status:** designed section by section on 2026-12-10; this document awaits review; not yet built; the
+  exchange of section 4.4 was proven by hand the same day
 - **Decisions taken with:** Federico Cavalieri
 - **Related:** [Lending tools between airlocks](2026-12-05-lending-tools-design.md), whose lending entry, record
   and borrowing side this design reuses; [Model gateway](2026-12-02-model-gateway-design.md), the first version
@@ -172,9 +173,26 @@ now AIsolate held no credential there.
 | People's tokens name that client in their audience | An identity provider exchanges a token only for a client the token is meant for. With `clientId` left at `aisolate`, the audience every token for AIsolate already names, nothing changes in people's tokens |
 | The client may ask for the tool server's audience | The exchanged token is meant for that server alone |
 
-The install guide gets these steps for Keycloak, whose standard token exchange requires exactly this
-(<https://www.keycloak.org/securing-apps/token-exchange>, read on 2026-12-10), and the demo's realm gets them. The
-exchange against the real identity provider image is proven first, in plan R, before anything is built on it.
+The install guide gets these steps for Keycloak, and the demo's realm gets them.
+
+**Proven on 2026-12-10,** by hand, against the identity provider image the product builds from (Keycloak 26.8.2)
+with this repository's test realm, before this design was merged. What was set: a confidential client `aisolate`
+with the switch "Standard token exchange"; the tool server as a client of its own; and a client scope with an
+audience mapper for it, among the default scopes of `aisolate`. What was measured:
+
+| Case | Result |
+|---|---|
+| A person's token from the chat's client, a public one, exchanged for the tool server's audience | A token for the same person, with their roles and e-mail, issued to `aisolate`, whose audience is the tool server alone. It ends when the person's token ends. 12 to 27 ms |
+| The same request without the `audience` parameter | A token whose audience holds `aisolate` as well: an airlock would take it |
+| A wrong secret | Refused, 401 |
+| An audience the client may not ask for; an audience that does not exist | Refused, 400 |
+| A token that does not name `aisolate` in its audience | Refused, 403 |
+| An expired token; a text that is no token | Refused, 400 |
+| The client without the switch; a public client asking | Refused, 400 |
+| The person's sessions ended at the identity provider, their token still within its lifetime | Refused, 400 |
+
+Keycloak describes its exchange at <https://www.keycloak.org/securing-apps/token-exchange>. Plan R repeats these
+cases as an automated test before it builds on them.
 
 One client may serve every connector, or each tool server may name a client of its own. That is the admin's
 choice. A client per connector keeps the secrets apart; it needs each such client in the audience of people's
@@ -266,7 +284,11 @@ audience=<the tool server's audience>
 It authenticates as the tool server's `clientId` with the secret.
 
 - **What comes back** names the person, the server as its audience, and whatever roles the identity provider gives
-  the person there. The connector reads nothing from it but its lifetime.
+  the person there. The connector reads its lifetime and its audience and nothing else.
+- **The `audience` parameter is always sent.** Without it the identity provider answers a token that names every
+  audience the client may ask for, AIsolate's own among them (section 4.4). A tool server holding such a token
+  could ask an airlock as the person. So a tool server without an audience cannot be saved, and the connector
+  never sends on a token whose audience names AIsolate: it fails the request instead (`exchange_refused`).
 - **It is kept in the pod's memory,** by the hash of the person's token and the tool server, until it expires and
   never past the expiry of the person's own token. A question with three calls costs one exchange. The store is
   bounded, and a pod that restarts starts with none.
@@ -536,8 +558,8 @@ Each promise has a test that fails when it breaks.
 | The secret and the tokens go nowhere | The pod's whole log, its spans and its lines, measured with hostile and malformed answers |
 | A redirect does not move the token | A server that answers 302: a failed call, and no request at the second address |
 
-- **The exchange against the identity provider's real image,** first of all, with the demo's realm: a person's
-  token exchanged, a refused audience, an ended session, a wrong secret.
+- **The exchange against the identity provider's real image,** first of all, as an automated test with the test
+  realm: every case of section 4.4, and a token that names AIsolate, which the connector must not send on.
 - **A fake tool server in the test tree,** with a tool for each case of section 5.6 and of the failures: records,
   one record, a nested record, text, several blocks, a picture, an error, a slow answer, an oversized answer, a
   redirect, pages of tools, a request of its own to the client.
@@ -606,7 +628,7 @@ notes.
 | Plan | Contains | Needs |
 |---|---|---|
 | Q. The documents and the controller | Sections 4.1, 4.2 and 5.1, the loaders' rules of 4.5 and the controller's half of 4.3: the tool servers and the connector's block in the documents and both loaders, the resource definitions, the pod, its Service, policy and env, a connector as a lending version, `kind` in `borrowed.json`, the controller's checks, the chart's part | Nothing |
-| R. The connector's pod | Sections 4.4, 5.2 to 5.6 and the connector's half of 7. First the exchange against the identity provider's real image, with the realm's steps for the install guide; then the request to the server, the list, the conversion and the lines; the fake tool server; `docs/connectors.md` | Plan Q |
+| R. The connector's pod | Sections 4.4, 5.2 to 5.6 and the connector's half of 7. First the exchange against the identity provider's real image, as an automated test of every case of section 4.4, with the realm's steps for the install guide; then the request to the server, the list, the conversion and the lines; the fake tool server; `docs/connectors.md` | Plan Q |
 | S. The asking side, rows | Section 6.2, the asking airlock's half of 7 and the truncated mark, in both airlocks, with their conformance cases. From here an outside tool that returns records works end to end | Plans Q and R |
 | T. The asking side, passages | Section 6.1, in both airlocks, with its conformance cases and the preamble | Plan S |
 | U. The backend, the AIsolate UI and the rest | Sections 6.3, 6.4 and 8, the backend's refusals of 4.5 and its half of 4.3: the forms, the secret, the refusals, a connector as a lending version, the marks, the lending record, the chat's note, the remaining documentation, the end-to-end run | Plans Q to T |
