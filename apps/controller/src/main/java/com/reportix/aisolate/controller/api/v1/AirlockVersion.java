@@ -26,20 +26,26 @@ import io.fabric8.kubernetes.model.annotation.Version;
         "spec.version must be 1 to 31 lowercase letters, digits or dashes, starting and ending with"
             + " a letter or a digit")
 // size(), not trim(): the API server's CEL cost budget; the loader still refuses a blank one. A
-// gateway names neither: callers send it their own messages for the models it names.
+// gateway names neither: callers send it their own messages for the models it names. A connector
+// names neither: it is never asked a question, its tool server answers the calls it relays.
 @ValidationRule(
-    value = "has(self.spec.gateway) || (has(self.spec.llm) && size(self.spec.llm) > 0)",
+    value =
+        "has(self.spec.gateway) || has(self.spec.connector) || (has(self.spec.llm) &&"
+            + " size(self.spec.llm) > 0)",
     message = "spec.llm is required")
 @ValidationRule(
-    value = "has(self.spec.gateway) || (has(self.spec.prompt) && size(self.spec.prompt) > 0)",
+    value =
+        "has(self.spec.gateway) || has(self.spec.connector) || (has(self.spec.prompt) &&"
+            + " size(self.spec.prompt) > 0)",
     message = "spec.prompt is required")
 @ValidationRule(
     value =
         "!has(self.spec.gateway) || (has(self.spec.gateway.models) &&"
             + " size(self.spec.gateway.models) > 0)",
     message = "spec.gateway.models needs at least one model")
-// A version is a chat version or a gateway. Tools and handler lists are left to the loader: the
-// backend writes them empty on every version, and an empty list is no field.
+// A version is a chat version, a gateway or a connector. Tools and handler lists are left to the
+// loader for a gateway: the backend writes them empty on every version, and an empty list is no
+// field.
 @ValidationRule(
     value =
         "!has(self.spec.gateway) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
@@ -50,6 +56,22 @@ import io.fabric8.kubernetes.model.annotation.Version;
 @ValidationRule(
     value = "!has(self.spec.draft) || has(self.spec.draft.testers)",
     message = "spec.draft.testers is required")
+// has() and size() alone, never a walk, as on the Airlock: whether its tool server is one of its
+// airlock's, and each tool's name, stay the loader's. A connector lends the tools it lists and
+// nothing else: with none it would lend nothing, so an empty list is refused here.
+@ValidationRule(
+    value =
+        "!has(self.spec.connector) || (has(self.spec.connector.toolServer) &&"
+            + " size(self.spec.connector.toolServer) > 0)",
+    message = "spec.connector.toolServer is required")
+@ValidationRule(
+    value =
+        "!has(self.spec.connector) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
+            + " !has(self.spec.jar) && !has(self.spec.draft) && !has(self.spec.gateway))",
+    message = "a connector names no llm, prompt, code, draft or gateway")
+@ValidationRule(
+    value = "!has(self.spec.connector) || (has(self.spec.tools) && size(self.spec.tools) > 0)",
+    message = "spec.tools: a connector lists at least one tool")
 @Group("aisolate.dev")
 @Version("v1")
 @Kind("AirlockVersion")
