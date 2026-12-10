@@ -193,7 +193,8 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
 
   /**
    * Why an LLM the version needs is gone: a chat version's main LLM, or each model a gateway
-   * serves. The loader would only say the id resolves to nothing.
+   * serves. The loader would only say the id resolves to nothing. A connector names none: a model
+   * written beside its block, in a gateway's block too, is the loader's to refuse in its own words.
    */
   private static List<String> lostLlms(
       AirlockVersionDocument version,
@@ -201,6 +202,9 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       ServedGlobal served,
       ControllerProperties.Egress egress,
       BedrockModels.CrossRegion crossRegion) {
+    if (version.isConnector()) {
+      return List.of();
+    }
     if (!version.isGateway()) {
       return lostLlm(version, "llm", version.spec().llm(), documents, served, egress, crossRegion);
     }
@@ -335,7 +339,8 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
    * The data sources and the models its pods are given ({@link Renderer#selectDataSources}, {@link
    * Renderer#selectLlms}): wherever one is defined, this version's pods are the ones that connect,
    * so the version is told; a gateway's pod is given only the models it serves, so it is told of
-   * those alone. A model's host comes before its residency.
+   * those alone. A model's host comes before its residency. A connector's pod reaches the tool
+   * server it names, so the connector is told of that one alone, and never of its airlock's others.
    */
   private static void checkVersion(
       Map<String, List<String>> problems,
@@ -369,6 +374,15 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       if (refused != null) {
         add(problems, key, field + ".model: " + refused);
       }
+    }
+    // A connector's pod reaches its tool server's host, so the admin's map decides as for a data
+    // source. The loader takes a tool server without secretRef, which the airlock's form sets; the
+    // pod reads its client's secret from that Secret, so it cannot start without one.
+    AirlockDocument.ToolServer toolServer = release.toolServerOf(version.name());
+    if (toolServer != null) {
+      String field = at + "toolServers[" + toolServer.id() + "]";
+      require(problems, key, field + ".secretRef", toolServer.secretRef());
+      checkHost(problems, key, field + ".url", toolServer.url(), egress);
     }
     // Every pod that mounts the jar checks it against this digest; the loader refused a blank one.
     AirlockVersionDocument.Jar jar = version.spec().jar();

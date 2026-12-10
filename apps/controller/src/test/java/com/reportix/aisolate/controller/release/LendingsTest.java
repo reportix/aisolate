@@ -4,12 +4,14 @@ import static com.reportix.aisolate.controller.support.TestResources.FIXTURES;
 import static com.reportix.aisolate.controller.support.TestResources.airlock;
 import static com.reportix.aisolate.controller.support.TestResources.airlockIn;
 import static com.reportix.aisolate.controller.support.TestResources.chatVersion;
+import static com.reportix.aisolate.controller.support.TestResources.connector;
 import static com.reportix.aisolate.controller.support.TestResources.gateway;
 import static com.reportix.aisolate.controller.support.TestResources.space;
 import static com.reportix.aisolate.controller.support.TestResources.version;
 import static com.reportix.aisolate.controller.support.TestResources.withDraft;
 import static com.reportix.aisolate.controller.support.TestResources.withJar;
 import static com.reportix.aisolate.controller.support.TestResources.withLending;
+import static com.reportix.aisolate.controller.support.TestResources.withToolServers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -19,7 +21,6 @@ import com.reportix.aisolate.config.AirlockDocument.Borrower;
 import com.reportix.aisolate.config.AirlockDocument.Lending;
 import com.reportix.aisolate.config.AirlockDocument.ToolServer;
 import com.reportix.aisolate.config.AirlockVersionDocument;
-import com.reportix.aisolate.config.AirlockVersionDocument.Connector;
 import com.reportix.aisolate.config.AirlockVersionDocument.Draft;
 import com.reportix.aisolate.config.AirlockVersionDocument.Jar;
 import com.reportix.aisolate.config.AirlockVersionDocument.Spec;
@@ -254,7 +255,7 @@ class LendingsTest {
             List.of(),
             Stream.concat(
                     versions().stream(),
-                    Stream.of(version(MINUTES, connector(List.of("read_headcount")))))
+                    Stream.of(version(MINUTES, minutes(List.of("read_headcount")))))
                 .toList(),
             false));
   }
@@ -601,29 +602,13 @@ class LendingsTest {
   private static List<AirlockVersion> withConnector() {
     return Stream.concat(
             versions().stream(),
-            Stream.of(version(MINUTES, connector(List.of("search_minutes", "read_minutes")))))
+            Stream.of(version(MINUTES, minutes(List.of("search_minutes", "read_minutes")))))
         .toList();
   }
 
-  /**
-   * hr-contracts' connector labelled minutes, listing {@code tools} of the tool server minutes:
-   * none of a chat version's fields, which the loader refuses beside the block.
-   */
-  private static Spec connector(List<String> tools) {
-    return new Spec(
-        LENDER,
-        "minutes",
-        null,
-        null,
-        null,
-        null,
-        tools,
-        null,
-        List.of(),
-        null,
-        null,
-        null,
-        new Connector(TOOL_SERVER.id()));
+  /** hr-contracts' connector labelled minutes, listing {@code tools} of the tool server minutes. */
+  private static Spec minutes(List<String> tools) {
+    return connector(LENDER, "minutes", TOOL_SERVER.id(), tools);
   }
 
   private static List<AirlockVersion> replacing(String name, Spec spec) {
@@ -638,19 +623,8 @@ class LendingsTest {
 
   /** {@link #lender} defining the tool server its connector names. */
   private static Airlock lenderWithToolServer(Lending lending) {
-    AirlockDocument.Spec spec = withLending(airlockIn(HR), lending);
     return airlock(
-        LENDER,
-        new AirlockDocument.Spec(
-            spec.space(),
-            spec.displayName(),
-            spec.description(),
-            spec.access(),
-            spec.llms(),
-            spec.dataSources(),
-            spec.conversations(),
-            spec.lending(),
-            List.of(TOOL_SERVER)));
+        LENDER, withToolServers(withLending(airlockIn(HR), lending), List.of(TOOL_SERVER)));
   }
 
   /** The note of a lending version that cannot lend, whatever the reason. */

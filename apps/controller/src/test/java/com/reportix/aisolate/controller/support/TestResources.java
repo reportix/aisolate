@@ -172,6 +172,29 @@ public final class TestResources {
   }
 
   /**
+   * A connector of {@code airlock} labelled {@code version}, listing {@code tools} of its airlock's
+   * tool server {@code toolServer}: none of a chat version's fields, which the loader refuses
+   * beside the block.
+   */
+  public static AirlockVersionDocument.Spec connector(
+      String airlock, String version, String toolServer, List<String> tools) {
+    return new AirlockVersionDocument.Spec(
+        airlock,
+        version,
+        null,
+        null,
+        null,
+        null,
+        tools,
+        null,
+        List.of(),
+        null,
+        null,
+        null,
+        new AirlockVersionDocument.Connector(toolServer));
+  }
+
+  /**
    * A chat version of {@code airlock} labelled {@code version}, answering with the global granite
    * and listing {@code tools}: its jar holds its own, never a borrowed {@code <airlock>/<tool>},
    * which is the lending airlock's.
@@ -209,7 +232,8 @@ public final class TestResources {
         llms,
         s.dataSources(),
         s.conversations(),
-        s.lending());
+        s.lending(),
+        s.toolServers());
   }
 
   public static AirlockDocument.Spec withDataSources(
@@ -222,7 +246,8 @@ public final class TestResources {
         s.llms(),
         dataSources,
         s.conversations(),
-        s.lending());
+        s.lending(),
+        s.toolServers());
   }
 
   public static AirlockDocument.Spec withConversations(
@@ -235,7 +260,8 @@ public final class TestResources {
         s.llms(),
         s.dataSources(),
         conversations,
-        s.lending());
+        s.lending(),
+        s.toolServers());
   }
 
   public static AirlockDocument.Spec withLending(
@@ -248,7 +274,23 @@ public final class TestResources {
         s.llms(),
         s.dataSources(),
         s.conversations(),
-        lending);
+        lending,
+        s.toolServers());
+  }
+
+  /** {@code s} defining {@code toolServers}, the outside servers its connectors name. */
+  public static AirlockDocument.Spec withToolServers(
+      AirlockDocument.Spec s, List<AirlockDocument.ToolServer> toolServers) {
+    return new AirlockDocument.Spec(
+        s.space(),
+        s.displayName(),
+        s.description(),
+        s.access(),
+        s.llms(),
+        s.dataSources(),
+        s.conversations(),
+        s.lending(),
+        toolServers);
   }
 
   public static Global global(GlobalDocument.Spec spec) {
