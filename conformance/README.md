@@ -1323,20 +1323,21 @@ Pinned: absent, with nothing under it or empty, the airlock defines no tool serv
 without the key, so every Airlock written before the field keeps its revision. Entries are kept as written and in their
 order, never sorted. Each entry is checked in the order `id`, `url`, `audience`, `clientId`, and every problem is told,
 each naming its entry by its index (`spec.toolServers[<i>]`). An `id` is required, under the rule of data source ids,
-the whole id (`spec.toolServers[<i>].id <id>: <the rule>`), and defined once (`is listed twice`, on the later entry):
-the three are one chain, the first that holds. A `url` is required; then one holding `@`, `?` or `#` is told as
-`spec.toolServers[<i>].url must hold no user, no query and no fragment`; then it must match
-`^(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[!-~]*)?$` whole, and with `http` its host, lower-cased in ASCII, must end
-in `.svc` or `.cluster.local`, else `spec.toolServers[<i>].url must be https, or http for a service inside the
-cluster`: the scheme is lower case, a host named `svc` does not end in `.svc`, an IPv6 literal is refused (the egress
-map names hosts), the path is printable ASCII without a space (a no-break space is none), a port has one to five
-digits. These three are a second chain. No sentence echoes an address, since one can carry a password
-(`a-user-and-password`). An `audience` is required. A `clientId` left out is AIsolate's own; written, it is neither
-blank nor holds a space, a tab, a line feed, a vertical tab, a form feed or a carriage return (Java's `\s`), else
-`spec.toolServers[<i>].clientId must be a client id without spaces; leave it out for AIsolate's own`. `secretRef` is
-not the loader's to require: the backend sets it in the airlock's form, and the controller requires it for the tool
-server a connector names. No document holds the secret itself (`the-secret-itself`). Blank is Java's `String.isBlank`.
-Every line starts `<file>: Airlock <name>: `.
+the whole id (`spec.toolServers[<i>].id <id>: <the rule>`; one ending in a line break is against it and named as
+written, `id-ending-in-a-line-break`), and defined once (`is listed twice`, on the later entry): the three are one
+chain, the first that holds. A `url` is required; then one holding `@`, `?` or `#` is told as `spec.toolServers[<i>].url
+must hold no user, no query and no fragment`; then it must match `^(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[!-~]*)?$`
+whole, as Java's `matches()` and Python's `fullmatch` take it, never a `$` that also matches before a final line break
+(`url-ending-in-a-line-break`), and with `http` its host, lower-cased in ASCII, must end in `.svc` or `.cluster.local`,
+else `spec.toolServers[<i>].url must be https, or http for a service inside the cluster`: the scheme is lower case, a
+host named `svc` does not end in `.svc`, an IPv6 literal is refused (the egress map names hosts), the path is printable
+ASCII without a space (a no-break space is none), a port has one to five digits. These three are a second chain. No
+sentence echoes an address, since one can carry a password (`a-user-and-password`). An `audience` is required. A
+`clientId` left out is AIsolate's own; written, it is neither blank nor holds a space, a tab, a line feed, a vertical
+tab, a form feed or a carriage return (Java's `\s`), else `spec.toolServers[<i>].clientId must be a client id without
+spaces; leave it out for AIsolate's own`. `secretRef` is not the loader's to require: the backend sets it in the
+airlock's form, and the controller requires it for the tool server a connector names. No document holds the secret
+itself (`the-secret-itself`). Blank is Java's `String.isBlank`. Every line starts `<file>: Airlock <name>: `.
 
 Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
 text; the Python loader refuses it. Nor `toolServers: ~`: Java's reader takes the tilde for a text and refuses it, while
