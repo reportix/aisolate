@@ -99,6 +99,19 @@ public record Configuration(
   }
 
   /**
+   * The tool server a connector takes its tools from: the entry of its airlock's {@code
+   * toolServers} its block names; null for any other version, and for an id its airlock does not
+   * define, which the loader refuses.
+   */
+  public AirlockDocument.ToolServer toolServerOf(String versionName) {
+    AirlockVersionDocument version = require(airlockVersions, "AirlockVersion", versionName);
+    if (!version.isConnector()) {
+      return null;
+    }
+    return airlockOf(versionName).toolServer(version.spec().connector().toolServer());
+  }
+
+  /**
    * The data sources {@code versionName} reads, sorted by id, merged as {@link #llmsOf} over three
    * levels: a version defines none, a data source needs a login and a version holds no credential.
    */

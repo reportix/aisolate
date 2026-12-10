@@ -16,7 +16,9 @@ import java.util.Objects;
  * hr-assistant} with {@code eu-v1} against {@code hr-assistant-eu} with {@code v1}). Handlers and
  * tools are listed by class simple name and tool name, and are its code's. A version with a {@link
  * Gateway} block is a gateway instead: callers send it their own messages for the models it names,
- * and it runs no prompt, tool, handler or code of its own.
+ * and it runs no prompt, tool, handler or code of its own. A version with a {@link Connector} block
+ * is a connector: it offers the tools of one of its airlock's tool servers, to lend them, and has
+ * no model, prompt, handler or code.
  */
 public record AirlockVersionDocument(Metadata metadata, Spec spec) {
 
@@ -64,6 +66,8 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
    *     out of the document, so such a version's documents, and their revision, stay as they were
    * @param gateway the models a gateway serves; null for a chat version, and then left out of the
    *     document, so a chat version's documents, and their revision, stay as they were
+   * @param connector the tool server a connector takes its tools from; null for any other version,
+   *     and then left out of the document, so its documents, and their revision, stay as they were
    */
   public record Spec(
       String airlock,
@@ -77,10 +81,41 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       List<Llm> llms,
       Jar jar,
       Draft draft,
-      Gateway gateway) {
+      Gateway gateway,
+      Connector connector) {
     public Spec {
       tools = tools == null ? List.of() : List.copyOf(tools);
       llms = llms == null ? List.of() : List.copyOf(llms);
+    }
+
+    /** A version that is no connector. */
+    public Spec(
+        String airlock,
+        String version,
+        String description,
+        PreLlm preLLM,
+        String llm,
+        String prompt,
+        List<String> tools,
+        PostLlm postLLM,
+        List<Llm> llms,
+        Jar jar,
+        Draft draft,
+        Gateway gateway) {
+      this(
+          airlock,
+          version,
+          description,
+          preLLM,
+          llm,
+          prompt,
+          tools,
+          postLLM,
+          llms,
+          jar,
+          draft,
+          gateway,
+          null);
     }
 
     /**
@@ -133,6 +168,16 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       onBehalfOf = onBehalfOf == null ? List.of() : List.copyOf(onBehalfOf);
     }
   }
+
+  /**
+   * What makes a version a connector: the tools it lists are those of one of its airlock's tool
+   * servers, by the server's names, which it lends as any lending version lends its own. Who may
+   * reach them stays its airlock's.
+   *
+   * @param toolServer the id of one of its airlock's tool servers ({@link
+   *     AirlockDocument#toolServer})
+   */
+  public record Connector(String toolServer) {}
 
   /** Before the model sees the question: what shapes it, and what it reads. */
   public record PreLlm(
@@ -218,6 +263,21 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
   @JsonIgnore
   public boolean isGateway() {
     return spec.gateway() != null;
+  }
+
+  /**
+   * Whether it is a connector: the block is there, empty included, which the loader refuses.
+   * Ignored by Jackson for the reason {@link #isGateway} is.
+   */
+  @JsonIgnore
+  public boolean isConnector() {
+    return spec.connector() != null;
+  }
+
+  /** Whether it is a chat version: neither a gateway nor a connector. */
+  @JsonIgnore
+  public boolean isChat() {
+    return !isGateway() && !isConnector();
   }
 
   public List<String> contextPreparatorHandlers() {

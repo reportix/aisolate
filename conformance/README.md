@@ -39,10 +39,12 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer and the answer document it sends within the open's limit (H2, H3), when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/history.json` | A person's history on the version's pod (H4): its checks in their order and the status of each, the history request it sends the backend (H5), what it relays of the answer (H6), `no-store` on every answer, the log line of a 503; no handler, no audit line, no model | `ConversationHistoryController`, `AirlockAdmissionService.admitToHistory`, `BackendConversations.history`, `GlobalExceptionHandler` | `apps/airlock` `ConversationHistoryConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/borrowed-tools.json` | A version's tools of its own code and those other airlocks lend it (`<airlock>/<tool>` in `spec.tools`), as the loader reads them, and the loader's refusals of a name it cannot take | `ConfigurationLoader`, `BorrowedTool`, `AirlockVersionDocument.ownTools`, `AirlockVersionDocument.borrowedTools`, `Names.SLUG` | `libs/config` `BorrowedToolsConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_tools.py` |
+| `cases/documents/connector.json` | Whether an `AirlockVersion` is a connector, the tool server of its airlock it names and the tools it offers, and the loader's refusals of a connector it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Connector`, `ConnectorRules.connectorProblems` | `libs/config` `ConnectorConformanceTest` | `libs/runtime-python/tests/conformance/test_connector.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 | `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` |
 | `cases/documents/lending.json` | Which airlocks an airlock lends tools to, and which (`spec.lending`), as the loader reads the block, and the loader's refusals of a block it cannot take | `ConfigurationLoader`, `AirlockDocument.Lending`, `Names.SLUG_RULE`, `Names.VERSION_RULE`, `Names.problems` | `libs/config` `LendingConformanceTest` | `libs/runtime-python/tests/conformance/test_lending.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
+| `cases/documents/tool-servers.json` | The outside tool servers an airlock defines (`spec.toolServers`), as the loader reads them, and the loader's refusals of an entry it cannot take, the address rule among them | `ConfigurationLoader`, `AirlockDocument.ToolServer`, `ConnectorRules.toolServerProblems`, `Names.DATA_SOURCE_ID_RULE` | `libs/config` `ToolServersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_servers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
 | `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
@@ -1158,6 +1160,38 @@ Python airlock's `version_of`), so no pod takes a borrowed name for a tool of it
 server; discovery (`DiscoveredAirlock`) lists `spec.tools` as written, a borrowed tool in its documents' form. Those
 are pinned by each runtime's own tests, not by this file.
 
+## documents/connector.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text: the Airlock `archive` defines two tool
+servers, `archive` and `ledger`; `version`, the name of the `AirlockVersion`'s file, whose text ends inside its `spec`
+after `airlock` and `version`. A case: `fragment`, YAML as it stands in that document, its indentation included, and
+`expect`. The runner appends the fragment to the version's text, writes every file and loads the directory. `expect`
+is one of three: `connector` with `tools`, what the loader reads for `AirlockVersion archive-v1`, its block as
+`{"toolServer"}` (`null` for a chat version) and its tools as written, in their order, compared as JSON; `problems`,
+the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and each
+language says so in its own parser's words (a `connector` or a `toolServer` of another shape, `connector: ~`, an
+unknown or repeated key).
+
+Pinned: the key makes the connector, as it makes a gateway: `connector` with nothing under it, `{}` or a blank
+`toolServer` is a connector that names no tool server (`spec.connector.toolServer is required`), never a chat version,
+and a tilde, null to a YAML 1.1 reader and a text to Java's, is refused either way (`connector-tilde`). The tool
+server is one its airlock defines (`spec.connector.toolServer <id> is no tool server of this airlock`). A connector
+has no model, no prompt, no stage, no code, is never a draft and is no gateway: beside its block, `llm` (written),
+`llms` (an entry), `prompt` (written, even blank), `preLLM` or `postLLM` (a handler), `jar`, `draft` and `gateway` are
+each told, in that order, as `spec.connector: a connector has no <field>`; an empty list is no field, since the backend
+writes empty handler and model lists on every version. A version with both blocks is judged as a connector alone: the
+gateway's own lines are not told (`beside-a-gateway`). A connector lists at least one tool (`spec.tools: a connector
+lists at least one tool`), and every distinct name with a `/` is told once, in list order, as `spec.tools: <name> is a
+borrowed tool: a connector borrows nothing`, whatever its form: the borrowed tools' rule of form
+(`borrowed-tools.json`) does not run for a connector (`a-malformed-slash-name`). Still told for a connector: the names
+every version's tools are held to (`spec.tools lists search_minutes twice`, `spec.tools "search minutes" has a space in
+it`), each own model's lines, a draft's own lines (`draft: {}` also gives `spec.draft.testers is required`) and the
+version's identity. Not told: `spec.llm is required`, `spec.prompt is required`, `lists tools or handlers but has no
+jar`, the code's other lines and the gateway's rule. Every line starts `<file>: AirlockVersion <name>: `.
+
+Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
+text; the Python loader refuses it.
+
 ## documents/draft.json
 
 Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
@@ -1271,6 +1305,43 @@ it`), one listed twice (`lists <id> twice`), and `*` (`* is no wildcard: list ea
 tools to clients nobody named. A client among the machine clients and the tool callers at once is kept in both: each
 list is read on its own. The field is left out of a rendered document when empty (`@JsonInclude(NON_EMPTY)`), so an
 airlock without it renders, and hashes to a revision, as before: the controller's `RendererTest` holds that.
+
+## documents/tool-servers.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `airlock`, the name of the `Airlock`'s file,
+whose text ends after its `access` block, inside its `spec`. The chat version `archive-v1` is there so that the Python
+loader, which reads an Airlock through a version, reads it. A case: `toolServers`, the YAML appended to the airlock's
+text, its indentation included (empty: the airlock has none), and `expect`. The runner appends it, writes every file
+and loads the directory. `expect` is one of three: `toolServers`, the entries the loader reads for `Airlock archive`
+(Java the `toolServers()` of its spec, Python the `tool_servers` of version `archive/v1`), each `{id, url, audience,
+clientId, secretRef}` as read, `null` for a field left out, in their order, `[]` when it defines none; `problems`, the
+loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and each language
+says so in its own parser's words (a list, an entry or a field of another shape, an unknown key, `clientSecret`
+among them, a repeated key, the list outside the `spec`).
+
+Pinned: absent, with nothing under it or empty, the airlock defines no tool server, and an absent list is written back
+without the key, so every Airlock written before the field keeps its revision. Entries are kept as written and in their
+order, never sorted. Each entry is checked in the order `id`, `url`, `audience`, `clientId`, and every problem is told,
+each naming its entry by its index (`spec.toolServers[<i>]`). An `id` is required, under the rule of data source ids,
+the whole id (`spec.toolServers[<i>].id <id>: <the rule>`), and defined once (`is listed twice`, on the later entry):
+the three are one chain, the first that holds. A `url` is required; then one holding `@`, `?` or `#` is told as
+`spec.toolServers[<i>].url must hold no user, no query and no fragment`; then it must match
+`^(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[!-~]*)?$` whole, and with `http` its host, lower-cased in ASCII, must end
+in `.svc` or `.cluster.local`, else `spec.toolServers[<i>].url must be https, or http for a service inside the
+cluster`: the scheme is lower case, a host named `svc` does not end in `.svc`, an IPv6 literal is refused (the egress
+map names hosts), the path is printable ASCII without a space (a no-break space is none), a port has one to five
+digits. These three are a second chain. No sentence echoes an address, since one can carry a password
+(`a-user-and-password`). An `audience` is required. A `clientId` left out is AIsolate's own; written, it is neither
+blank nor holds a space, a tab, a line feed, a vertical tab, a form feed or a carriage return (Java's `\s`), else
+`spec.toolServers[<i>].clientId must be a client id without spaces; leave it out for AIsolate's own`. `secretRef` is
+not the loader's to require: the backend sets it in the airlock's form, and the controller requires it for the tool
+server a connector names. No document holds the secret itself (`the-secret-itself`). Blank is Java's `String.isBlank`.
+Every line starts `<file>: Airlock <name>: `.
+
+Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
+text; the Python loader refuses it. Nor `toolServers: ~`: Java's reader takes the tilde for a text and refuses it, while
+YAML 1.1 reads it as null, which defines none, as `lending: ~` already reads differently; neither reading opens
+anything.
 
 ## door/door.json
 

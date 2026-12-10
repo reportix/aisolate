@@ -1044,6 +1044,115 @@ class ConfigurationLoaderTest {
     assertThat(revision).isEqualTo(plain.revision());
   }
 
+  @Test
+  void givenAnAirlockWithoutToolServers_whenWritten_thenItsCanonicalFormIsAsBeforeTheField() {
+    // Arrange: the fixture's Airlock, and the same one built as every caller built it before the
+    // field, with the eight-argument constructor
+    AirlockDocument airlock = ConfigurationLoader.load(FIXTURES).airlocks().get("hr-assistant");
+    AirlockDocument.Spec spec = airlock.spec();
+    AirlockDocument before =
+        new AirlockDocument(
+            airlock.metadata(),
+            new AirlockDocument.Spec(
+                spec.space(),
+                spec.displayName(),
+                spec.description(),
+                spec.access(),
+                spec.llms(),
+                spec.dataSources(),
+                spec.conversations(),
+                spec.lending()));
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(airlock);
+
+    // Assert: absent is null, never an empty list, which would be written and give every airlock
+    // already deployed another revision
+    assertThat(spec.toolServers()).isNull();
+    assertThat(airlock.toolServers()).isEmpty();
+    assertThat(airlock).isEqualTo(before);
+    assertThat(canonical)
+        .doesNotContain("toolServers")
+        .isEqualTo(ConfigurationLoader.canonical(before));
+  }
+
+  @Test
+  void givenAVersionWithoutAConnector_whenWritten_thenItsCanonicalFormIsAsBeforeTheField() {
+    // Arrange: the fixture's version, and the same one built as every caller built it before the
+    // field, with the twelve-argument constructor
+    AirlockVersionDocument version =
+        ConfigurationLoader.load(FIXTURES).airlockVersions().get("hr-assistant-v1");
+    AirlockVersionDocument.Spec spec = version.spec();
+    AirlockVersionDocument before =
+        new AirlockVersionDocument(
+            version.metadata(),
+            new AirlockVersionDocument.Spec(
+                spec.airlock(),
+                spec.version(),
+                spec.description(),
+                spec.preLLM(),
+                spec.llm(),
+                spec.prompt(),
+                spec.tools(),
+                spec.postLLM(),
+                spec.llms(),
+                spec.jar(),
+                spec.draft(),
+                spec.gateway()));
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(version);
+
+    // Assert: byte for byte, so no running version restarts for a field it does not use
+    assertThat(spec.connector()).isNull();
+    assertThat(version.isConnector()).isFalse();
+    assertThat(version.isChat()).isTrue();
+    assertThat(version).isEqualTo(before);
+    assertThat(canonical)
+        .doesNotContain("connector")
+        .isEqualTo(ConfigurationLoader.canonical(before));
+  }
+
+  @Test
+  void givenAnAirlockWithToolServersAndALending_whenWithoutLending_thenItKeepsItsToolServers()
+      throws IOException {
+    // Arrange: hr-assistant defines a tool server and lends a tool of its version
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n"
+                    + "  toolServers:\n"
+                    + "  - {id: archive, url: 'https://archive.internal.example/mcp',"
+                    + " audience: archive-api, secretRef: hr-acme-hr-assistant-ts-archive-k3x9pa}\n"
+                    + "  lending:\n"
+                    + "    version: v1\n"
+                    + "    to:\n"
+                    + "    - {space: planning, airlock: workforce-cost, tools: [read_records]}"));
+    AirlockDocument lender = configuration.airlocks().get("hr-assistant");
+
+    // Act
+    AirlockDocument without = lender.withoutLending();
+
+    // Assert: a connector's pod is served its airlock without the lending, and still finds the
+    // tool server its block names
+    assertThat(without.lends()).isFalse();
+    assertThat(without.spec().lending()).isNull();
+    assertThat(without.spec().toolServers())
+        .containsExactly(
+            new AirlockDocument.ToolServer(
+                "archive",
+                "https://archive.internal.example/mcp",
+                "archive-api",
+                null,
+                "hr-acme-hr-assistant-ts-archive-k3x9pa"));
+    assertThat(without.toolServer("archive")).isEqualTo(lender.toolServer("archive"));
+    assertThat(without.toolServer("ledger")).isNull();
+    assertThat(ConfigurationLoader.canonical(without))
+        .contains("toolServers")
+        .doesNotContain("lending");
+  }
+
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',

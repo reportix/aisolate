@@ -257,6 +257,10 @@ public final class ConfigurationLoader {
       if ("AirlockVersion".equals(kind) && body.path("spec").path("gateway").isNull()) {
         ((ObjectNode) body.get("spec")).putObject("gateway");
       }
+      // And the connector: with nothing under it, it is a connector that names no tool server.
+      if ("AirlockVersion".equals(kind) && body.path("spec").path("connector").isNull()) {
+        ((ObjectNode) body.get("spec")).putObject("connector");
+      }
       try {
         switch (kind) {
           case "Global" ->
@@ -333,6 +337,7 @@ public final class ConfigurationLoader {
         validateAirlockAccess(spec.access(), where);
         validateConversations(spec.conversations(), where);
         validateLending(airlock, where);
+        validateToolServers(airlock, where);
         validateLlms(spec.llms(), where + ": spec.llms");
         validateDataSources(spec.dataSources(), where + ": spec.dataSources");
       }
@@ -347,6 +352,15 @@ public final class ConfigurationLoader {
         SpaceDocument space =
             airlock == null || airlock.spec() == null ? null : spaces.get(airlock.spec().space());
         boolean catalogue = space != null && space.spec() != null;
+        // A connector runs no code and has no model: its own rule replaces the code's, the main
+        // LLM's and, for a version with both blocks, the gateway's.
+        if (version.isConnector()) {
+          validateConnector(
+              version,
+              airlock == null || airlock.spec() == null ? null : airlock.toolServers(),
+              where);
+          continue;
+        }
         // A gateway runs no code and has no main LLM: its own rule replaces the code's and the main
         // LLM's.
         if (version.isGateway()) {
@@ -400,6 +414,29 @@ public final class ConfigurationLoader {
     }
 
     /**
+     * Each entry's rules ({@link ConnectorRules}), each sentence after the document and "spec.".
+     */
+    private void validateToolServers(AirlockDocument airlock, String where) {
+      ConnectorRules.toolServerProblems(airlock.spec().toolServers())
+          .forEach(problem -> problems.add(where + ": spec." + problem));
+    }
+
+    /**
+     * A connector's block and the fields beside it ({@link ConnectorRules}), each sentence after
+     * the document and "spec.".
+     *
+     * @param toolServers its airlock's, null when the airlock is unknown or has no spec, which is
+     *     told already: the block's tool server is then not looked up
+     */
+    private void validateConnector(
+        AirlockVersionDocument version,
+        List<AirlockDocument.ToolServer> toolServers,
+        String where) {
+      ConnectorRules.connectorProblems(version, toolServers)
+          .forEach(problem -> problems.add(where + ": spec." + problem));
+    }
+
+    /**
      * The Airlock the version names, or null. The name is checked only against a known airlock and
      * a valid label: a typo in either would otherwise also read as a wrong name.
      */
@@ -424,7 +461,7 @@ public final class ConfigurationLoader {
 
     /**
      * What an exchange runs, in its order: a chat version always names its llm and its prompt, a
-     * gateway neither ({@link #validateGateway}).
+     * gateway ({@link #validateGateway}) and a connector ({@link #validateConnector}) neither.
      */
     private void validateVersion(AirlockVersionDocument version, String where) {
       AirlockVersionDocument.Spec spec = version.spec();
@@ -434,15 +471,18 @@ public final class ConfigurationLoader {
           where + ": spec.preLLM.contextPreparator.handlers");
       validateNames(
           "name", version.memoryHandlers(), where + ": spec.preLLM.conversationMemory.handlers");
-      if (!version.isGateway() && blank(spec.llm())) {
+      if (version.isChat() && blank(spec.llm())) {
         problems.add(where + ": spec.llm is required");
       }
-      if (!version.isGateway() && blank(spec.prompt())) {
+      if (version.isChat() && blank(spec.prompt())) {
         problems.add(where + ": spec.prompt is required");
       }
       validateNames("name", spec.tools(), where + ": spec.tools");
-      BorrowedTool.problems(spec.tools())
-          .forEach(problem -> problems.add(where + ": spec.tools " + problem));
+      // A connector borrows nothing: its own rule tells every name with a slash, whatever its form.
+      if (!version.isConnector()) {
+        BorrowedTool.problems(spec.tools())
+            .forEach(problem -> problems.add(where + ": spec.tools " + problem));
+      }
       validateLlms(spec.llms(), where + ": spec.llms");
       validateNames(
           "name", version.verifierHandlers(), where + ": spec.postLLM.answerVerifier.handlers");

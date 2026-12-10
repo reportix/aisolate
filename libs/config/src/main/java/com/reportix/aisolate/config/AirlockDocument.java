@@ -6,8 +6,9 @@ import java.util.List;
 /**
  * An airlock as the AIsolate UI defines it: the space it belongs to, its name, its description, who
  * may ask it, the LLMs and data sources its versions see beside the space's and the global ones,
- * whether it keeps conversations, and the tools of one of its versions it lends to other airlocks.
- * What runs is its versions', which name it; before the first deploy it has none.
+ * whether it keeps conversations, the tools of one of its versions it lends to other airlocks, and
+ * the outside tool servers its connectors take their tools from. What runs is its versions', which
+ * name it; before the first deploy it has none.
  */
 public record AirlockDocument(Metadata metadata, Spec spec) {
 
@@ -19,6 +20,9 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
    *     setting, keeps none and is written back without the key
    * @param lending the tools it lends to other airlocks; null, as every airlock written before the
    *     block, lends none and is written back without the key, so its revision stays as it was
+   * @param toolServers the outside tool servers its connectors take their tools from, in the order
+   *     written; null when absent, as every airlock written before the field, and then written back
+   *     without the key: an empty list would be written, and give every airlock another revision
    */
   public record Spec(
       String space,
@@ -28,10 +32,26 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
       List<Llm> llms,
       List<DataSource> dataSources,
       Conversations conversations,
-      Lending lending) {
+      Lending lending,
+      List<ToolServer> toolServers) {
     public Spec {
       llms = llms == null ? List.of() : List.copyOf(llms);
       dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
+      toolServers = toolServers == null ? null : List.copyOf(toolServers);
+    }
+
+    /** An airlock that defines no tool server. */
+    public Spec(
+        String space,
+        String displayName,
+        String description,
+        Access access,
+        List<Llm> llms,
+        List<DataSource> dataSources,
+        Conversations conversations,
+        Lending lending) {
+      this(
+          space, displayName, description, access, llms, dataSources, conversations, lending, null);
     }
 
     /** An airlock that lends nothing. */
@@ -43,7 +63,7 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
         List<Llm> llms,
         List<DataSource> dataSources,
         Conversations conversations) {
-      this(space, displayName, description, access, llms, dataSources, conversations, null);
+      this(space, displayName, description, access, llms, dataSources, conversations, null, null);
     }
 
     /** An airlock that says nothing of conversations and lends nothing. */
@@ -54,18 +74,45 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
         Access access,
         List<Llm> llms,
         List<DataSource> dataSources) {
-      this(space, displayName, description, access, llms, dataSources, null, null);
+      this(space, displayName, description, access, llms, dataSources, null, null, null);
     }
 
     /**
      * The same spec without its lending block: what a version's pods are served, since their
      * revision hashes the Airlock and a new revision restarts them, and a lending must restart
-     * neither airlock.
+     * neither airlock. The tool servers stay: a connector's own loader looks up the one its block
+     * names.
      */
     public Spec withoutLending() {
-      return new Spec(space, displayName, description, access, llms, dataSources, conversations);
+      return new Spec(
+          space,
+          displayName,
+          description,
+          access,
+          llms,
+          dataSources,
+          conversations,
+          null,
+          toolServers);
     }
   }
+
+  /**
+   * An outside MCP server whose tools a connector of this airlock offers, reached with a token
+   * exchanged for the person's. The loader checks each entry alone ({@link
+   * ConnectorRules#toolServerProblems}).
+   *
+   * @param id its name among the airlock's tool servers, which a connector's block names; under the
+   *     rule of data source ids, since it ends up in names and lines as theirs do
+   * @param url its address: https, or http for a service inside the cluster
+   * @param audience the audience the server's tokens name, the one the exchange asks for
+   * @param clientId the client of the exchange at the identity provider; null for AIsolate's own
+   * @param secretRef the Secret that holds that client's secret: a document never holds the secret
+   *     itself. The controller requires it for the tool server a connector names, as a data
+   *     source's
+   */
+  public record ToolServer(
+      String id, String url, String audience, String clientId, String secretRef) {}
 
   /** keep: null reads false. retentionDays: null for the install's. */
   public record Conversations(Boolean keep, Integer retentionDays) {}
@@ -150,6 +197,19 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
   /** The block is there and lends to at least one airlock. */
   public boolean lends() {
     return spec != null && spec.lending() != null && !spec.lending().to().isEmpty();
+  }
+
+  /** Its tool servers in the order written; none when it defines none. */
+  public List<ToolServer> toolServers() {
+    return spec == null || spec.toolServers() == null ? List.of() : spec.toolServers();
+  }
+
+  /** Its tool server of that id, or null. */
+  public ToolServer toolServer(String id) {
+    return toolServers().stream()
+        .filter(toolServer -> id != null && id.equals(toolServer.id()))
+        .findFirst()
+        .orElse(null);
   }
 
   /** The same document without its lending block ({@link Spec#withoutLending}). */
