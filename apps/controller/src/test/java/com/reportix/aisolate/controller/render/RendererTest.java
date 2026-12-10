@@ -1899,6 +1899,65 @@ class RendererTest {
         .doesNotContain(TestSettings.PROXIED_HOST);
   }
 
+  static Stream<Arguments> connectorsBesideTheProxy() {
+    String mapped = "https://" + MAPPED_TOOL_HOST + "/mcp";
+    String proxy = "aisolate.dev/role=egress-proxy:3128";
+    List<String> common =
+        List.of("app=tempo:4318", "app=backend:" + Renderer.AUDIT_INGEST_PORT, "app=keycloak:8080");
+    return Stream.of(
+        arguments(
+            named("a mapped tool server, the identity provider reached directly", MAPPED),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common)
+                .flatMap(List::stream)
+                .toList()),
+        arguments(
+            named("a proxied tool server", MAPPED),
+            MINUTES_URL,
+            Stream.of(List.of("k8s-app=kube-dns:53"), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()),
+        arguments(
+            named(
+                "a mapped tool server, the identity provider proxied",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "keycloak.localtest.me"))),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("connectorsBesideTheProxy")
+  void
+      givenTheProxyOn_whenAConnectorIsRendered_thenItsPolicyNamesTheProxyOnlyWhenItsToolServerOrTheIdentityProviderIsProxied(
+          ControllerProperties settings, String url, List<String> peers) {
+    // Arrange: the proxy lets every pod it admits through to every domain on its one list, the
+    // proxied model hosts among them
+    Renderer proxied = new Renderer(settings);
+    Configuration release = withToolServers(RELEASE, minutesAt(url));
+
+    // Act
+    List<HasMetadata> connector = proxied.render(release, MINUTES, OWNERS);
+    List<HasMetadata> chat = proxied.render(release, HR_V1, OWNERS);
+
+    // Assert: the connector's peers whole, so its pod reaches the proxy only for a host it needs
+    // through it; its JVM keeps its route; both policies of the chat version beside it keep the
+    // proxy's rule
+    assertThat(egressPeers(findPolicy(connector, MINUTES_POD))).containsExactlyElementsOf(peers);
+    assertThat(findEnv(findDeployment(connector, MINUTES_POD), "JDK_JAVA_OPTIONS"))
+        .startsWith("-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 ");
+    assertThat(of(chat, NetworkPolicy.class))
+        .hasSize(2)
+        .allSatisfy(policy ->
+            assertThat(egressPeers(policy)).contains("aisolate.dev/role=egress-proxy:3128"));
+  }
+
   @Test
   void
       givenAConnector_whenRendered_thenItsEnvHoldsItsToolServerAndItsSecretByReferenceAndNoModelDataSourceOrMcpServer() {

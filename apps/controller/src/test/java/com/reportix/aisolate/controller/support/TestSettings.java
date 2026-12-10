@@ -116,6 +116,35 @@ public final class TestSettings {
         s.connectors());
   }
 
+  /** The same installation with its egress proxy letting {@code domains} through, and no other. */
+  public static ControllerProperties withProxyDomains(
+      ControllerProperties s, List<String> domains) {
+    ControllerProperties.Proxy proxy = s.egress().proxy();
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        new ControllerProperties.Egress(
+            s.egress().dns(),
+            s.egress().ingressFrom(),
+            s.egress().hosts(),
+            new ControllerProperties.Proxy(proxy.enabled(), proxy.host(), proxy.port(), domains)),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        s.lending(),
+        s.connectors());
+  }
+
   /** The same installation with {@code host} mapped to {@code peer}, beside its other hosts. */
   public static ControllerProperties withEgressHost(
       ControllerProperties s, String host, Map<String, Object> peer) {

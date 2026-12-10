@@ -78,9 +78,10 @@ import tools.jackson.databind.node.ObjectNode;
  * what a lending changes is that Secret and the airlock pod's NetworkPolicy alone, so it restarts
  * no pod. A gateway is its airlock pod alone, given the models it serves and no other model or data
  * source, and nothing of lending. A connector is its airlock pod alone too, which no person asks:
- * given its tool server and no model or data source, it lends and borrows nothing, so it has a
- * lending Secret, a Service on the lending port alone and no Ingress. Pure: documents and settings
- * in, objects out; the golden test pins the output.
+ * given its tool server and no model or data source, it borrows nothing and lends as any lending
+ * version, so it has a lending Secret, a Service on the lending port alone and no Ingress; its pod
+ * answers 404 on that port until its lending entry is built. Pure: documents and settings in,
+ * objects out; the golden test pins the output.
  */
 @RequiredArgsConstructor
 public final class Renderer {
@@ -219,8 +220,9 @@ public final class Renderer {
             selectDataSources(served, version),
             served.toolServerOf(version),
             owners.of("AirlockVersion", version));
-    // A connector lends and borrows nothing: whatever its airlock is lent, its pod holds no
-    // lending's secret and reaches no lending pod.
+    // A connector borrows nothing: whatever its airlock is lent, its pod holds no lending's secret
+    // and reaches no lending pod. It lends as any lending version, though its pod answers 404 on
+    // the lending port until its lending entry is built.
     LendingView view = t.connector() ? new LendingView(lending.lent(), List.of()) : lending;
     // Applied in this order: a narrower policy is in force before the pods it narrows start.
     List<HasMetadata> objects = new ArrayList<>();
@@ -376,7 +378,7 @@ public final class Renderer {
     List<NetworkPolicyEgressRule> egress = new ArrayList<>();
     egress.add(Peers.egress(settings.egress().dns(), "UDP", "TCP"));
     egress.addAll(buildHostEgress(Stream.of(settings.otlpEndpoint())));
-    egress.addAll(buildCommonEgress());
+    egress.addAll(buildCommonEgress(true));
     return new NetworkPolicyBuilder()
         .withMetadata(buildDiscoveryMeta(buildDiscoverySelector(), spaces))
         .withNewSpec()
@@ -707,7 +709,8 @@ public final class Renderer {
    * tool server's, the trace collector's, its data sources', its MCP server, then each lending
    * version's airlock pod its airlock borrows from, the backend's ingest and the common peers. The
    * lending rules are a gateway's never: it runs no tool. The ingress controller's is a connector's
-   * never: no person asks it.
+   * never: no person asks it. The proxy's is a connector's only when it needs it ({@link
+   * #reachesThroughProxy}).
    */
   private HasMetadata buildAirlockPolicy(Target t, LendingView lending) {
     List<NetworkPolicyEgressRule> egress = new ArrayList<>();
@@ -743,7 +746,7 @@ public final class Renderer {
       // The backend's ingest port alone: its API stays out of reach of a pod holding user tokens.
       egress.add(buildBackendIngestEgress());
     }
-    egress.addAll(buildCommonEgress());
+    egress.addAll(buildCommonEgress(!t.connector() || reachesThroughProxy(t)));
     return new NetworkPolicyBuilder()
         .withMetadata(buildMeta(t.airlockPod(), buildAirlockSelector(t), t.revision(), t.owner()))
         .withNewSpec()
@@ -759,8 +762,11 @@ public final class Renderer {
   /**
    * The airlock pods of a borrowing airlock, of every one of its versions, on the lending port
    * alone. A pod selector alone as the peer: it reaches no other namespace, and selects by the
-   * borrowing airlock's id, unique in this one. Its gateway's pods match too, but have no egress
-   * rule to here.
+   * borrowing airlock's id, unique in this one. The pods of its gateways and of its connectors
+   * match too, since they carry the same role; only their own egress keeps them out: a gateway's
+   * policy draws no lending rule, and {@link #render} empties a connector's borrowed list, so
+   * neither policy reaches here. That emptying is what holds a connector's pod, which holds an
+   * outside server's client secret, off every lending pod.
    */
   private static NetworkPolicyIngressRule buildLendingIngress(LendingView.Lent lent) {
     return new NetworkPolicyIngressRuleBuilder()
@@ -822,7 +828,7 @@ public final class Renderer {
     if (delivers(t)) {
       egress.add(buildBackendIngestEgress());
     }
-    egress.addAll(buildCommonEgress());
+    egress.addAll(buildCommonEgress(true));
     return new NetworkPolicyBuilder()
         .withMetadata(buildMeta(t.mcpServer(), buildMcpServerSelector(t), t.revision(), t.owner()))
         .withNewSpec()
@@ -977,12 +983,15 @@ public final class Renderer {
     return all;
   }
 
-  /** The identity provider (JWKS) and, when rendered, the egress proxy: peers of both pod kinds. */
-  private List<NetworkPolicyEgressRule> buildCommonEgress() {
+  /**
+   * The identity provider (JWKS) and, when rendered and {@code proxy}, the egress proxy: peers of
+   * both pod kinds.
+   */
+  private List<NetworkPolicyEgressRule> buildCommonEgress(boolean proxy) {
     List<NetworkPolicyEgressRule> rules = new ArrayList<>();
     Map<String, Object> identity = settings.identity().egress();
     if (identity != null && !identity.isEmpty()) rules.add(Peers.egress(identity));
-    if (settings.egress().proxy() != null && settings.egress().proxy().enabled()) {
+    if (proxy && settings.egress().proxy() != null && settings.egress().proxy().enabled()) {
       rules.add(
           new NetworkPolicyEgressRuleBuilder()
               .withTo(
@@ -996,6 +1005,22 @@ public final class Renderer {
               .build());
     }
     return rules;
+  }
+
+  /**
+   * Whether a connector's pod needs the egress proxy: its tool server's host is proxied, or the
+   * identity provider's (its issuer's or its JWK set's, as {@link #buildProxyEnv} reads them). The
+   * proxy has one list of domains for every pod it admits, the proxied model hosts among them, so a
+   * connector that reaches it for nothing it needs would reach them all: it would reach more than
+   * its one outside host and the identity provider.
+   */
+  private boolean reachesThroughProxy(Target t) {
+    return Stream.of(
+            t.toolServer().url(), settings.identity().issuerUri(), settings.identity().jwkSetUri())
+        .filter(Renderer::notBlank)
+        .map(Urls::host)
+        .filter(Objects::nonNull)
+        .anyMatch(settings.egress()::proxies);
   }
 
   /**
