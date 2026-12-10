@@ -1169,23 +1169,27 @@ after `airlock` and `version`. A case: `fragment`, YAML as it stands in that doc
 is one of three: `connector` with `tools`, what the loader reads for `AirlockVersion archive-v1`, its block as
 `{"toolServer"}` (`null` for a chat version) and its tools as written, in their order, compared as JSON; `problems`,
 the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and each
-language says so in its own parser's words (a `connector` or a `toolServer` of another shape, `connector: ~`, an
-unknown or repeated key).
+language says so in its own parser's words (a `connector` or a `toolServer` of another shape, an unknown or repeated
+key). `connector: ~` is refused in two ways: Java's reader takes the tilde for a text where the block stands, while the
+Python loader, whose YAML 1.1 reads null, takes the key for a connector and refuses it with the rule's sentence
+`spec.connector.toolServer is required`.
 
 Pinned: the key makes the connector, as it makes a gateway: `connector` with nothing under it, `{}` or a blank
 `toolServer` is a connector that names no tool server (`spec.connector.toolServer is required`), never a chat version,
 and a tilde, null to a YAML 1.1 reader and a text to Java's, is refused either way (`connector-tilde`). The tool
 server is one its airlock defines (`spec.connector.toolServer <id> is no tool server of this airlock`). A connector
 has no model, no prompt, no stage, no code, is never a draft and is no gateway: beside its block, `llm` (written),
-`llms` (an entry), `prompt` (written, even blank), `preLLM` or `postLLM` (a handler), `jar`, `draft` and `gateway` are
-each told, in that order, as `spec.connector: a connector has no <field>`; an empty list is no field, since the backend
-writes empty handler and model lists on every version. A version with both blocks is judged as a connector alone: the
-gateway's own lines are not told (`beside-a-gateway`). A connector lists at least one tool (`spec.tools: a connector
-lists at least one tool`), and every distinct name with a `/` is told once, in list order, as `spec.tools: <name> is a
-borrowed tool: a connector borrows nothing`, whatever its form: the borrowed tools' rule of form
-(`borrowed-tools.json`) does not run for a connector (`a-malformed-slash-name`). Still told for a connector: the names
-every version's tools are held to (`spec.tools lists search_minutes twice`, `spec.tools "search minutes" has a space in
-it`), each own model's lines, a draft's own lines (`draft: {}` also gives `spec.draft.testers is required`) and the
+`llms` (an entry), `prompt` (written, even blank), `preLLM` or `postLLM` (a handler), `jar` (written), `draft` and
+`gateway` (the key, even with nothing under it, which Java's reader takes for an empty block:
+`beside-a-draft-with-nothing-under-it`, `beside-a-gateway-with-nothing-under-it`) are each told, in that order, as
+`spec.connector: a connector has no <field>`; an empty list is no field, since the backend writes empty handler and
+model lists on every version. A version with both blocks is judged as a connector alone: the gateway's own lines are not
+told (`beside-a-gateway`). A connector lists at least one tool (`spec.tools: a connector lists at least one tool`), and
+every distinct name with a `/` is told once, in list order, as `spec.tools: <name> is a borrowed tool: a connector
+borrows nothing`, whatever its form: the borrowed tools' rule of form (`borrowed-tools.json`) does not run for a
+connector (`a-malformed-slash-name`). Still told for a connector: the names every version's tools are held to
+(`spec.tools lists search_minutes twice`, `spec.tools "search minutes" has a space in it`), each own model's lines, a
+draft's own lines (`draft: {}`, and `draft:` with nothing under it, also give `spec.draft.testers is required`) and the
 version's identity. Not told: `spec.llm is required`, `spec.prompt is required`, `lists tools or handlers but has no
 jar`, the code's other lines and the gateway's rule. Every line starts `<file>: AirlockVersion <name>: `.
 
@@ -1317,7 +1321,9 @@ and loads the directory. `expect` is one of three: `toolServers`, the entries th
 clientId, secretRef}` as read, `null` for a field left out, in their order, `[]` when it defines none; `problems`, the
 loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and each language
 says so in its own parser's words (a list, an entry or a field of another shape, an unknown key, `clientSecret`
-among them, a repeated key, the list outside the `spec`).
+among them, a repeated key, the list outside the `spec`). An entry with nothing after its dash
+(`entry-with-nothing-after-its-dash`) is a null, which Java's reader refuses; the Python loader, whose schema check lets
+a null entry through, tells it in that check's words, `spec.toolServers[<i>] must be an object`.
 
 Pinned: absent, with nothing under it or empty, the airlock defines no tool server, and an absent list is written back
 without the key, so every Airlock written before the field keeps its revision. Entries are kept as written and in their
@@ -1331,13 +1337,16 @@ whole, as Java's `matches()` and Python's `fullmatch` take it, never a `$` that 
 (`url-ending-in-a-line-break`), and with `http` its host, lower-cased in ASCII, must end in `.svc` or `.cluster.local`,
 else `spec.toolServers[<i>].url must be https, or http for a service inside the cluster`: the scheme is lower case, a
 host named `svc` does not end in `.svc`, an IPv6 literal is refused (the egress map names hosts), the path is printable
-ASCII without a space (a no-break space is none), a port has one to five digits. These three are a second chain. No
-sentence echoes an address, since one can carry a password (`a-user-and-password`). An `audience` is required. A
-`clientId` left out is AIsolate's own; written, it is neither blank nor holds a space, a tab, a line feed, a vertical
-tab, a form feed or a carriage return (Java's `\s`), else `spec.toolServers[<i>].clientId must be a client id without
-spaces; leave it out for AIsolate's own`. `secretRef` is not the loader's to require: the backend sets it in the
-airlock's form, and the controller requires it for the tool server a connector names. No document holds the secret
-itself (`the-secret-itself`). Blank is Java's `String.isBlank`. Every line starts `<file>: Airlock <name>: `.
+ASCII without a space (a no-break space is none), a port has one to five digits. These three are a second chain. None
+of these sentences echoes an address, since one can carry a password (`a-user-and-password`); a parser's refusal of a
+scalar where an entry stands can quote the scalar, as for every record (Java's reader names `'archive'` in
+`entry-a-string`). An `audience` is required. A `clientId` left out is AIsolate's own; written, it is neither blank nor
+holds a space, a tab, a line feed, a vertical tab, a form feed or a carriage return (Java's `\s`), else
+`spec.toolServers[<i>].clientId must be a client id without spaces; leave it out for AIsolate's own`. `secretRef` is not
+the loader's to require: the backend sets it in the airlock's form, and the controller requires it for the tool server a
+connector names. No document holds the secret itself (`the-secret-itself`). Blank is Java's `String.isBlank`, so an
+audience of one no-break space is not blank and loads (`audience-a-no-break-space`). Every line starts `<file>: Airlock
+<name>: `.
 
 Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
 text; the Python loader refuses it. Nor `toolServers: ~`: Java's reader takes the tilde for a text and refuses it, while

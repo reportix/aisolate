@@ -142,6 +142,25 @@ def test_given_a_gateway_version_when_the_pod_starts_then_it_exits_1(tmp_path: P
             "Java airlock's image") in ran.stdout
 
 
+def test_given_a_connector_version_when_the_pod_starts_then_it_exits_1(tmp_path: Path) -> None:
+    # Arrange: the shared case's connector as the version this pod serves, and none of the pod's other variables
+    cases = read_case("documents", "connector.json")
+    [connector] = [case for case in cases["cases"] if case["id"] == "connector-of-archive"]
+    for name, text in cases["base"].items():
+        (tmp_path / name).write_text(text + connector["fragment"] if name == cases["version"] else text)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AISOLATE_", "MANAGEMENT_", "SPRING_"))}
+    env |= {"AISOLATE_CONFIG_DIR": str(tmp_path), "AISOLATE_AIRLOCK": "archive", "AISOLATE_VERSION": "v1"}
+
+    # Act
+    ran = subprocess.run([sys.executable, "-m", "aisolate_airlock"], env=env, capture_output=True, text=True,
+                         timeout=120, check=False)
+
+    # Assert: refused by name, as a gateway is, never served as a chat version without a model
+    assert ran.returncode == 1
+    assert ("ERROR aisolate_airlock: the airlock cannot start: AISOLATE_VERSION names a connector, which runs on the "
+            "Java airlock's image") in ran.stdout
+
+
 def test_given_a_version_that_borrows_when_mapped_then_its_tools_are_its_own_alone(
         borrowing: config.Configuration) -> None:
     # Arrange: hr's v1 lists a tool of its own code and one hr-contracts lends it (conftest)

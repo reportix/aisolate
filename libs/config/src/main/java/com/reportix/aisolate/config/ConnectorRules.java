@@ -15,7 +15,9 @@ import java.util.regex.Pattern;
  * backend's forms alike, so the two refuse the same document in the same words: the loader puts its
  * document and {@code spec.} in front of each sentence, a form nothing. Whether a tool server's
  * host is mapped and whether its Secret holds the client's secret change without the document
- * changing, so the controller tells them. No sentence echoes an address: one can carry a password.
+ * changing, so the controller tells them. No sentence of these rules echoes an address, since one
+ * can carry a password; the reader's refusal of a scalar where an entry stands can quote the
+ * scalar, as for every record.
  */
 public final class ConnectorRules {
 
