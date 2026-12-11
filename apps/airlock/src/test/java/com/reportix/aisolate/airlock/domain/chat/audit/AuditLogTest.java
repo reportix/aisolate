@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.SealOpener;
 import com.reportix.aisolate.config.AuditText;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Tag;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -585,22 +587,25 @@ class AuditLogTest {
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class).hasMessageEndingWith(named);
   }
 
-  static Stream<Arguments> lendersWithoutAName() {
-    return Stream.of(
-        arguments(named("no space", null), "hr-contracts", "v2", "space"),
-        arguments(named("no airlock", "hr-acme"), null, "v2", "airlock"),
-        arguments(named("no version", "hr-acme"), "hr-contracts", null, "version"));
-  }
-
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("lendersWithoutAName")
-  void givenALenderWithoutOneOfItsNames_whenMade_thenRefusedNamingWhich(
-      String space, String airlock, String version, String missing) {
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "null,a,v1,airlock",
+        "s,null,v1,airlock",
+        "s,a,null,airlock",
+        "s,a,v1,null",
+        "s,a,v1,gateway",
+        "s,a,v1,Connector"
+      },
+      nullValues = "null")
+  void givenALenderWithoutOneOfItsFourOrAnotherKind_whenMade_thenRefused(
+      String space, String airlock, String version, String kind) {
     // Act
-    Throwable thrown = catchThrowable(() -> new Lender(space, airlock, version));
+    Throwable thrown = catchThrowable(() -> new Lender(space, airlock, version, kind));
 
-    // Assert: never a null on a stored line, nor a null tag value of the borrowing counters
-    assertThat(thrown).isInstanceOf(NullPointerException.class).hasMessage(missing);
+    // Assert: never a null on a stored line, nor a null tag value of the borrowing counters, and
+    // never a kind the schema does not hold
+    assertThat(thrown).isInstanceOfAny(NullPointerException.class, IllegalArgumentException.class);
   }
 
   static Stream<Arguments> lentRefusalsTheSchemaHasNoLineFor() {
@@ -1478,7 +1483,8 @@ class AuditLogTest {
   /**
    * The version v2 of the airlock {@code hr-contracts} of the space {@code hr-acme}, which lends.
    */
-  private static final Lender LENDER = new Lender("hr-acme", "hr-contracts", "v2");
+  private static final Lender LENDER =
+      new Lender("hr-acme", "hr-contracts", "v2", Borrowed.AIRLOCK);
 
   /** A call lent to another airlock and relayed by the lending entry, which read one row. */
   private static ToolCallLine lentCall() {

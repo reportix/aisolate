@@ -449,18 +449,24 @@ arguments' refusal: answered to the model, not logged.
   these lines: the Python pod serves no connector, so its runner validates the examples against the schema and its key
   order, as the gateway's lines are a runtime's alone.
 - An exchange's line names the lending version of each borrowed call in that call's entry, `lender`, right after
-  `name`: an object of exactly `space`, `airlock` and `version`, in this order, as `borrowed.json` names the lending
-  version, whether the call answered or failed (it was made); the entry's `name` is the documents' name,
-  `<airlock>/<tool>`. An own tool's entry has no `lender`, not even as `null`, so its bytes stay. The line's
-  `unavailable`, right after `tools`, lists the borrowed tools the exchange did not offer the model, in the order of
-  the version's `spec.tools`: each an object of exactly `name` (the documents' name, one `/`) and `error`
-  (`not_lent`, `lender_unreachable` or `failed`), in this order. None is a call: none is in `tools`, none counts among
-  an exchange's three calls. It is there only when it holds one, never `[]` or `null`, so every other line keeps its
-  bytes. A refusal's and a `tool_call`'s lines have neither, on the line or on a tool entry. A tool entry's `error`
-  takes three more words on an exchange's line, which the borrowing pod alone writes, for a borrowed call:
-  `not_lent`, `lender_unreachable` and `limit`. Both `lender` and `unavailable` are readable on a sealed line as on a
-  clear one, as `borrower` is: in no part, and named by no part's additional authenticated data; a borrowed call's
-  `args` are sealed as any call's.
+  `name`: an object of exactly `space`, `airlock`, `version` and `kind`, in this order, as `borrowed.json` names the
+  lending version, whether the call answered or failed (it was made); `kind` is `airlock` or `connector`, the
+  controller's word on what the lending version is, which the pod takes from `borrowed.json` and never from what a
+  lender answers. The entry's `name` is the documents' name, `<airlock>/<tool>`. An own tool's entry has no `lender`,
+  not even as `null`, so its bytes stay. A connector's call there has its tool server's id as `data_source`, the
+  result's, and `null` for `rule_version`, `rules`, `obligations_hash` and `sql_hash`, since no rule of AIsolate's
+  applied to an outside server's answer: the schema's rule in `properties.tools.items` (an `if` on the `lender`'s
+  `kind` `connector`) pins them, and binds the kind alone, as an airlock's call that failed has `null` there too; that
+  `if` requires no key, so the keys a runner reads from the schema do not change. Its `rows` and `rows_hash` are any
+  call's, and a failed one names no data source, as any failed borrowed call. The line's `unavailable`, right after
+  `tools`, lists the borrowed tools the exchange did not offer the model, in the order of the version's `spec.tools`:
+  each an object of exactly `name` (the documents' name, one `/`) and `error` (`not_lent`, `lender_unreachable` or
+  `failed`), in this order. None is a call: none is in `tools`, none counts among an exchange's three calls. It is there
+  only when it holds one, never `[]` or `null`, so every other line keeps its bytes. A refusal's and a `tool_call`'s
+  lines have neither, on the line or on a tool entry. A tool entry's `error` takes three more words on an exchange's
+  line, which the borrowing pod alone writes, for a borrowed call: `not_lent`, `lender_unreachable` and `limit`. Both
+  `lender` and `unavailable` are readable on a sealed line as on a clear one, as `borrower` is: in no part, and named by
+  no part's additional authenticated data; a borrowed call's `args` are sealed as any call's.
 - A tool entry's keys are its properties, without `args` on a sealed line, without `lender` on an own tool's call, and
   without `passages`, `truncated` and `description_hash` on any call but a connector's. A runner reads the keys a line
   must have from the schema: its `required`, and the `required` of every rule of `allOf` whose `if` the line meets (each
@@ -470,9 +476,10 @@ arguments' refusal: answered to the model, not logged.
   it adds each key no `required` of the schema names, `borrower`, `tool_server`, `format`, `caller_system_text` and
   `unavailable`, where the line has it, and to a tool entry's `lender`, where the entry has it, so their place is
   checked too. So that `borrower` stays such a key, `tool_server` requires it through `dependentRequired`, as
-  `caller_system_text` requires `format`. A runner checks the order of the lines its runtime writes, clear and sealed,
-  not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant`
-  prints it.
+  `caller_system_text` requires `format`. A `lender`'s own keys are all four its schema requires, in the order of its
+  `properties`: `space, airlock, version, kind`. A runner checks the order of the lines its runtime writes, clear and
+  sealed, a `lender`'s keys among them, and of the examples, not only the schema. `ts` has no fraction when its
+  millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
   the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
   tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
@@ -505,16 +512,19 @@ arguments' refusal: answered to the model, not logged.
   a person the lending airlock does not admit: `reason` `role`, the call with its `args`), `exchange-borrowed.json` (an
   exchange of `planning/workforce-cost/v1` with one call of its own and one borrowed, `hr-contracts/read_headcount` from
   `hr-acme/hr-contracts/v2`, which read four rows, and `budget/read_budget` unavailable, `not_lent`),
-  `tool-call-connector.json` (a call the connector `records/archive/v1` served to `planning/workforce-cost/v1` from its
-  tool server `archive`: three rows, `passages` `null`, not truncated, with its `description_hash`),
-  `tool-call-connector-error.json` (a call of the same connector its server answered with an error: `server_error`, its
-  `args` held, as the call was sent, and its `description_hash`), `refusal-connector.json` (a call to the same connector
-  by a machine client's token: `reason` `client`, the call with its `args`), `openai.json` (in its own section below):
-  one line each, valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without
-  an ingest writes them. `exchange.json`'s call, `openai.json`'s and `tool-call.json`'s have `rules` and the same
-  fingerprint, the same restrictions applied whichever way the call came; `tool-error.json`'s and
-  `tool-call-error.json`'s failed calls and the refused ones of `refusal-door.json` and `refusal-lent.json` have `null`
-  for both.
+  `exchange-connector.json` (an exchange of the same version with one call, `archive/search_minutes`, lent by the
+  connector `records/archive/v1`, its `lender`'s `kind` `connector`: `data_source` `archive`, three rows, the rule
+  fields `null`, its `rows_hash` that of the archive's three minutes, `ev-1` of `grounding/connector-rows.json` without
+  `amount_text`; one figure sourced from them, nothing unavailable), `tool-call-connector.json` (a call the connector
+  `records/archive/v1` served to `planning/workforce-cost/v1` from its tool server `archive`: three rows, `passages`
+  `null`, not truncated, with its `description_hash`), `tool-call-connector-error.json` (a call of the same connector
+  its server answered with an error: `server_error`, its `args` held, as the call was sent, and its `description_hash`),
+  `refusal-connector.json` (a call to the same connector by a machine client's token: `reason` `client`, the call with
+  its `args`), `openai.json` (in its own section below): one line each, valid against the schema and in wire order. They
+  are clear lines, `"text": "clear"`, as a pod without an ingest writes them. `exchange.json`'s call, `openai.json`'s
+  and `tool-call.json`'s have `rules` and the same fingerprint, the same restrictions applied whichever way the call
+  came; `tool-error.json`'s and `tool-call-error.json`'s failed calls, the refused ones of `refusal-door.json` and
+  `refusal-lent.json`, and `exchange-connector.json`'s, which a connector lent, have `null` for both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -539,18 +549,24 @@ borrower, a lent call's refusal for `client`, without its call or in OpenAI's fo
 has a key of its own, has no `version` or a `version` that is no label. It holds it to its rules on `lender` and
 `unavailable` likewise: `refusal.json` and `tool-call.json` given `exchange-borrowed.json`'s `unavailable`,
 `tool-call.json`'s and `refusal-door.json`'s call given its `lender`, and `exchange-borrowed.json` changed to a `lender`
-that is `null`, has a key of its own (`secret`), has no `version` or a `version` that is no label, an `unavailable`
-entry for `limit`, with a key of its own (`call_id`), named as an own tool (`read_budget`) or with a second `/`
-(`budget/read/budget`), or an `unavailable` that is `[]` or `null`, are each refused. It holds it to its rules on
-`tool_server` likewise: `refusal-connector.json` without its `tool_server` (a `client` refusal at the lending entry,
-refused as before) or for `tester`; `exchange.json` given a `tool_server`; `tool-call-connector.json` without its
-`borrower`, with a `tool_server` that is no id (`Archive`), with a `rule_version`, or answered with both `rows` and
-`passages`; `tool-call-lent.json`'s call given a connector's `passages`, `truncated` and `description_hash`;
-`tool-call-error.json` made a lent call's (given `borrower`) that failed with a connector's word (`server_error`);
-`exchange.json`'s own call and `exchange-borrowed.json`'s borrowed one failed with `server_error`, as the asking
-airlock's line is its exchange line as always; and `tool-call-connector-error.json` failed with an airlock's
-(`failed`), or with `exchange_refused` and its `args` held, are each refused. The Python runner, whose airlock writes no connector line, validates the three connector examples
-against the schema and checks their keys and their tool entries' as above, instead of writing them.
+that is `null`, has a key of its own (`secret`), has no `version` or a `version` that is no label, has no `kind` or a
+`kind` that lends nothing (`gateway`), `exchange-connector.json`'s call given a `rule_version` (`v1.58ea46666797`),
+`rules` (`[]`), a `sql_hash` (`""`) or an `obligations_hash` (`""`), an `unavailable` entry for `limit`, with a key of
+its own (`call_id`), named as an own tool (`read_budget`) or with a second `/` (`budget/read/budget`), or an
+`unavailable` that is `[]` or `null`, are each refused, while `exchange-connector.json` with its `lender`'s `kind`
+`airlock` and the same `null` rule fields is valid (an airlock's call that failed has `null` there too, so the rule
+binds the connector's kind alone). It holds it to its rules on `tool_server` likewise: `refusal-connector.json` without
+its `tool_server` (a `client` refusal at the lending entry, refused as before) or for `tester`; `exchange.json` given a
+`tool_server`; `tool-call-connector.json` without its `borrower`, with a `tool_server` that is no id (`Archive`), with a
+`rule_version`, or answered with both `rows` and `passages`; `tool-call-lent.json`'s call given a connector's
+`passages`, `truncated` and `description_hash`; `tool-call-error.json` made a lent call's (given `borrower`) that failed
+with a connector's word (`server_error`); `exchange.json`'s own call and `exchange-borrowed.json`'s borrowed one failed
+with `server_error`, as the asking airlock's line is its exchange line as always; and `tool-call-connector-error.json`
+failed with an airlock's (`failed`), or with `exchange_refused` and its `args` held, are each refused. The Python
+runner, whose airlock writes no connector line, validates the connector's three examples (`tool-call-connector.json`,
+`tool-call-connector-error.json`, `refusal-connector.json`) against the schema and checks their keys and their tool
+entries' as above, instead of writing them; `exchange-connector.json` is an asking airlock's exchange line, which each
+runner writes as it writes `exchange-borrowed.json`.
 
 The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
 and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
@@ -1913,7 +1929,7 @@ What is pinned:
   model's>}}`, with no `_meta` and no `initialize` before it; `id` is the pod's client's counter, 1 at its first
   request, the lists numbered in the order of their airlocks' first tool in `spec.tools` (`hr-contracts`' 1,
   `budget`'s 2), then each call. The stream, the evidence and the line name the tool `hr-contracts/read_headcount`;
-  the line's entry names its `lender`, `{space, airlock, version}`, right after its name, and its rows by their
+  the line's entry names its `lender`, `{space, airlock, version, kind}`, right after its name, and its rows by their
   `rows_hash`; the answer's figure is sourced from the borrowed evidence. An own tool's entry has no `lender`
   (`no-borrowed-file`). `lending/entry.json`'s `a-borrowing-pods-request` sends these very requests to the lending
   entry.

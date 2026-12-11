@@ -23,6 +23,7 @@ import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.config.AuditText;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
@@ -2344,7 +2345,8 @@ class AgentLoopServiceTest {
   private static final String NO_ARGUMENTS = "{\"type\":\"object\",\"properties\":{}}";
 
   /** The lending version of hr-contracts, as borrowed.json names it. */
-  private static final Lender HR_CONTRACTS_V2 = new Lender("hr-acme", "hr-contracts", "v2");
+  private static final Lender HR_CONTRACTS_V2 =
+      new Lender("hr-acme", "hr-contracts", "v2", Borrowed.AIRLOCK);
 
   /** One team's headcount, as hr-contracts' MCP server writes the result of read_headcount. */
   private static String headcount() {
@@ -2489,7 +2491,10 @@ class AgentLoopServiceTest {
     JsonNode entry = line.path("tools").get(0);
     assertThat(entry.path("name").asString()).isEqualTo("hr-contracts/read_headcount");
     assertThat(entry.path("lender"))
-        .isEqualTo(json("{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+        .isEqualTo(
+            json(
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                    + "\"kind\":\"airlock\"}"));
     assertThat(entry.propertyNames()).containsSubsequence("name", "lender");
     assertThat(entry.path("rows_hash").asString())
         .isEqualTo(RowsHash.of(ToolEvidence.read(headcount()).rows()));

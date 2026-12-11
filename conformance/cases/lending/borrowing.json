@@ -75,7 +75,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people.",
@@ -174,7 +174,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ],
           "unavailable": [{"name": "budget/read_budget", "error": "not_lent"}]
         },
@@ -563,7 +563,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
           ]
         },
         "answer": "I couldn't reach the data to answer this.",
@@ -600,7 +600,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -636,7 +636,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "limit"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "limit"}
           ]
         },
         "answer": "I don't know"
@@ -672,7 +672,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -708,7 +708,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -744,7 +744,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -780,7 +780,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -816,7 +816,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -853,7 +853,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -889,7 +889,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -925,7 +925,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -961,7 +961,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -996,7 +996,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": null, "rows": 0, "rule_version": "7b2280eab4b5", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": null, "rows": 0, "rule_version": "7b2280eab4b5", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "error": null}
           ]
         },
         "answer": "I don't know"
@@ -1038,8 +1038,8 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"},
-            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"},
+            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -1102,7 +1102,7 @@
           "outcome": "answered",
           "tools": [
             {"name": "estimate_cost", "args": {"headcount": 12, "salary": 84000}, "data_source": null, "rows": 1, "rule_version": "3f1c0a9e2b7d", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "f50058ee4f1971fc19e337f283d6c3d6eaa00bdc8f3c84fcfaaba365eca3f11e", "error": null},
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null},
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null},
             {"name": "estimate_cost", "args": {"headcount": 40, "salary": 84000}, "data_source": null, "rows": 1, "rule_version": "3f1c0a9e2b7d", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "f50058ee4f1971fc19e337f283d6c3d6eaa00bdc8f3c84fcfaaba365eca3f11e", "error": null}
           ]
         },
@@ -1131,7 +1131,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance", "year": 2026}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance", "year": 2026}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people."
@@ -1166,7 +1166,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people.",

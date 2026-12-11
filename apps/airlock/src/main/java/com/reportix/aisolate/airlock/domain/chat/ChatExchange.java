@@ -735,7 +735,7 @@ final class ChatExchange implements Exchange {
     return run(
         tool.name(),
         tool.modelName(),
-        new Lender(lending.space(), lending.airlock(), lending.version()),
+        new Lender(lending.space(), lending.airlock(), lending.version(), lending.kind()),
         argumentsJson,
         arguments -> lenders.call(lending, tool.tool(), arguments, airlock.version(), timeout));
   }

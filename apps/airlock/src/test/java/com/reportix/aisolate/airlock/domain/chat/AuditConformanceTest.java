@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -85,6 +86,7 @@ class AuditConformanceTest {
         "refusal-lent.json",
         "openai.json",
         "exchange-borrowed.json",
+        "exchange-connector.json",
         "tool-call-connector.json",
         "tool-call-connector-error.json",
         "refusal-connector.json");
@@ -102,7 +104,8 @@ class AuditConformanceTest {
     record(log, expected, null);
 
     // Assert: a clear line's keys are those the schema requires of its kind and text, and those
-    // it may leave off that it has, in the order of its properties, and so are a tool entry's
+    // it may leave off that it has, in the order of its properties, and so are a tool entry's and
+    // its lender's; the line is the example's bytes, so the example's order is checked with it
     assertThat(audit.lines()).containsExactly(expected);
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
@@ -111,10 +114,11 @@ class AuditConformanceTest {
         .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line, line, "")));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
-        .forEach(entry ->
-            assertThat(names(entry))
-                .isEqualTo(
-                    inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL))));
+        .forEach(entry -> {
+          assertThat(names(entry))
+              .isEqualTo(inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL)));
+          assertLendersKeysInOrder(tool, entry);
+        });
   }
 
   /** The same events on a pod with an ingest, sealed with the key of the vectors. */
@@ -175,10 +179,13 @@ class AuditConformanceTest {
     assertThat(line.get("tools")).isEqualTo(readableCalls);
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
-        .forEach(entry ->
-            assertThat(names(entry))
-                .isEqualTo(inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL)))
-                .doesNotContain("args"));
+        .forEach(entry -> {
+          assertThat(names(entry))
+              .isEqualTo(inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL)))
+              .doesNotContain("args");
+          // the calls were compared above as trees, which are blind to order, so a lender's is here
+          assertLendersKeysInOrder(tool, entry);
+        });
     JsonNode sealed = schema.path("properties").path("sealed");
     assertThat(names(line.path("sealed"))).isEqualTo(names(sealed.path("properties")));
     assertThat(names(sealed.path("properties").path("parts").path("properties")))
@@ -255,6 +262,34 @@ class AuditConformanceTest {
             "a lender whose version is no label",
             "exchange-borrowed.json",
             line -> lender(line).put("version", "V2")),
+        // The kind is the controller's word on what lent the call, airlock or connector, and the
+        // line always says it
+        forbidden(
+            "a lender without its kind",
+            "exchange-borrowed.json",
+            line -> lender(line).remove("kind")),
+        forbidden(
+            "a lender of a kind that lends nothing",
+            "exchange-borrowed.json",
+            line -> lender(line).put("kind", "gateway")),
+        // No rule of AIsolate's applied to an outside server's answer, so a connector's call holds
+        // none
+        forbidden(
+            "a call lent by a connector with a rule version",
+            "exchange-connector.json",
+            line -> call(line, 0).put("rule_version", "v1.58ea46666797")),
+        forbidden(
+            "a call lent by a connector with the rules that matched",
+            "exchange-connector.json",
+            line -> call(line, 0).putArray("rules")),
+        forbidden(
+            "a call lent by a connector with a statement's hash",
+            "exchange-connector.json",
+            line -> call(line, 0).put("sql_hash", "")),
+        forbidden(
+            "a call lent by a connector with an obligations hash",
+            "exchange-connector.json",
+            line -> call(line, 0).put("obligations_hash", "")),
         // A tool reported unavailable is none of the exchange's calls: its words are the lists'
         forbidden(
             "a tool unavailable for the limit",
@@ -362,6 +397,23 @@ class AuditConformanceTest {
 
     // Assert
     assertThat(refusals).isNotEmpty();
+  }
+
+  @Test
+  void givenAnAirlocksBorrowedCallWithEveryRuleFieldNull_whenValidated_thenValid() {
+    // Arrange: an airlock's call that failed holds no rule either, so the schema's rule is on the
+    // connector's kind, never on the rule fields being null
+    Schema schema =
+        SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+            .getSchema(EXACT.readTree(path("audit-event.schema.json").toFile()));
+    ObjectNode line = (ObjectNode) EXACT.readTree(path("exchange-connector.json").toFile());
+    ((ObjectNode) call(line, 0).get("lender")).put("kind", "airlock");
+
+    // Act
+    List<?> refusals = schema.validate(line);
+
+    // Assert
+    assertThat(refusals).isEmpty();
   }
 
   static Stream<Arguments> outcomes() {
@@ -531,6 +583,18 @@ class AuditConformanceTest {
         .path("tools")
         .get(1)
         .get("lender");
+  }
+
+  /**
+   * A borrowed call's lender holds every key the schema gives it, in the schema's order: a schema
+   * does not see order, and both runtimes must write the same bytes.
+   */
+  private static void assertLendersKeysInOrder(JsonNode tool, JsonNode entry) {
+    if (entry.has("lender")) {
+      assertThat(names(entry.get("lender")))
+          .as("a lender's keys")
+          .isEqualTo(names(tool.path("properties").path("lender").path("properties")));
+    }
   }
 
   private static ObjectNode withoutArgs(JsonNode call) {
