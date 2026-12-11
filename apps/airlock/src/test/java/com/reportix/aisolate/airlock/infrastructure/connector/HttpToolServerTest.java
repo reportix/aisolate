@@ -53,6 +53,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.core.StreamReadFeature;
@@ -590,6 +591,53 @@ class HttpToolServerTest {
     assertThat(listing).isEqualTo(new ListFailed(ConnectorError.SERVER_FAILED));
     assertThat(grant.session() != null).as("the handshake kept").isTrue();
     assertThat(methods()).containsExactly("initialize", "notifications/initialized", "tools/list");
+  }
+
+  static Stream<Arguments> refusalsOfTheToken() {
+    return Stream.of("initialize", "notifications/initialized", "tools/list", "tools/call")
+        .flatMap(method ->
+            Stream.of(401, 403)
+                .map(status -> arguments(named(method + " answered " + status, method), status)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("refusalsOfTheToken")
+  void givenTheServerRefusingTheToken_whenListedOrCalled_thenServerFailedAndTheGrantRefused(
+      String method, int status) {
+    // Arrange
+    server.status(method, status);
+    HttpToolServer tools = tools(Limits.FIXED, DEFAULT_BOUND);
+    Grant grant = grant();
+
+    // Act: the list, then the call, which only a refused call reaches with the handshake made
+    Listing listing = tools.list(grant);
+    Called called =
+        "tools/call".equals(method) ? tools.call(grant, "minute_record", Map.of()) : null;
+
+    // Assert: this request fails all the same, and the store hands the grant out no more
+    if (called == null) {
+      assertThat(listing).isEqualTo(new ListFailed(ConnectorError.SERVER_FAILED));
+    } else {
+      assertThat(listing).isInstanceOf(Listed.class);
+      assertThat(called).isEqualTo(new CallFailed(ConnectorError.SERVER_FAILED));
+    }
+    assertThat(grant.refused()).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {400, 404, 500, 503})
+  void givenAnotherStatus_whenListed_thenServerFailedAndTheGrantKept(int status) {
+    // Arrange: no session, so a 404 is no session forgotten either
+    server.sessions(false);
+    server.status("tools/list", status);
+    Grant grant = grant();
+
+    // Act
+    Listing listing = tools(Limits.FIXED, DEFAULT_BOUND).list(grant);
+
+    // Assert: the token is not what the server refused
+    assertThat(listing).isEqualTo(new ListFailed(ConnectorError.SERVER_FAILED));
+    assertThat(grant.refused()).isFalse();
   }
 
   // The limits

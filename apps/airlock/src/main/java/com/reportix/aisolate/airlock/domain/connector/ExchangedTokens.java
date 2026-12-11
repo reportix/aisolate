@@ -18,9 +18,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * The exchanged tokens of a connector's pod, in its memory alone (Decision 7): keyed by the SHA-256
  * of the person's token and the tool server's id, so a question with three calls costs one
  * exchange; each held until {@link #MARGIN} before the earlier of the exchanged token's end and the
- * person's own, so none outlives the person's token; at most {@code capacity} people, past which
- * the entry that ends soonest goes. A failed exchange is not kept, so a person whose session is
- * back is not held refused. A pod that restarts starts with none.
+ * person's own, so none outlives the person's token, or until the tool server refuses it ({@link
+ * Grant#refuse}); at most {@code capacity} people, past which the entry that ends soonest goes. A
+ * failed exchange is not kept, so a person whose session is back is not held refused. A pod that
+ * restarts starts with none.
  *
  * <p>No lock is held while the identity provider is asked: two requests of one person with nothing
  * kept each exchange, and the later one kept replaces the earlier, which is still valid for the
@@ -83,7 +84,8 @@ public final class ExchangedTokens {
     Instant now = clock.instant();
     Grant kept = grants.get(key);
     if (kept != null) {
-      if (now.isBefore(kept.until())) {
+      // A token the tool server refused is no grant, however long it has left
+      if (!kept.refused() && now.isBefore(kept.until())) {
         return new Held(kept, true, null);
       }
       grants.remove(key, kept);

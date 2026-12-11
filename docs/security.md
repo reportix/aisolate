@@ -915,8 +915,9 @@ learns that they tried. A call that cannot be recorded is refused at step 5, bef
   (`exchange_unreachable`).
 - **Kept in memory.** An exchanged token is kept by the SHA-256 of the person's token and the tool server's id, until 5
   seconds before the earlier of its own end and the person's token's, for at most 1,024 people (the entry that ends
-  soonest goes first); a failed exchange is not kept. A question with three calls costs one exchange. A pod that
-  restarts starts with none.
+  soonest goes first); a failed exchange is not kept. A token the tool server answers 401 or 403 (to the handshake, the
+  list or the call) is dropped: that request fails as `server_failed` and is not retried, and the person's next request
+  exchanges anew. A question with three calls costs one exchange. A pod that restarts starts with none.
 - **Written nowhere.** No token, and not the client's secret, is in a file, a log line, an exception message, a span, a
   metric or an audit line.
 - **The token endpoint** is the install's `platform.identity.tokenUri` when it gives one

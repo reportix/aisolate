@@ -287,6 +287,10 @@ public final class OutsideToolServer implements AutoCloseable {
   private volatile Duration listDelay;
   private volatile URI redirectTo;
   private volatile int listStatus;
+
+  /** The status a request of each method is answered with, no body, in place of its answer. */
+  private final Map<String, Integer> statuses = new ConcurrentHashMap<>();
+
   private volatile String protocolVersion;
   private volatile boolean eventStream;
   private volatile boolean streamCutShort;
@@ -420,6 +424,14 @@ public final class OutsideToolServer implements AutoCloseable {
     listStatus = status;
   }
 
+  /**
+   * The status every request of that method, a notification's included, is answered with from now
+   * on, no body, once its token and its transport are checked; until then, its own answer.
+   */
+  public void status(String method, int status) {
+    statuses.put(method, status);
+  }
+
   /** The version {@code initialize} answers, and later requests must carry. */
   public void protocolVersion(String answered) {
     protocolVersion = answered;
@@ -465,6 +477,7 @@ public final class OutsideToolServer implements AutoCloseable {
     listDelay = Duration.ZERO;
     redirectTo = null;
     listStatus = 200;
+    statuses.clear();
     protocolVersion = PROTOCOL_VERSION;
     eventStream = false;
     streamCutShort = false;
@@ -564,6 +577,11 @@ public final class OutsideToolServer implements AutoCloseable {
         status(exchange, 400);
         return;
       }
+    }
+    Integer forced = method == null ? null : statuses.get(method);
+    if (forced != null) {
+      status(exchange, forced);
+      return;
     }
     if (method != null) {
       if (!body.has("id")) {

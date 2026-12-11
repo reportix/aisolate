@@ -177,7 +177,7 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
 | The server is down or slow | A failed call of that exchange: the borrowing airlock keeps running and is not asked again by that call. The call's line says `server_unreachable` |
 | The server stops listing a tool, or takes its mark away | The tool is not offered from the next request, and a call already on its way is refused as an unknown tool. The list is asked at each request and never kept |
 | The secret is changed at the identity provider alone | Every call fails with `exchange_refused` until the secret is typed again |
-| A person's session ends at the identity provider | A new exchange is refused for that person from then on, also while their token is still within its lifetime. A token already exchanged in the pod is used until shortly before it ends (5 seconds before the earlier of its end and the person's), so that person keeps reaching the tool server until about then. The borrowing airlock checks the token and not the session, so its own tools answer until the token expires |
+| A person's session ends at the identity provider | A new exchange is refused for that person from then on, also while their token is still within its lifetime. A token already exchanged in the pod is used until shortly before it ends (5 seconds before the earlier of its end and the person's), so that person keeps reaching the tool server until about then, unless the server refuses that token: a 401 or a 403 from the server, to the handshake, the list or the call, fails that request as `server_failed`, not retried, and drops the token, so the person's next request exchanges anew and is refused. The borrowing airlock checks the token and not the session, so its own tools answer until the token expires |
 | The server's address, audience, client or secret is saved | The connector's pod restarts with them. For that moment a call fails as a lender that does not answer |
 | The lending is changed or withdrawn | As lending: within about 90 seconds, with no restart |
 | The connector's airlock or version is deleted | The lending's secret and network path go with it, as for any lending airlock |
@@ -241,7 +241,7 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
 - **The exchange secret.** Whoever holds it and a person's valid token can obtain that person's token for the tool
   servers the client may ask for. A client per connector narrows this.
 - **The pod holds people's exchanged tokens,** in memory, until 5 seconds before the earlier of their end and the
-  person's token's, for at most 1,024 people.
+  person's token's, or until the server answers one 401 or 403, for at most 1,024 people.
 - **Rows without labels.** A wrong unit, period or person in an answer over outside rows is not caught.
 - **The server sees who uses the borrowing airlock,** for the calls that reach it, and a trace id per call.
 

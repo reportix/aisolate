@@ -12,6 +12,7 @@ public final class Grant {
   private final String token;
   private final Instant until;
   private volatile Session session;
+  private volatile boolean refused;
 
   /**
    * @param token the exchanged token
@@ -43,6 +44,20 @@ public final class Grant {
   /** Drops the handshake, as a server that forgot it says: the next request makes a new one. */
   public void forgetSession() {
     session = null;
+  }
+
+  /**
+   * The tool server refused this token, 401 or 403: the store hands it out no more, so the person's
+   * next request exchanges anew. The request that met the refusal fails all the same, and is not
+   * sent again.
+   */
+  public void refuse() {
+    refused = true;
+  }
+
+  /** Whether the tool server refused this token. */
+  public boolean refused() {
+    return refused;
   }
 
   /** {@code until} alone: never the token, nor the server's session id. */

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
@@ -445,6 +446,33 @@ class ConnectorEntryIntegrationTest {
                 .filter(span -> span.getName().equals("token exchange"))
                 .map(span -> span.getAttributes().get(outcome())))
         .containsExactly("exchanged", "kept", "kept");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {401, 403})
+  void givenTheToolServerRefusingTheExchangedToken_whenThePersonCallsAgain_thenANewExchange(
+      int status) {
+    // Arrange: the server refuses eric's exchanged token once, at its list
+    SERVER.status("tools/list", status);
+    HttpResponse<String> refused = entry(eric, call("search_minutes", "{\"query\":\"budget\"}"));
+    SERVER.reset();
+
+    // Act
+    HttpResponse<String> again = entry(eric, call("search_minutes", "{\"query\":\"budget\"}"));
+
+    // Assert: the refused call failed with its word, and the next did not reuse the refused token
+    // until its end: the identity provider was asked again
+    JsonNode failed = JSON.readTree(refused.body()).path("result");
+    assertThat(failed.path("isError").asBoolean()).isTrue();
+    assertThat(failed.path("content").path(0).path("text").asString())
+        .isEqualTo(ConnectorError.SERVER_FAILED.sentence());
+    assertServed(again);
+    assertThat(IDENTITY_PROVIDER.tokenRequests()).hasSize(2);
+    assertThat(
+            finishedSpans().stream()
+                .filter(span -> span.getName().equals("token exchange"))
+                .map(span -> span.getAttributes().get(outcome())))
+        .containsExactly("exchanged", "exchanged");
   }
 
   @Test

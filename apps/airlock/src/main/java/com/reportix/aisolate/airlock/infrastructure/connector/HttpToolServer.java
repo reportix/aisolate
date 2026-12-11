@@ -228,10 +228,22 @@ public final class HttpToolServer implements ToolServer {
     HttpResponse<Body> notified =
         send(asking, INITIALIZED, session, notification, HttpToolServer::unread);
     if (notified.statusCode() / 100 != 2) {
+      refusedTheToken(notified.statusCode(), asking);
       throw new Failure(INITIALIZED, ConnectorError.SERVER_FAILED);
     }
     asking.grant().session(session);
     return session;
+  }
+
+  /**
+   * A 401 or a 403 is the server refusing the grant's token, whatever it says of why: the store
+   * hands it out no more, so the person's next request exchanges anew rather than meet the same
+   * refusal until the token ends. This request fails all the same, and is not sent again.
+   */
+  private static void refusedTheToken(int status, Asking asking) {
+    if (status == 401 || status == 403) {
+      asking.grant().refuse();
+    }
   }
 
   /** The session {@code initialize} gave; {@link Session#NONE} when it gave none. */
@@ -304,6 +316,7 @@ public final class HttpToolServer implements ToolServer {
         // new handshake
         asking.grant().forgetSession();
       }
+      refusedTheToken(status, asking);
       throw new Failure(method, ConnectorError.SERVER_FAILED);
     }
     JsonNode message =

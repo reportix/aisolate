@@ -180,6 +180,26 @@ class ExchangedTokensTest {
   }
 
   @Test
+  void givenAGrantTheToolServerRefused_whenHeldAgain_thenExchangedAnew() {
+    // Arrange: the tool server answered the grant's token 401 or 403, long before its end
+    Exchange exchange = new Exchange(subject -> issued(subject, NOW.plus(Duration.ofMinutes(10))));
+    ExchangedTokens store = new ExchangedTokens(exchange, TOOL_SERVER, 3, clock);
+    Held first = store.held(ERIC, ERICS_EXPIRY);
+    first.grant().refuse();
+    clock.set(NOW.plusSeconds(30));
+
+    // Act
+    Held again = store.held(ERIC, ERICS_EXPIRY);
+
+    // Assert: the person is not held to a token the server no longer takes until it ends
+    assertThat(again.kept()).isFalse();
+    assertThat(again.grant()).isNotSameAs(first.grant());
+    assertThat(again.grant().refused()).isFalse();
+    assertThat(exchange.calls()).isEqualTo(2);
+    assertThat(store.keys()).hasSize(1);
+  }
+
+  @Test
   void givenAPersonsTokenWithinTheMargin_whenHeld_thenItsGrantIsUsedOnceAndNotKept() {
     // Arrange: the person's token ends in three seconds, before the margin
     Exchange exchange = new Exchange(subject -> issued(subject, NOW.plus(Duration.ofMinutes(10))));
