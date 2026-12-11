@@ -257,7 +257,9 @@ class GroundedAnswer(_Json):
 
 @dataclass(frozen=True)
 class Rows:
-    """One tool result as an answer may cite it; ``by_handle`` its rows by handle, numbered across the exchange."""
+    """One tool result as an answer may cite it; ``by_handle`` its rows by handle, numbered across the exchange;
+    ``outside`` an outside tool server's rows, through a connector, which carry no labels: whatever is passed, none is
+    read (design 6.2)."""
 
     evidence: str
     call: Call
@@ -265,6 +267,11 @@ class Rows:
     columns: list[str]
     labels: Labels
     by_handle: dict[str, dict[str, Any]]
+    outside: bool = False
+
+    def __post_init__(self) -> None:
+        if self.outside:
+            object.__setattr__(self, "labels", Labels.NONE)
 
 
 @dataclass(frozen=True)
@@ -917,6 +924,10 @@ def _conflict(
     claimed = None if about is None else about.subject
     is_self = claimed is not None and java_strip(claimed).lower() in SELF
     for row in rows:
+        if row.rows.outside:
+            # Whom an outside row is about AIsolate cannot know (design 6.2): a claim of self or of a name is neither
+            # confirmed nor refused, and its self member, which no outside server may set, is never read
+            continue
         own = row.row.get("self") is True
         if is_self and not own:
             return "the row is not the asking user's own"

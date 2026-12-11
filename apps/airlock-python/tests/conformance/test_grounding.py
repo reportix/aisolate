@@ -11,7 +11,7 @@ from conftest import read_case
 
 TEMPLATES = ["company-hr", "company-sales", "auditor", "hospital"]
 # Beyond the templates' sets: one rule's cases over their own evidence.
-EXTRA = ["concept-wording", "company-planning", "company-planning-budget", "group-subject"]
+EXTRA = ["concept-wording", "company-planning", "company-planning-budget", "group-subject", "connector-rows"]
 
 ERRORS = {
     "correct",
@@ -51,6 +51,7 @@ def grounding(fixture, question):
                 evidence["columns"],
                 Labels.of(evidence["labels"]),
                 evidence["rows"],
+                outside=evidence.get("outside") is True,
             )
         )
     return Grounding(rows, documents, question)
