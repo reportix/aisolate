@@ -16,7 +16,7 @@ SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-
 # One line of each kind and shape: a pod without an ingest writes them, as each shows.
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
             "tool-error.json", "tool-call.json", "tool-call-error.json", "tool-call-lent.json", "refusal-lent.json",
-            "openai.json", "exchange-borrowed.json"]
+            "openai.json", "exchange-borrowed.json", "exchange-connector.json"]
 # A connector's lines, which the Java airlock alone writes: the Python pod serves no connector, so this runner holds them
 # to the schema and its key order, and writes none.
 CONNECTOR_EXAMPLES = ["tool-call-connector.json", "tool-call-connector-error.json", "refusal-connector.json"]
@@ -152,6 +152,13 @@ def _is_subsequence(names: list[str], of: list[str]) -> bool:
     return all(name in following for name in names)
 
 
+def _lenders_keys_in_order(entry: dict) -> bool:
+    """A borrowed call's lender holds every key the schema gives it, in the schema's order: a schema does not see order,
+    and both runtimes must write the same bytes. An own tool's entry has no lender to check."""
+    lender = _at(SCHEMA, TOOL)["properties"]["lender"]
+    return "lender" not in entry or list(entry["lender"]) == list(lender["properties"])
+
+
 @pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
 def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_valid(example):
     # Arrange: what the line says of its text is AuditLog's, not the line's; a pod without an ingest writes it
@@ -162,7 +169,8 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     log.record(_event(example))
 
     # Assert: a clear line's keys are those the schema requires of its kind and text, and those it may leave off that it
-    # has, in the order of its properties, and so are a tool entry's
+    # has, in the order of its properties, and so are a tool entry's and its lender's; the line is the example's bytes,
+    # so the example's order is checked with it
     assert out.getvalue() == text + "\n"
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
@@ -170,6 +178,7 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     assert list(line) == _in_order(SCHEMA["properties"], _held(line))
     tool = _at(SCHEMA, TOOL)
     assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
+    assert all(_lenders_keys_in_order(entry) for entry in line["tools"])
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
@@ -198,6 +207,8 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     tool = _at(SCHEMA, TOOL)
     assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
     assert not any("args" in entry for entry in line["tools"])
+    # the calls were compared above as dicts, which are blind to order, so a lender's is here
+    assert all(_lenders_keys_in_order(entry) for entry in line["tools"])
     sealed = SCHEMA["properties"]["sealed"]
     assert list(line["sealed"]) == list(sealed["properties"])
     assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))
@@ -267,6 +278,19 @@ LENDING_FIELDS_THE_SCHEMA_FORBIDS = {
     "a lender without its version": ("exchange-borrowed.json", lambda line: _lender_of(line).pop("version")),
     "a lender whose version is no label": ("exchange-borrowed.json",
                                            lambda line: _lender_of(line).update(version="V2")),
+    # The kind is the controller's word on what lent the call, airlock or connector, and the line always says it
+    "a lender without its kind": ("exchange-borrowed.json", lambda line: _lender_of(line).pop("kind")),
+    "a lender of a kind that lends nothing": ("exchange-borrowed.json",
+                                              lambda line: _lender_of(line).update(kind="gateway")),
+    # No rule of AIsolate's applied to an outside server's answer, so a connector's call holds none
+    "a call lent by a connector with a rule version": (
+        "exchange-connector.json", lambda line: line["tools"][0].update(rule_version="v1.58ea46666797")),
+    "a call lent by a connector with the rules that matched": ("exchange-connector.json",
+                                                               lambda line: line["tools"][0].update(rules=[])),
+    "a call lent by a connector with a statement's hash": ("exchange-connector.json",
+                                                           lambda line: line["tools"][0].update(sql_hash="")),
+    "a call lent by a connector with an obligations hash": (
+        "exchange-connector.json", lambda line: line["tools"][0].update(obligations_hash="")),
     # A tool reported unavailable is none of the exchange's calls: its words are the lists'
     "a tool unavailable for the limit": ("exchange-borrowed.json",
                                          lambda line: line["unavailable"][0].update(error="limit")),
@@ -320,6 +344,19 @@ def test_given_a_line_whose_lending_fields_the_schema_forbids_when_validated_the
         jsonschema.validate(line, SCHEMA)
 
 
+def test_given_an_airlocks_borrowed_call_with_every_rule_field_null_when_validated_then_valid():
+    # Arrange: an airlock's call that failed holds no rule either, so the schema's rule is on the connector's kind,
+    # never on the rule fields being null
+    line = json.loads((AUDIT / "exchange-connector.json").read_text(encoding="utf-8"))
+    line["tools"][0]["lender"]["kind"] = "airlock"
+
+    # Act
+    refusals = list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(line))
+
+    # Assert
+    assert refusals == []
+
+
 @pytest.mark.parametrize("example", CONNECTOR_EXAMPLES, ids=CONNECTOR_EXAMPLES)
 def test_given_a_connector_example_line_when_validated_then_the_schema_takes_it_and_its_keys_are_in_order(example):
     # Arrange: the line as the Java airlock writes it, clear
@@ -336,6 +373,7 @@ def test_given_a_connector_example_line_when_validated_then_the_schema_takes_it_
     assert list(line) == _in_order(SCHEMA["properties"], _held(line))
     tool = _at(SCHEMA, TOOL)
     assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
+    assert all(_lenders_keys_in_order(entry) for entry in line["tools"])
 
 
 def _events_of(line: dict) -> list[dict]:
@@ -361,7 +399,8 @@ def _events_of(line: dict) -> list[dict]:
     return events
 
 
-@pytest.mark.parametrize("example", ["exchange.json", "tool-error.json", "exchange-borrowed.json"])
+@pytest.mark.parametrize("example", ["exchange.json", "tool-error.json", "exchange-borrowed.json",
+                                     "exchange-connector.json"])
 def test_given_example_calls_when_their_events_are_audited_then_the_examples_tool_entries_and_unavailable_byte_for_byte(
         example):
     # Arrange: the entries are the exchange audit's own, built from the events as the pod builds them, where the

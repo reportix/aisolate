@@ -36,6 +36,8 @@ KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]
 RUNTIMES = list(dict.fromkeys([RUNTIME, *VECTORS["wrapped_keys"]]))
 # What a connector's call holds and no other call does.
 CONNECTORS_KEYS = ("passages", "truncated", "description_hash")
+# A borrowed call's lender, its keys in the schema's order.
+LENDERS_KEYS = list(CHAT_LINE["properties"]["tools"]["items"]["properties"]["lender"]["properties"])
 
 
 def _private_key(key: str) -> bytes:
@@ -149,6 +151,11 @@ def test_given_a_case_when_its_tool_entries_are_read_then_each_has_the_schemas_k
             for entry in before]
     assert before == held
     assert after == [[key for key in entry if key != "args"] for entry in held]
+    # and a lender's own keys, all of them in the schema's order, before sealing and after: a schema does not see order,
+    # and both runtimes must write the same bytes
+    lenders = [list(tool["lender"]) for line in (case["line"], case["expect"]["line"])
+               for tool in line.get("tools", []) if "lender" in tool]
+    assert all(lender == LENDERS_KEYS for lender in lenders)
 
 
 def test_given_the_borrowing_exchange_when_its_lender_and_unavailable_are_taken_away_then_its_parts_still_open():

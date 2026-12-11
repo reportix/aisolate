@@ -511,8 +511,10 @@ class ChatExchange:
         timeout = self._time_left_up_to(CALL_TIMEOUT)
         if timeout <= 0:
             raise DeadlineExceeded()
+        # The kind is borrowed.json's, the controller's word, never read from what the lender answers
+        lender = audit.lender(lending.space, lending.airlock, lending.version, lending.kind)
         return await self._run(
-            tool.name, tool.model_name, audit.lender(lending.space, lending.airlock, lending.version), arguments,
+            tool.name, tool.model_name, lender, arguments,
             lambda args: self.lenders.call(lending, tool.tool, args, self.bearer, self.airlock.version, timeout))
 
     async def _run(self, name: str, called_as: str, lender: dict | None, arguments, call) -> str:

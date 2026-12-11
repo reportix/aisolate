@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
+from aisolate_runtime import borrowed as borrowed_file
 from aisolate_runtime.config import BorrowedTool
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -105,7 +106,7 @@ def _checked_borrower(given) -> dict:
 
 def _checked_version(what: str, given) -> dict:
     """A copy of ``given`` when it is a ``dict`` of exactly ``space``, ``airlock`` and ``version``, in that order, each
-    a ``str``: a borrower's or a lender's. ``ValueError`` otherwise, ``what`` naming which it was to be."""
+    a ``str``: a borrower's. ``ValueError`` otherwise, ``what`` naming which it was to be."""
     if not isinstance(given, dict) or tuple(given) != _VERSION_NAMES:
         raise ValueError(f"a {what} is its space, airlock and version, in that order")
     for name in _VERSION_NAMES:
@@ -114,24 +115,39 @@ def _checked_version(what: str, given) -> dict:
     return dict(given)
 
 
-def lender(space: str, airlock: str, version: str) -> dict:
-    """``Lender``: the lending version of a borrowed call, as ``borrowed.json`` names it, its three keys in this order:
-    the lending airlock's space, its id and the label of the version the call went to. An exchange's tool entry names
-    it in ``lender``, right after ``name``, on a borrowed call's entry alone, whether the call answered or failed.
-    Readable on a sealed line as on a clear one: no part's additional authenticated data names it, so the trail's hash
-    chain, not the seal, keeps it as written. The lending entry's own line names the other end of the same call in
-    ``borrower`` (:func:`borrower`).
+_LENDER_NAMES = ("space", "airlock", "version", "kind")
+
+
+def lender(space: str, airlock: str, version: str, kind: str) -> dict:
+    """``Lender``: the lending version of a borrowed call, as ``borrowed.json`` names it, its four keys in this order:
+    the lending airlock's space, its id, the label of the version the call went to, and ``kind``, ``airlock`` or
+    ``connector`` (``borrowed.AIRLOCK``, ``borrowed.CONNECTOR``): what ``borrowed.json`` says the lending version is,
+    which the controller writes from that version's document, never what a lender answers, so the line says the
+    controller's word on what lent each call. An exchange's tool entry names it in ``lender``, right after ``name``, on
+    a borrowed call's entry alone, whether the call answered or failed. Readable on a sealed line as on a clear one: no
+    part's additional authenticated data names it, so the trail's hash chain, not the seal, keeps it as written. The
+    lending entry's own line names the other end of the same call in ``borrower`` (:func:`borrower`).
 
     ``ValueError`` for a name that is None or no ``str``, naming which: the schema has no null in a lender, and its
-    airlock labels ``aisolate_borrowing_calls``."""
-    return _checked_lender({"space": space, "airlock": airlock, "version": version})
+    airlock labels ``aisolate_borrowing_calls``; and for a kind other than the controller's two words."""
+    return _checked_lender({"space": space, "airlock": airlock, "version": version, "kind": kind})
 
 
 def _checked_lender(given) -> dict:
-    """``given`` as :func:`lender` makes it, a copy of its own for the line, checked as :func:`_checked_borrower` checks
-    a borrower: the exchange's events carry it under ``_lender``, a dict made without :func:`lender`, and
-    ``borrowed.json``'s entry, which holds the lending secret and the address beside these three, must never be one."""
-    return _checked_version("lender", given)
+    """``given`` as :func:`lender` makes it, a copy of its own for the line: a ``dict`` of exactly the four, in that
+    order, each a ``str``, ``kind`` one of the controller's two words. Java's ``Lender`` is a type whose constructor
+    checks this; the exchange's events carry it under ``_lender``, a dict made without :func:`lender`, and
+    ``borrowed.json``'s entry, which holds the lending secret and the address beside these four, must never be one.
+    ``ValueError`` otherwise, with Java's message for a kind outside the two."""
+    if not isinstance(given, dict) or tuple(given) != _LENDER_NAMES:
+        raise ValueError("a lender is its space, airlock, version and kind, in that order")
+    for name in _LENDER_NAMES:
+        if not isinstance(given[name], str):
+            raise ValueError(f"a lender's {name} is no text")
+    # The controller's two words, exactly: the schema has no other, and the asking pod reads a connector's result by it
+    if given["kind"] not in (borrowed_file.AIRLOCK, borrowed_file.CONNECTOR):
+        raise ValueError("a lender's kind is airlock or connector")
+    return dict(given)
 
 
 # Why a borrowed tool is not offered: a list's outcomes, never a call's.

@@ -84,7 +84,8 @@ async def test_given_a_python_lending_pod_when_a_python_pod_borrows_then_the_row
         [lending_line] = lines(lender.out)
         [entry] = borrowing_line["tools"]
         assert (entry["name"], entry["lender"]) == (
-            "hr-contracts/read_records", {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"})
+            "hr-contracts/read_records", {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2",
+                                          "kind": "airlock"})
         assert lending_line["event"] == "tool_call"
         assert entry["rows_hash"] == lending_line["tools"][0]["rows_hash"] == audit.rows_hash(SALARY["rows"])
         assert borrowing_line["trace_id"] == lending_line["trace_id"]

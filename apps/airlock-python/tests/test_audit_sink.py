@@ -4,6 +4,7 @@ sealed, clear or dropped."""
 import io
 import json
 import logging
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -1013,7 +1014,7 @@ def test_given_a_sealing_pod_without_the_key_when_a_lent_call_is_recorded_then_n
 
 BORROWED = "hr-contracts/read_headcount"
 # The version v2 of the airlock hr-contracts of the space hr-acme, which lends.
-LENDER = audit.lender("hr-acme", "hr-contracts", "v2")
+LENDER = audit.lender("hr-acme", "hr-contracts", "v2", "airlock")
 # The airlock workforce-cost of the space planning, which borrows.
 BORROWING = SimpleNamespace(space="planning", id="workforce-cost", version="v1", revision="58ea46666797",
                             model="ollama")
@@ -1230,35 +1231,34 @@ def test_given_a_tool_error_without_a_call_the_schema_has_no_place_for_when_audi
     assert str(refused.value).endswith(named)
 
 
-# Each a lender's three names, one of them none, and which.
-LENDERS_WITHOUT_A_NAME = {
-    "no space": ((None, "hr-contracts", "v2"), "space"),
-    "no airlock": (("hr-acme", None, "v2"), "airlock"),
-    "no version": (("hr-acme", "hr-contracts", None), "version"),
+@pytest.mark.parametrize(("names", "why"), [
+    ((None, "a", "v1", "airlock"), "a lender's space is no text"),
+    (("s", None, "v1", "airlock"), "a lender's airlock is no text"),
+    (("s", "a", None, "airlock"), "a lender's version is no text"),
+    (("s", "a", "v1", None), "a lender's kind is no text"),
     # Java's record holds a String: a name of another type is none either
-    "a version that is a number": (("hr-acme", "hr-contracts", 2), "version"),
-}
-
-
-@pytest.mark.parametrize("case", LENDERS_WITHOUT_A_NAME)
-def test_given_a_lender_without_one_of_its_names_when_made_then_refused_naming_which(case):
-    # Arrange
-    names, missing = LENDERS_WITHOUT_A_NAME[case]
-
-    # Act
-    with pytest.raises(ValueError) as refused:
+    (("s", "a", 2, "airlock"), "a lender's version is no text"),
+    # The controller's two words, exactly, in their case
+    (("s", "a", "v1", "gateway"), "a lender's kind is airlock or connector"),
+    (("s", "a", "v1", "Connector"), "a lender's kind is airlock or connector"),
+])
+def test_given_a_lender_without_one_of_its_four_or_another_kind_when_made_then_refused_saying_why(names, why):
+    # Act / Assert: never a null on a stored line, nor a label of the borrowing counters that is no name, and never a
+    # kind the schema does not hold; each refused by its own check, which the message names
+    with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
         audit.lender(*names)
-
-    # Assert: never a null on a stored line, nor a label of the borrowing counters that is no name
-    assert str(refused.value) == f"a lender's {missing} is no text"
 
 
 # What a call's event may carry as its lender that audit.lender never makes.
 NOT_LENDERS = {
     "the airlock's id alone": lambda: "hr-contracts",
     "an empty object": dict,
-    "a null airlock": lambda: {"space": "hr-acme", "airlock": None, "version": "v2"},
-    "its keys in another order": lambda: {"airlock": "hr-contracts", "space": "hr-acme", "version": "v2"},
+    "a null airlock": lambda: {**LENDER, "airlock": None},
+    "its keys in another order": lambda: {"airlock": "hr-contracts", "space": "hr-acme", "version": "v2",
+                                          "kind": "airlock"},
+    # The form before the kind: a line must say the controller's word on what lent each call
+    "its three names without its kind": lambda: {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"},
+    "a kind the controller never writes": lambda: {**LENDER, "kind": "gateway"},
     # borrowed.json's entry holds the secret and the address: neither goes on a line
     "the lending's secret beside it": lambda: {**LENDER, "secret": "the-lending-secret"},
 }
@@ -1289,6 +1289,8 @@ NOT_BUILT_BY_THE_AUDIT = {
     "a tool unavailable for the limit": lambda: ([], [{"name": "budget/read_budget", "error": "limit"}]),
     "a call whose lender has the lending's secret": lambda: ([_entry({**LENDER, "secret": "the-lending-secret"})], None),
     "a call whose lender is null": lambda: ([_entry(None)], None),
+    "a call whose lender has no kind": lambda: (
+        [_entry({"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"})], None),
 }
 
 
