@@ -136,7 +136,7 @@ blocks are read as they would be without it.
 
 **Rows,** when the value is an array of flat records, one flat record, or an object with exactly one member whose value
 is an array of flat records. A record is flat when every value is text, a number, `true`, `false` or `null`, its keys
-are text of 1 to 64 characters (counted in code points), and no key is `self`, the one key AIsolate reads inside a row.
+are text of 1 to 64 characters (counted in code points), and no key is `self` (the asking person's own row) or `row` (the handle a row is cited by), the two keys AIsolate reserves inside a row.
 Flatness, key length and the reserved key are judged over every record received, so one nested value anywhere makes
 the whole result passages. A record with no keys is no value: it is skipped, so records that all have none, or one
 record with none, are the empty result.
@@ -166,14 +166,27 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
 
 ## What the borrowing team sees now
 
-- **Rows are read as any rows.** A connector's rows are an evidence of the exchange under the documents' name, so a
-  figure cites them and the verifiers judge them as they judge any rows, with no labels to say a unit or a period.
-- **A result with passages is read as rows that are not there,** until a later release. A borrower reads a result with
-  k passages as one with k rows and none of them: it makes an evidence, the person's browser is told `row_count` k, and
-  its model sees none of the text. It is no tool error, its line records `rows` k with the hash of an empty list, which
-  is not the connector's `rows_hash`, and the "I don't know" rule for empty results does not fire for it. The connector
-  writes the passages all the same, and its own line records them. A tool whose answers are text cannot be used by a
-  borrower yet.
+- **Rows are read and cited.** The borrowing pod reads a connector's result by the `kind` its `borrowed.json` gives the
+  lending version, never by what the result says. It reads it in the one form a connector writes rows: a JSON object
+  with `entity` and `data_source` as text, `columns` an array of text, `rows` an array of objects none holding `self`
+  or `row`, `row_count` the number of rows, `truncated` `true` or `false`, `labels`, `rule_version`, `rules`,
+  `sql_hash`, `obligations_hash` and `passages` absent or `null`, and no member given twice in any object. A connector's
+  rows are an evidence of the exchange under the documents' name, so a figure cites a cell and AIsolate writes the value
+  in, as for any rows.
+- **Whom, when and in what unit are not judged.** The rows carry no labels, so a claim of whom a figure is about (a
+  name or `self`), its period or its unit is neither confirmed nor refused, and the row's own `self` member is never
+  read. The reference, the concept against the column's name, the words beside the figure, a ranking, a table and a
+  computation are checked as for any rows. A computation cannot tell mixed units. A value sent as text that looks like
+  a number is text. A quote of a connector's rows is refused until a later release
+  ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
+- **A cut result says so.** When `truncated` is `true`, the model is shown `"more": true` after `row_count`, so it
+  knows the rows are not all the server had.
+- **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
+  ([API](api.md#the-chat-endpoint)); its rule fields are `null`.
+- **A result with passages is a failed call,** until a later release, as is any result not in the form above. The tool
+  error is `failed` and the model is told "the tool server returned an unreadable result"; nothing of the result is
+  shown, kept or logged. The connector writes the passages all the same, and its own line records them. A tool whose
+  answers are text cannot be used by a borrower yet.
 - **A tool that stops being offered** (the server drops it, or its mark) is not offered from the next exchange, and the
   person is told it was not available.
 
@@ -220,6 +233,10 @@ a hash of the tool as the server listed it for that call, so a change in what a 
 call to the next. No row, passage or token is in any line. The fields, the words and the hashes are in [Audit, A
 connector's lines](audit.md#a-connectors-lines). The connector's team may ask to read the arguments of the calls into
 its server; the borrowing team its questions and answers; neither reads the other's.
+
+The borrowing airlock's exchange line names each call's `lender` with its `kind`, `connector` for a connector, and the
+call's `data_source` is the tool server's id. Its `rule_version`, `rules`, `obligations_hash` and `sql_hash` are `null`:
+no rule of AIsolate's applied ([Audit, A borrowed call](audit.md#a-borrowed-call)).
 
 ## What AIsolate does not enforce
 

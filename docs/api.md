@@ -464,7 +464,7 @@ event: tool_call
 data: {"id":"call-1","tool":"read_my_records","args":{"entity":"hr.compensation"},"type":"tool_call"}
 
 event: evidence
-data: {"id":"ev-1","call_id":"call-1","tool":"read_my_records","entity":"hr.compensation","row_count":1,"columns":[...],"rule_version":"1.a2cf258ece3d","rules":["own-record"],"sql_hash":"...","data_source":"hr","type":"evidence"}
+data: {"id":"ev-1","call_id":"call-1","tool":"read_my_records","entity":"hr.compensation","row_count":1,"columns":[...],"rule_version":"1.a2cf258ece3d","rules":["own-record"],"sql_hash":"...","data_source":"hr","outside":false,"type":"evidence"}
 
 event: answer_chunk
 data: {"content":"Your gross salary is 78,000 EUR.","type":"answer_chunk"}
@@ -488,6 +488,10 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - Passages from a context preparator arrive as an `evidence` frame too, with the context preparator's id as
   `tool` and `entity`, `call_id` and `data_source` null, and the titles and sections as columns.
 - `call_id` is numbered per exchange, so a tool called twice still pairs each result with its call.
+- `outside` is on every `evidence` frame: `true` for the result of an outside tool server, which an airlock borrows
+  through a connector ([Connectors](connectors.md)), `false` for everything else (an own tool's result, an airlock's
+  lent tool, passages). It follows `data_source`: a connector's result names its tool server's id there, and the frame
+  has `null` `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
 - The tool server's result carries an `obligations_hash` too, the fingerprint of the restrictions the call applied
   ([Security, Audit trail](security.md#audit-trail)); the `evidence` frame does not hold it. It is the audit line's alone, as `rows_hash` is.
 - A tool call that returns no evidence is followed by a `tool_error` frame instead,

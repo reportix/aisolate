@@ -31,9 +31,11 @@ a team writes, what it sees and what happens when a lending changes.
   Lending](configuration.md#lending)). A connector borrows nothing. **A connector's pod serves the lending entry,** and
   lends its tool server's read-only tools as the person asking: it exchanges their token at the identity provider for
   one meant for the server, lists the server's tools and calls them with it, and answers the borrowing pod rows, or
-  passages, in the form any lent tool answers ([Connectors](connectors.md)). The borrowing pod still reads rows as it
-  reads any rows, and until a later release reads a result with k passages as one with k rows and none of them: its
-  model sees none of the text ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
+  passages, in the form any lent tool answers ([Connectors](connectors.md)). The borrowing pod reads a connector's
+  result by the `kind` `borrowed.json` gives, never by what the result says of itself, and only in the one form a
+  connector writes rows; anything else is a failed call. It judges no claim of whom, when or in what unit on those
+  rows, tells the model when a result was cut, and reads a result with passages as an unreadable result until a later
+  release ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
 
 ## Lend a tool
 
@@ -277,7 +279,7 @@ One question leaves two records, joined by the trace id of the exchange ([Audit]
 [Security](security.md#a-lent-call)):
 
 - **The borrowing airlock** writes its exchange line as always. Each borrowed call on it names the lending airlock
-  (`lender`), and `unavailable` lists the borrowed tools it could not offer. The question and the answer are sealed for
+  (`lender`: the space, the airlock, the version and its `kind`, `airlock` or `connector`), and `unavailable` lists the borrowed tools it could not offer. The question and the answer are sealed for
   the person.
 - **The lending airlock** writes one `tool_call` line per borrowed call, as at the door, with `borrower` (the space, the
   airlock and the version). A refusal at the lending entry is a `refusal` line with its reason and `borrower`.
