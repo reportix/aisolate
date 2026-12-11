@@ -48,7 +48,7 @@ class Entry:
     """:data:`AIRLOCK` or :data:`CONNECTOR`: what the lending version is, as the controller wrote it from that version's
     document. The pod takes it from here alone, never from what the lender answers."""
     url: str
-    """:func:`address` of the three above."""
+    """:func:`address` of the space, the airlock and the version."""
     secret: str = field(repr=False)
     """The text the pod sends in ``AIsolate-Lending``; left out of the repr, so that an entry logged or in an exception's
     message does not carry it."""
@@ -89,10 +89,10 @@ def parse(text: str | None) -> Borrowed:
     """The file's text; :data:`NOTHING` unless it is the controller's: one JSON object whose ``from`` is an array of
     entries, each with ``space`` and ``airlock`` ids (``config.SLUG``), ``version`` a version's label
     (``config.VERSION_LABEL``), ``kind`` exactly :data:`AIRLOCK` or :data:`CONNECTOR`, ``url`` exactly the
-    :func:`address` of those three, ``secret`` a secret (:func:`aisolate_runtime.lent.is_secret`) and ``tools`` an
-    array of strings that are not empty, no airlock in two entries. It is read as :func:`aisolate_runtime.lent.parse`
-    reads lent.json. A member it does not know is ignored, so a newer controller's file still reads. Never raises,
-    never logs."""
+    :func:`address` of the space, the airlock and the version, ``secret`` a secret
+    (:func:`aisolate_runtime.lent.is_secret`) and ``tools`` an array of strings that are not empty, no airlock in two
+    entries. It is read as :func:`aisolate_runtime.lent.parse` reads lent.json. A member it does not know is ignored,
+    so a newer controller's file still reads. Never raises, never logs."""
     if not isinstance(text, str):
         return NOTHING
     try:

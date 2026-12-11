@@ -367,7 +367,8 @@ class DocumentFormsTest {
                 "a tool server",
                 "[{id: archive, url: \"https://archive.internal.example/mcp\", audience:"
                     + " archive-api}]")),
-        // Read, each would withdraw every tool server the airlock defines: the key alone is refused
+        // Were it read, each would withdraw every tool server the airlock defines: the key alone is
+        // refused
         arguments(named("no tool server", "[]")),
         arguments(named("the key alone", "")));
   }

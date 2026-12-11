@@ -44,8 +44,9 @@ import io.fabric8.kubernetes.model.annotation.Version;
             + " size(self.spec.gateway.models) > 0)",
     message = "spec.gateway.models needs at least one model")
 // A version is a chat version, a gateway or a connector. Tools and handler lists are left to the
-// loader for a gateway: the backend writes them empty on every version, and an empty list is no
-// field.
+// loader for a gateway, and a connector's llms, preLLM and postLLM too: the backend writes them
+// empty on every version, and an empty list is no field. Of a connector's tools only their number
+// is checked here (below): its tool server's lookup and each tool's name stay the loader's.
 @ValidationRule(
     value =
         "!has(self.spec.gateway) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"

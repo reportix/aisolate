@@ -226,7 +226,7 @@ public class Releases {
    * while the lender's pass has yet to write it, and no pod holds anything of it until then.
    *
    * <p>A connector lends as any lending version and borrows nothing: what its airlock is lent is
-   * never resolved for it, so its pass reads no lending's secret.
+   * never resolved for it, so its pass reads no secret of a lending to its airlock.
    *
    * @param release the release of the version's space, loaded from {@code snapshot}, which serves
    *     it
