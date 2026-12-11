@@ -32,7 +32,8 @@ a team writes, what it sees and what happens when a lending changes.
   lends its tool server's read-only tools as the person asking: it exchanges their token at the identity provider for
   one meant for the server, lists the server's tools and calls them with it, and answers the borrowing pod rows, or
   passages, in the form any lent tool answers ([Connectors](connectors.md)). The borrowing pod still reads rows as it
-  reads any rows, and takes a result with passages as unreadable until a later release.
+  reads any rows, and until a later release reads a result with k passages as one with k rows and none of them: its
+  model sees none of the text ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
 
 ## Lend a tool
 
