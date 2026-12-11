@@ -77,12 +77,14 @@ The body is the tool's name and the arguments as the model wrote them.
   bounded as at any lending entry.
 - **The arguments are the model's, checked by the server alone.** AIsolate bounds their size and does not check them
   against the tool's input schema. A tool server that needs its arguments right must say so in its answer.
-- **No call without its record.** Arguments nested deeper than the call's audit line can hold (the line holds them one
-  level deeper than the request, and its JSON nests at most 500 levels) are refused first, as the lending entry
-  refuses a body it cannot read: 400 and `-32602` `Invalid params`, with no line, nothing asked of the identity
-  provider or the server and nothing taken of the person's limit. The bound is the line's in clear, whether the pod
-  seals or not, since a sealed line opens to its clear form. The pod logs a warning for each such refusal, naming the
-  type of what kept the line from being written and nothing of the call.
+- **No call without its record.** Arguments nested deeper than the call's audit line can hold, 497 levels (the line
+  holds them three levels below its own, one deeper than the request, and its JSON nests at most 500 levels), are
+  refused when the lending entry reads the body, as every entry refuses them
+  ([API](api.md#the-door-to-an-airlocks-tools)): 400 and `-32602` `Invalid params`, with no line, nothing asked of the
+  identity provider or the server and nothing taken of the person's limit. The bound is the line's in clear, whether the
+  pod seals or not, since a sealed line opens to its clear form. A call whose line could not be written for any other
+  cause is refused alike, before anything is asked, and the pod logs a warning for each such refusal, naming the type of
+  what kept the line from being written and nothing of the call.
 
 ## The identity provider
 
