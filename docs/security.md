@@ -1127,14 +1127,15 @@ tool entry of its own ([Audit, A connector's lines](audit.md#a-connectors-lines)
 ### A borrowed call on the exchange line
 
 An exchange of an airlock that borrows tools is one `exchange` line, and each borrowed call the model made is an entry
-of its `tools`, named `<airlock>/<tool>`. The entry has `lender`, `{"space", "airlock", "version", "kind"}`, right after `name`:
-the lending version as `borrowed.json` names it, and its `kind`, `airlock` or `connector`, as `borrowed.json` gives it
+of its `tools`, named `<airlock>/<tool>`. The entry has `lender`, `{"space", "airlock", "version", "kind"}`, right after
+`name`: the lending version as `borrowed.json` names it, and its `kind`, `airlock` or `connector`, as `borrowed.json` gives it
 (never read from a result). An own tool's entry has no `lender`, not even `null`. The entry's `rows`
 and `rows_hash` are those of the lending airlock's answer, and `data_source` the lending airlock's own data source id; a
 call that failed keeps its name, its `lender` and its `error`, every other field `null` (the lending entry answers a
 failed call with its text alone, so it names no data source). A connector's answered call has its tool server's id as
-`data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`: the audit schema pins them to `null`
-for a lender of kind `connector`, since no rule of AIsolate's applied. The line's `unavailable` lists each borrowed tool the exchange did not offer ([the fields](#audit-trail)); an excerpt of a clear line:
+`data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`: the audit schema pins them to
+`null` for a lender of kind `connector`, since no rule of AIsolate's applied. The line's `unavailable` lists each
+borrowed tool the exchange did not offer ([the fields](#audit-trail)); an excerpt of a clear line:
 
 ```json
 …,"outcome":"answered","reason":null,"tools":[{"name":"hr-contracts/read_headcount","lender":{"space":"hr-acme","airlock":"hr-contracts","version":"v2","kind":"airlock"},"args":{"department":"Finance"},"data_source":"hr","rows":1,"rule_version":"v2.25d47e24e424","rules":["department-totals"],"obligations_hash":"094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38","sql_hash":"410046b31209","rows_hash":"faa6dcfaaba5f325a7fadfefbd3f7e2b31a324080b633e14195b4b56d06a4924","error":null}],"unavailable":[{"name":"budget/read_budget","error":"not_lent"}],"evidence":["ev-1"],…

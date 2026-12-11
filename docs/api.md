@@ -490,8 +490,9 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - `call_id` is numbered per exchange, so a tool called twice still pairs each result with its call.
 - `outside` is on every `evidence` frame: `true` for the result of an outside tool server, which an airlock borrows
   through a connector ([Connectors](connectors.md)), `false` for everything else (an own tool's result, an airlock's
-  lent tool, passages). It follows `data_source`: a connector's result names its tool server's id there, and the frame
-  has `null` `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
+  lent tool, passages). It comes right after `data_source` and is set from the lender's `kind` in `borrowed.json`, not from
+  `data_source`. A connector's result names its tool server's id as `data_source`, and the frame has `null`
+  `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
 - The tool server's result carries an `obligations_hash` too, the fingerprint of the restrictions the call applied
   ([Security, Audit trail](security.md#audit-trail)); the `evidence` frame does not hold it. It is the audit line's alone, as `rows_hash` is.
 - A tool call that returns no evidence is followed by a `tool_error` frame instead,
@@ -502,7 +503,7 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - An airlock borrows tools other airlocks lend it ([Concepts, Borrowing](concepts.md#borrowing)). The model sees one as
   `<airlock>__<tool>`, and every frame, the evidence's `source` and the answer document name it
   `<airlock>/<tool>` (`hr-contracts/read_headcount`); the browser is sent no other field for it, not the lending
-  airlock's version (the `evidence` frame names the lending airlock's data source, as it names any evidence's). A borrowed call's `tool_error` has `error` `failed`, `not_lent` (the tool is no
+  airlock's version, except that `outside` tells it the lender is a connector (the `evidence` frame names the lending airlock's data source, as it names any evidence's). A borrowed call's `tool_error` has `error` `failed`, `not_lent` (the tool is no
   longer lent to this airlock), `lender_unreachable` (the lending airlock could not be reached) or `limit` (the person
   is past their calls per minute at the lending airlock); `login_refused` and `unreachable` come from a tool server
   alone. A borrowed tool the airlock could not offer the model is told before the model is asked, once the lists of the

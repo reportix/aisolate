@@ -279,8 +279,8 @@ One question leaves two records, joined by the trace id of the exchange ([Audit]
 [Security](security.md#a-lent-call)):
 
 - **The borrowing airlock** writes its exchange line as always. Each borrowed call on it names the lending airlock
-  (`lender`: the space, the airlock, the version and its `kind`, `airlock` or `connector`), and `unavailable` lists the borrowed tools it could not offer. The question and the answer are sealed for
-  the person.
+  (`lender`: the space, the airlock, the version and its `kind`, `airlock` or `connector`), and `unavailable` lists the
+  borrowed tools it could not offer. The question and the answer are sealed for the person.
 - **The lending airlock** writes one `tool_call` line per borrowed call, as at the door, with `borrower` (the space, the
   airlock and the version). A refusal at the lending entry is a `refusal` line with its reason and `borrower`.
   A list leaves no line. A call whose arguments nest deeper than 497 levels, the deepest its line holds (a line nests

@@ -136,8 +136,9 @@ blocks are read as they would be without it.
 
 **Rows,** when the value is an array of flat records, one flat record, or an object with exactly one member whose value
 is an array of flat records. A record is flat when every value is text, a number, `true`, `false` or `null`, its keys
-are text of 1 to 64 characters (counted in code points), and no key is `self` (the asking person's own row) or `row` (the handle a row is cited by), the two keys AIsolate reserves inside a row.
-Flatness, key length and the reserved key are judged over every record received, so one nested value anywhere makes
+are text of 1 to 64 characters (counted in code points), and no key is `self` (the asking person's own row) or `row`
+(the handle a row is cited by), the two keys AIsolate reserves inside a row.
+Flatness, key length and the reserved keys are judged over every record received, so one nested value anywhere makes
 the whole result passages. A record with no keys is no value: it is skipped, so records that all have none, or one
 record with none, are the empty result.
 
@@ -174,15 +175,15 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
   rows are an evidence of the exchange under the documents' name, so a figure cites a cell and AIsolate writes the value
   in, as for any rows.
 - **Whom, when and in what unit are not judged.** The rows carry no labels, so a claim of whom a figure is about (a
-  name or `self`), its period or its unit is neither confirmed nor refused, and the row's own `self` member is never
-  read. The reference, the concept against the column's name, the words beside the figure, a ranking, a table and a
+  name or `self`), its period or its unit is neither confirmed nor refused. The row's own `self` member is never read,
+  and a row holding one never reaches grounding, since the pod refuses it first. The reference, the concept against the column's name, the words beside the figure, a ranking, a table and a
   computation are checked as for any rows. A computation cannot tell mixed units. A value sent as text that looks like
-  a number is text. A quote of a connector's rows is refused until a later release
-  ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
+  a number is text. A unit word beside an outside figure is shown as written and the figure stays sourced. A quote of a
+  connector's rows is refused ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
 - **A cut result says so.** When `truncated` is `true`, the model is shown `"more": true` after `row_count`, so it
   knows the rows are not all the server had.
 - **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
-  ([API](api.md#the-chat-endpoint)); its rule fields are `null`.
+  ([API](api.md#sse-events)); its rule fields are `null`.
 - **A result with passages is a failed call,** until a later release, as is any result not in the form above. The tool
   error is `failed` and the model is told "the tool server returned an unreadable result"; nothing of the result is
   shown, kept or logged. The connector writes the passages all the same, and its own line records them. A tool whose
@@ -265,7 +266,8 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
   airlock takes. A client per connector narrows this.
 - **The pod holds people's exchanged tokens,** in memory, until 5 seconds before the earlier of their end and the
   person's token's, or until the server answers one 401 or 403, for at most 1,024 people.
-- **Rows without labels.** A wrong unit, period or person in an answer over outside rows is not caught.
+- **Rows without labels.** A wrong unit, period or person in an answer over outside rows is not caught, and a
+  computation over mixed units is computed.
 - **The server sees who uses the borrowing airlock,** for the calls that reach it, and a trace id per call.
 
 ## Settings
