@@ -95,7 +95,9 @@ _NONE_OF = ("labels", "rule_version", "rules", "sql_hash", "obligations_hash", "
 @dataclass(frozen=True)
 class OutsideRows:
     """A connector's result, as the asking pod reads a lender of kind connector (Java: ``OutsideRows``): only in the
-    one form a connector writes rows, or not at all. ``more``: the connector cut it to its bounds (``truncated``)."""
+    one form a connector writes rows, or not at all. In that form nothing in it is one of AIsolate's marks: no row holds
+    ``self`` or ``row``, and no labels, rule, query or passages are there. ``more``: the connector cut it to its bounds
+    (``truncated``)."""
 
     evidence: ToolEvidence
     more: bool
@@ -103,8 +105,9 @@ class OutsideRows:
 
 def outside_rows(text: str | None) -> OutsideRows | None:
     """The rows of the text when it is a connector's; None for any other text, one that is no JSON, nests past the
-    reader's depth or gives a member twice in any object included, or whose rows hold a decimal Java's evidence refuses
-    (:func:`_decimal`). Never raises, never logs: everything it reads is a lender's text."""
+    reader's depth or gives a member twice in any object included, one whose row holds a member ``self`` or ``row``,
+    whatever its value, or whose rows hold a decimal Java's evidence refuses (:func:`_decimal`). Never raises, never
+    logs: everything it reads is a lender's text."""
     if not isinstance(text, str):
         return None
     try:
@@ -172,8 +175,10 @@ def _of_a_connector(node: Any) -> bool:
         return False
     if not all(isinstance(column, str) for column in columns):
         return False
-    # Whatever its value: self is the asking person's own row, which no outside server may mark
-    if not all(isinstance(row, dict) and "self" not in row for row in rows):
+    # Whatever its value: self is the asking person's own row, which no outside server may mark; row is the handle the
+    # model is shown each row under, which the row's own member would replace, so a figure could be written from
+    # another row than the one the model read
+    if not all(isinstance(row, dict) and "self" not in row and "row" not in row for row in rows):
         return False
     # A bool is an int in Python, but no integer in JSON: false is no count of an empty result
     return isinstance(row_count, int) and not isinstance(row_count, bool) and row_count == len(rows)

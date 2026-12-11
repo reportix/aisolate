@@ -391,6 +391,8 @@ def _events_of(line: dict) -> list[dict]:
             events.append({"id": f"ev-{n}", "call_id": call, "tool": tool["name"], "entity": "hr.compensation",
                            "row_count": tool["rows"], "columns": [], "rule_version": tool["rule_version"],
                            "rules": tool["rules"], "sql_hash": tool["sql_hash"], "data_source": tool["data_source"],
+                           # A connector's rows are outside, by its lender's kind
+                           "outside": tool.get("lender", {}).get("kind") == "connector",
                            "type": "evidence", "_obligations_hash": tool["obligations_hash"],
                            "_rows_hash": tool["rows_hash"]})
         else:

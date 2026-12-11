@@ -384,7 +384,8 @@ def _ran(call: str, evidence: str, args: dict, rules: list[str], fingerprint: st
     return [{"id": call, "tool": "read_records", "args": args, "type": "tool_call"},
             {"id": evidence, "call_id": call, "tool": "read_records", "entity": "hr.contracts", "row_count": 1,
              "columns": ["clause"], "rule_version": "v1.7b2280eab4b5", "rules": rules, "sql_hash": "3f9a1c0d2b7e",
-             "data_source": "hr", "type": "evidence", "_obligations_hash": fingerprint, "_rows_hash": ROWS_HASH}]
+             "data_source": "hr", "outside": False, "type": "evidence", "_obligations_hash": fingerprint,
+             "_rows_hash": ROWS_HASH}]
 
 
 def _refused_login(call: str) -> list[dict]:
@@ -1040,8 +1041,8 @@ def _borrowed_call(call: str = "call-2", lender: dict | None = LENDER) -> dict:
 def _evidence(call: str, tool: str, rows: int) -> dict:
     return {"id": "ev-" + call.removeprefix("call-"), "call_id": call, "tool": tool, "entity": "hr.headcount",
             "row_count": rows, "columns": [], "rule_version": "v2.25d47e24e424", "rules": ["department-totals"],
-            "sql_hash": "b6b78ec101a3", "data_source": "hr", "type": "evidence", "_obligations_hash": FINGERPRINT,
-            "_rows_hash": ROWS_HASH}
+            "sql_hash": "b6b78ec101a3", "data_source": "hr", "outside": False, "type": "evidence",
+            "_obligations_hash": FINGERPRINT, "_rows_hash": ROWS_HASH}
 
 
 def _failed(call: str, error: str) -> dict:

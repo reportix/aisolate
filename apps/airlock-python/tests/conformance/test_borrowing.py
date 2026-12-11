@@ -149,6 +149,7 @@ async def test_given_a_case_when_the_person_asks_then_the_pod_borrows_offers_and
         if "first" in expect:
             _assert_exchange(f"{step} first exchange", expect["first"], asked[0], exact(written[0]), model)
         _assert_exchange(step, expect, asked[-1], last_line, model)
+        _assert_absent(step, expect.get("absent", MISSING), asked, written)
         if "requests" in expect:
             _assert_requests(step, entries, expect["requests"], bearer, "" if last_line is None else last_line["trace_id"])
         if "borrowed_reads" in expect:
@@ -195,6 +196,23 @@ def _assert_exchange(step: str, expect: dict, asked: Asked, line: dict | None, m
         assert names == expect["door_tools"], f"{step}: the door's tools"
     if expect.get("line") is not None:
         _assert_line(step, line, expect["line"])
+
+
+def _assert_absent(step: str, absent, asked: list[Asked], written: list[str]) -> None:
+    """Each text the case names absent is in no event of any exchange and no line: a lender's text the pod refused goes
+    nowhere. Each is looked for as sent, so a text that JSON escapes would be found nowhere whatever the pod did."""
+    if absent is MISSING:
+        return
+    # A case that names its texts otherwise checks nothing: refused, not skipped
+    assert isinstance(absent, list) and absent, f"{step}: absent is an array of texts, {absent}"
+    # The lines are what the pod wrote, so an absence there is one
+    assert written, f"{step}: a line, which the pod writes"
+    for marker in absent:
+        assert isinstance(marker, str), f"{step}: absent holds texts, {marker}"
+        # The events and the lines are JSON: a text JSON escapes would be in neither as written
+        assert jsonw.dumps(marker) == f'"{marker}"', f"{step}: {marker} is written as it is in JSON"
+        assert not any(marker in exchange.response.text for exchange in asked), f"{step}: {marker} in an event"
+        assert not any(marker in line for line in written), f"{step}: {marker} on a line"
 
 
 def _assert_events(step: str, events: list[dict], expected: list[dict]) -> None:
@@ -355,7 +373,8 @@ def _entries(case: dict) -> LendingEntryStub:
 
 
 def _answer(answer: dict) -> Answer:
-    """A lending entry's answer as the file writes it."""
+    """A lending entry's answer as the file writes it. A connector's ``server_result``, its tool server's result, is
+    never read: the Java runner checks the answer against it, and no lending entry sends it."""
     if "result" in answer:
         return Answer.result(jsonw.dumps(answer["result"]))
     if "error" in answer:

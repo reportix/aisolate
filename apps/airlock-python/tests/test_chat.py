@@ -54,7 +54,8 @@ async def test_given_admitted_question_when_streamed_then_events_in_order_and_on
     events = frames(response.text)
     assert [kind for kind, _ in events] == ["tool_call", "evidence", "answer_chunk", "done"]
     assert list(events[1][1]) == ["id", "call_id", "tool", "entity", "row_count", "columns", "rule_version", "rules",
-                                  "sql_hash", "data_source", "type"]
+                                  "sql_hash", "data_source", "outside", "type"]
+    assert events[1][1]["outside"] is False
     assert events[2][1] == {"content": "Your gross salary is 78,000 EUR.", "type": "answer_chunk"}
     assert events[3][1]["provenance"] == {"status": "all_sourced", "sourced": 1, "computed": 0, "unsourced": 0,
                                           "mismatch": 0}
