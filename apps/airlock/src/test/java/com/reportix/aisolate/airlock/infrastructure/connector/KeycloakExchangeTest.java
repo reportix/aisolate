@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.airlock.support.KeycloakAdmin;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -184,9 +185,7 @@ class KeycloakExchangeTest {
     // Arrange: paul's token, then every session of his ended at the identity provider, as an admin
     // ends them; paul rather than eric, whose tokens the other tests here exchange
     String paul = Tokens.forUser("paul", "password");
-    admin(
-        HttpRequest.newBuilder(URI.create(adminRealm() + "/users/" + paulsId() + "/logout"))
-            .POST(HttpRequest.BodyPublishers.noBody()));
+    KeycloakAdmin.endSessions("paul");
 
     // Act
     HttpResponse<String> response = exchange(CLIENT, SECRET, paul, AUDIENCE);
@@ -342,50 +341,23 @@ class KeycloakExchangeTest {
 
   /** Turns the switch "Standard token exchange" of the client aisolate on or off. */
   private static void exchangeSwitch(boolean on) {
-    String clients = adminRealm() + "/clients";
+    String clients = KeycloakAdmin.realm() + "/clients";
     String id =
         JSON.readTree(
-                admin(HttpRequest.newBuilder(URI.create(clients + "?clientId=" + CLIENT)).GET()))
+                KeycloakAdmin.send(
+                    HttpRequest.newBuilder(URI.create(clients + "?clientId=" + CLIENT)).GET()))
             .get(0)
             .path("id")
             .asString();
     ObjectNode client =
-        (ObjectNode) JSON.readTree(admin(HttpRequest.newBuilder(URI.create(clients + "/" + id))));
+        (ObjectNode)
+            JSON.readTree(
+                KeycloakAdmin.send(HttpRequest.newBuilder(URI.create(clients + "/" + id))));
     ((ObjectNode) client.path("attributes"))
         .put("standard.token.exchange.enabled", String.valueOf(on));
-    admin(
+    KeycloakAdmin.send(
         HttpRequest.newBuilder(URI.create(clients + "/" + id))
             .header("Content-Type", "application/json")
             .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(client))));
-  }
-
-  private static String paulsId() {
-    return JSON.readTree(
-            admin(
-                HttpRequest.newBuilder(
-                    URI.create(adminRealm() + "/users?username=paul&exact=true"))))
-        .get(0)
-        .path("id")
-        .asString();
-  }
-
-  /** The admin API of the realm acme. */
-  private static String adminRealm() {
-    return keycloak() + "/admin/realms/acme";
-  }
-
-  /**
-   * A request to the admin API as Keycloak's bootstrap admin, which must succeed; its body. A
-   * client's representation holds its secret, so a failure shows the status alone.
-   */
-  private static String admin(HttpRequest.Builder request) {
-    String admin = Tokens.forUser(keycloak() + "/realms/master", "admin-cli", "admin", "admin");
-    HttpResponse<String> response = Http.send(Http.bearer(request, admin).build());
-    assertThat(response.statusCode()).as("the admin API's status").isBetween(200, 299);
-    return response.body();
-  }
-
-  private static String keycloak() {
-    return "http://" + Keycloak.KEYCLOAK.getHost() + ":" + Keycloak.KEYCLOAK.getMappedPort(8080);
   }
 }
