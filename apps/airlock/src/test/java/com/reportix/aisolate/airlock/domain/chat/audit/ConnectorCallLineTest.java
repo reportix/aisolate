@@ -245,6 +245,77 @@ class ConnectorCallLineTest {
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
   }
 
+  /**
+   * Calls by how far they went. The exchange and the list come before the tool is checked, so the
+   * name a call failed there with is the caller's text.
+   */
+  static Stream<Arguments> callsByHowFarTheyWent() {
+    return Stream.of(
+        arguments(named("answered", rowsCall()), "search_minutes", "answered"),
+        arguments(
+            named(
+                "failed at the call",
+                failedCall(
+                    ConnectorCallLine.Tool.failed(
+                        "read_minute",
+                        ARGS,
+                        "archive",
+                        DESCRIPTION_HASH,
+                        ConnectorError.SERVER_ERROR))),
+            "read_minute",
+            "error"),
+        arguments(
+            named(
+                "failed at the exchange",
+                failedCall(
+                    ConnectorCallLine.Tool.failed(
+                        "read_minute", ARGS, "archive", null, ConnectorError.EXCHANGE_REFUSED))),
+            "none",
+            "error"),
+        arguments(
+            named(
+                "failed at the list",
+                failedCall(
+                    ConnectorCallLine.Tool.failed(
+                        "read_minute", null, "archive", null, ConnectorError.SERVER_FAILED))),
+            "none",
+            "error"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("callsByHowFarTheyWent")
+  void givenAConnectorsCall_whenRecorded_thenItsToolLabelsTheCountOnceTheListOfferedIt(
+      ConnectorCallLine call, String tool, String outcome) {
+    // Arrange
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(call, null);
+
+    // Assert: a description hash says the list offered the tool, one of the version's, so its name
+    // is of a closed set; without one the label is none, and the line alone keeps the name asked
+    assertThat(
+            meters
+                .get(AuditLog.LENDING_CALLS)
+                .tags(
+                    "airlock",
+                    "archive",
+                    "version",
+                    "v1",
+                    "borrower",
+                    "workforce-cost",
+                    "tool",
+                    tool,
+                    "outcome",
+                    outcome)
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.LENDING_CALLS).counters()).hasSize(1);
+    assertThat(audit.events().getFirst().path("tools").get(0).path("name").asString())
+        .isEqualTo(call.tools().getFirst().name());
+  }
+
   @Test
   void givenAConnectorsCall_whenRecorded_thenCountedAsALendingCall() {
     // Arrange

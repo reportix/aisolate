@@ -546,9 +546,10 @@ entry for `limit`, with a key of its own (`call_id`), named as an own tool (`rea
 refused as before) or for `tester`; `exchange.json` given a `tool_server`; `tool-call-connector.json` without its
 `borrower`, with a `tool_server` that is no id (`Archive`), with a `rule_version`, or answered with both `rows` and
 `passages`; `tool-call-lent.json`'s call given a connector's `passages`, `truncated` and `description_hash`;
-`tool-call-error.json` made a lent call's (given `borrower`) that failed with a connector's word (`server_error`); and
-`tool-call-connector-error.json` failed with an airlock's (`failed`), or with `exchange_refused` and its `args` held,
-are each refused. The Python runner, whose airlock writes no connector line, validates the three connector examples
+`tool-call-error.json` made a lent call's (given `borrower`) that failed with a connector's word (`server_error`);
+`exchange.json`'s own call and `exchange-borrowed.json`'s borrowed one failed with `server_error`, as the asking
+airlock's line is its exchange line as always; and `tool-call-connector-error.json` failed with an airlock's
+(`failed`), or with `exchange_refused` and its `args` held, are each refused. The Python runner, whose airlock writes no connector line, validates the three connector examples
 against the schema and checks their keys and their tool entries' as above, instead of writing them.
 
 The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted

@@ -54,7 +54,10 @@ import tools.jackson.databind.node.ObjectNode;
  * id and outcome, from each answer line. Every label comes from a closed set: the served version's
  * names, its tools (a borrowed one's name among them, and so the airlock it names), its models, the
  * airlocks it lends to, the enums; a refused call's tool is the caller's text, so it labels
- * nothing. {@code aisolate.audit.dropped} counts the lines not kept.
+ * nothing. Nor does a connector's call that failed before its tool server's list, at the exchange
+ * or at the list itself, whose tool no one checked: its tool is {@value #UNNAMED}. Once listed,
+ * which its entry's {@code description_hash} says, the tool is one the connector offered, of the
+ * version's tools, and labels the count. {@code aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -78,6 +81,9 @@ public class AuditLog {
 
   /** The calls the lending entry refused, one per {@code refusal} line that names a borrower. */
   public static final String LENDING_REFUSALS = "aisolate.lending.refusals";
+
+  /** The label of a value the metrics cannot name: a connector's tool no list offered. */
+  static final String UNNAMED = "none";
 
   /** The borrowed calls an exchange made, one per tool entry of its line that names a lender. */
   public static final String BORROWING_CALLS = "aisolate.borrowing.calls";
@@ -213,15 +219,18 @@ public class AuditLog {
   /**
    * A call a connector served: sealed or clear, written or dropped and counted, exactly as a lent
    * call's line is ({@link #record(ToolCallLine, SealingKey)}), and counted as one in {@value
-   * #LENDING_CALLS}: its borrower sees a lent tool, whoever answers it. Never throws.
+   * #LENDING_CALLS}: its borrower sees a lent tool, whoever answers it. Its tool labels the count
+   * only once its tool server's list offered it; before, the name is the caller's text and the
+   * label {@value #UNNAMED}, the line alone keeping what was asked. Never throws.
    */
   public void record(ConnectorCallLine line, SealingKey key) {
     write(line, line.space(), line.airlock(), key);
+    ConnectorCallLine.Tool call = line.tools().getFirst();
     countLent(
         line.airlock(),
         line.version(),
         line.borrower(),
-        line.tools().getFirst().name(),
+        call.descriptionHash() == null ? UNNAMED : call.name(),
         line.outcome());
   }
 

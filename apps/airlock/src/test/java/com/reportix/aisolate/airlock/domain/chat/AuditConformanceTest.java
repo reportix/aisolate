@@ -332,7 +332,17 @@ class AuditConformanceTest {
         forbidden(
             "a connector's call never sent, with its arguments",
             "tool-call-connector-error.json",
-            line -> call(line, 0).put("error", "exchange_refused")));
+            line -> call(line, 0).put("error", "exchange_refused")),
+        // The asking airlock's line is its exchange line as always: a call it made, its own or
+        // borrowed, fails with an airlock's or a borrowing's words, never a connector's
+        forbidden(
+            "an exchange's own call with a connector's word",
+            "exchange.json",
+            line -> call(line, 0).put("error", "server_error")),
+        forbidden(
+            "an exchange's borrowed call with a connector's word",
+            "exchange-borrowed.json",
+            line -> call(line, 1).put("error", "server_error")));
   }
 
   @ParameterizedTest(name = "{0}")

@@ -298,6 +298,12 @@ LENDING_FIELDS_THE_SCHEMA_FORBIDS = {
                                                                 lambda line: line["tools"][0].update(passages=3)),
     "a connector's call never sent, with its arguments": (
         "tool-call-connector-error.json", lambda line: line["tools"][0].update(error="exchange_refused")),
+    # The asking airlock's line is its exchange line as always: a call it made, its own or borrowed, fails with an
+    # airlock's or a borrowing's words, never a connector's
+    "an exchange's own call with a connector's word": ("exchange.json",
+                                                       lambda line: line["tools"][0].update(error="server_error")),
+    "an exchange's borrowed call with a connector's word": (
+        "exchange-borrowed.json", lambda line: line["tools"][1].update(error="server_error")),
 }
 
 
