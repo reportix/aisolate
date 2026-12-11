@@ -36,7 +36,12 @@ class GoldenSetTest {
 
   /** Beyond the templates' sets: one rule's cases over their own evidence. */
   static final List<String> EXTRA =
-      List.of("concept-wording", "company-planning", "company-planning-budget", "group-subject");
+      List.of(
+          "concept-wording",
+          "company-planning",
+          "company-planning-budget",
+          "group-subject",
+          "connector-rows");
 
   /** Every template's set covers each of these. */
   static final Set<String> ERRORS =
@@ -180,6 +185,8 @@ class GoldenSetTest {
           JSON.treeToValue(
               evidence.path("rows"),
               new TypeReference<LinkedHashMap<String, Map<String, Object>>>() {});
+      // A result without labels, a connector's among them, is read as the exchange reads it
+      JsonNode labels = evidence.path("labels");
       rows.add(
           new Grounding.Rows(
               id,
@@ -189,8 +196,11 @@ class GoldenSetTest {
                       evidence.path("args"), new TypeReference<Map<String, Object>>() {})),
               evidence.path("entity").asString(),
               JSON.treeToValue(evidence.path("columns"), new TypeReference<List<String>>() {}),
-              JSON.treeToValue(evidence.path("labels"), ToolEvidence.Labels.class),
-              byHandle));
+              labels.isNull() || labels.isMissingNode()
+                  ? ToolEvidence.Labels.NONE
+                  : JSON.treeToValue(labels, ToolEvidence.Labels.class),
+              byHandle,
+              evidence.path("outside").isBoolean() && evidence.path("outside").booleanValue()));
     }
     return new Grounding(rows, documents, question);
   }

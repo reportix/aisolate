@@ -2125,11 +2125,16 @@ random id is no case.
 One file per template (`company-hr`, `company-sales`, `auditor`, `hospital`): 121 cases. The object is `template`,
 `about`, `evidence[]` and `cases[]`. `concept-wording.json`, over its own evidence and no template, holds one rule's
 cases: a concept claim in the model's words (`gross annual salary`) agrees with the column whose content words it
-contains (`salary_eur`).
+contains (`salary_eur`). `connector-rows.json`, likewise, holds rows of an outside tool server, read through a
+connector: such evidence says `"outside": true`, its `labels` `null` as a connector writes them (one is passed labels,
+which are not read). On such a row whom, when and in what unit a figure is are not judged, `self` included, and the
+row's `self` member is never read; the same claims on an airlock's rows without labels are judged as before; the
+reference, the concept, the words beside a figure, a ranking and a computation are checked as for any rows.
 
 - `evidence[]`, what the exchange gathered before the final turn, in `ev-n` order:
   - a tool result: `id` (`ev-n`), `tool`, `args`, `entity`, `columns[]`, `labels` (`row_key`, `subject`, `period`,
-    `units{}`, `unit_columns{}`, `masked[]`, `function`, `facts[]`: the fact columns, absent when none), `rows` as an
+    `units{}`, `unit_columns{}`, `masked[]`, `function`, `facts[]`: the fact columns, absent when none; `null` or
+    absent: no labels), `outside` (`true` for an outside tool server's rows; absent for an airlock's), `rows` as an
     object of row handles (`{"r1": {col: value}}`,
     handles numbered `r1…rn` across the file);
   - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`).
@@ -2141,7 +2146,8 @@ contains (`salary_eur`).
   - `rendered` (optional): the exact answer text the user gets;
   - `quotes` (optional): quote id → `quoted` | `mismatch`.
 
-Every runner also checks, on every case: `****` never appears in the rendered answer or in any figure's `display`,
-and grounding the same input twice gives the same output. Numbers are exact decimals (Java
+A runner reads a `null` or absent `labels` as no labels, as the exchange reads a tool result without them, and passes
+`outside` to its rows. Every runner also checks, on every case: `****` never appears in the rendered answer or in any
+figure's `display`, and grounding the same input twice gives the same output. Numbers are exact decimals (Java
 `USE_BIG_DECIMAL_FOR_FLOATS`, Python `parse_float=Decimal`). `GoldenSetTest` additionally checks that every
 template covers every error class but `typed_text_fact`.
