@@ -103,6 +103,13 @@ class HttpToolServerTest {
   /** What a loaded CI runner may take past a limit before the test calls it late. */
   private static final Duration MARGIN = Duration.ofSeconds(1);
 
+  /**
+   * How much before a limit, by the test's clock, the client's own timer may end a request whose
+   * timeout is the time left: a fraction of a millisecond was measured on CI. A wait that ended at
+   * once is still told apart from one that ended at the limit.
+   */
+  private static final Duration EARLY = Duration.ofMillis(5);
+
   /** Far within the call's fifteen seconds: an answer that waited for none of them. */
   private static final Duration AT_ONCE = Duration.ofSeconds(5);
 
@@ -656,7 +663,7 @@ class HttpToolServerTest {
 
     // Assert
     assertThat(called).isEqualTo(new CallFailed(ConnectorError.SERVER_UNREACHABLE));
-    assertThat(took).isBetween(SHORT.call(), SHORT.call().plus(MARGIN));
+    assertThat(took).isBetween(SHORT.call().minus(EARLY), SHORT.call().plus(MARGIN));
   }
 
   @Test
@@ -672,7 +679,7 @@ class HttpToolServerTest {
 
     // Assert
     assertThat(listing).isEqualTo(new ListFailed(ConnectorError.SERVER_UNREACHABLE));
-    assertThat(took).isBetween(SHORT.list(), SHORT.list().plus(MARGIN));
+    assertThat(took).isBetween(SHORT.list().minus(EARLY), SHORT.list().plus(MARGIN));
   }
 
   @Test
@@ -690,7 +697,7 @@ class HttpToolServerTest {
 
     // Assert: one limit for the handshake and every page
     assertThat(listing).isEqualTo(new ListFailed(ConnectorError.SERVER_UNREACHABLE));
-    assertThat(took).isBetween(SHORT.list(), SHORT.list().plus(MARGIN));
+    assertThat(took).isBetween(SHORT.list().minus(EARLY), SHORT.list().plus(MARGIN));
   }
 
   @Test
