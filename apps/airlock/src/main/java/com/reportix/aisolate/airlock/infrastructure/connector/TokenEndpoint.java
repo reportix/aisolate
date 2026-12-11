@@ -98,7 +98,8 @@ public final class TokenEndpoint {
       return Optional.empty();
     }
     HttpResponse<String> response = ConnectorHttp.answered(http, request, within);
-    if (response == null || response.statusCode() != 200) {
+    if (response == null || response.statusCode() != 200 || response.body() == null) {
+      // None in time, another status, or a document past what is read of one
       return Optional.empty();
     }
     JsonNode endpoint;

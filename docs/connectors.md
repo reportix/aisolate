@@ -184,7 +184,7 @@ argument from the server's message.
 | Word on the line | What happened | The borrower is told |
 |---|---|---|
 | `exchange_refused` | The identity provider answered 400, 401 or 403; or answered a token that does not name the tool server's audience, or that names an audience the pod accepts (AIsolate's own) | the tool server could not be reached |
-| `exchange_unreachable` | No answer within a second, no connection, any other status, an answer that is no token, or a token endpoint that could not be found | the tool server could not be reached |
+| `exchange_unreachable` | No answer within a second, no connection, any other status, an answer that is no token or holds more than 64 KiB, or a token endpoint that could not be found | the tool server could not be reached |
 | `server_unreachable` | No connection to the server, or no answer within the limit | the tool server could not be reached |
 | `server_failed` | A status other than 200 (2xx for the notification), a failed handshake, a list that is no list of the protocol, or a call that broke in the pod as it was sent (its line keeps the arguments, since it may have gone out) | the tool server rejected the request |
 | `server_error` | The server answered a call with a JSON-RPC error, or a result with `isError: true` | the tool server rejected the request |

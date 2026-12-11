@@ -267,6 +267,9 @@ class Rfc8693ExchangeTest {
             "a 200 whose payload has no aud",
             stub -> stub.answer(200, tokenAnswer(jwt("{\"exp\":" + EXP + "}")))),
         row(
+            "a 200 past 64 KiB, a token for the audience in it",
+            stub -> stub.answer(200, padded(tokenAnswer(ISSUED)))),
+        row(
             "a 200 whose aud is no audience",
             stub ->
                 stub.answer(
@@ -353,6 +356,17 @@ class Rfc8693ExchangeTest {
         row(
             "a 200 whose token_endpoint is of no web scheme",
             stub -> stub.discovery(200, "{\"token_endpoint\":\"ftp://127.0.0.1/token\"}")),
+        row(
+            "a 200 past 64 KiB, naming the token endpoint",
+            stub ->
+                stub.discovery(
+                    200,
+                    padded(
+                        "{\"issuer\":\""
+                            + stub.issuer()
+                            + "\",\"token_endpoint\":\""
+                            + stub.tokenUri()
+                            + "\"}"))),
         row(
             "a 302 to another address",
             stub ->
@@ -561,6 +575,23 @@ class Rfc8693ExchangeTest {
   @SuppressWarnings("unchecked")
   private static Consumer<TokenEndpointStub> setup(Arguments row) {
     return ((Named<Consumer<TokenEndpointStub>>) row.get()[0]).getPayload();
+  }
+
+  /**
+   * That JSON object with one more member, a text that takes it one byte past the 64 KiB an answer
+   * of the identity provider may hold, and that holds the marker.
+   */
+  private static String padded(String json) {
+    String member = ",\"padding\":\"" + MARKER + "\"}";
+    int past = ConnectorHttp.MAX_IDENTITY_PROVIDER_ANSWER + 1;
+    String head = json.substring(0, json.length() - 1);
+    String filled =
+        head
+            + member.substring(0, member.length() - 2)
+            + "x".repeat(past - head.length() - member.length())
+            + "\"}";
+    assertThat(filled.getBytes(UTF_8)).hasSize(past);
+    return filled;
   }
 
   /** The identity provider's answer to a good request, holding that token. */

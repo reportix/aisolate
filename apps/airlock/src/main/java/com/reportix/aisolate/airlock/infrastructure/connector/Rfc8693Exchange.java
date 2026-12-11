@@ -155,7 +155,8 @@ public final class Rfc8693Exchange implements TokenExchange {
     if (status == 400 || status == 401 || status == 403) {
       return REFUSED;
     }
-    if (status != 200) {
+    if (status != 200 || response.body() == null) {
+      // Any other status, or an answer past what is read of one
       return UNREACHABLE;
     }
     JsonNode token;

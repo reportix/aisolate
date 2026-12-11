@@ -1,9 +1,12 @@
 package com.reportix.aisolate.airlock.infrastructure.connector;
 
+import com.reportix.aisolate.airlock.infrastructure.http.CappedBody;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodySubscribers;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -22,6 +25,12 @@ public final class ConnectorHttp {
    * still ends at its own deadline.
    */
   static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
+
+  /**
+   * The most an answer of the identity provider may hold, a token's or a discovery document's:
+   * either is a few KiB, and a body past it is no answer the connector reads.
+   */
+  static final int MAX_IDENTITY_PROVIDER_ANSWER = 64 * 1024;
 
   /**
    * HTTP/1.1, so no upgrade is asked; the JVM's proxy selector when one is set, which the
@@ -43,7 +52,9 @@ public final class ConnectorHttp {
   }
 
   /**
-   * The answer to that request, or null when there is none within that time: none in time (the
+   * The identity provider's answer to that request, its body read as UTF-8 to {@link
+   * #MAX_IDENTITY_PROVIDER_ANSWER} and no further: a null body past it, the connection closed so an
+   * answer without end costs no more. Null when there is none within that time: none in time (the
    * request is cancelled, so it ends now and not when its own timeout does), no connection, or any
    * failure of the client's. What failed is not kept: the JDK's client quotes what it was given.
    */
@@ -53,7 +64,13 @@ public final class ConnectorHttp {
     }
     CompletableFuture<HttpResponse<String>> response;
     try {
-      response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+      response =
+          http.sendAsync(
+              request,
+              info ->
+                  BodySubscribers.mapping(
+                      new CappedBody(MAX_IDENTITY_PROVIDER_ANSWER),
+                      bytes -> bytes == null ? null : new String(bytes, StandardCharsets.UTF_8)));
     } catch (IllegalArgumentException | IllegalStateException unsent) {
       // A request the client will not send, or a client already shut down with the pod
       return null;

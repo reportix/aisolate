@@ -910,7 +910,9 @@ learns that they tried. A call that cannot be recorded is refused at step 5, bef
   redirect is never followed), an answer that is no JSON holding a JWT access token with an `aud` and a numeric `exp`,
   and a token endpoint that could not be found are `exchange_unreachable`. Neither is retried. The connector reads the
   exchanged token's `aud` and `exp` and nothing else, without checking its signature: it came from the identity
-  provider's endpoint, over the pod's own connection, in answer to its own request.
+  provider's endpoint, over the pod's own connection, in answer to its own request. An answer of the identity
+  provider, the token's or the discovery document's, is read to 64 KiB and no further; past it, it is no answer
+  (`exchange_unreachable`).
 - **Kept in memory.** An exchanged token is kept by the SHA-256 of the person's token and the tool server's id, until 5
   seconds before the earlier of its own end and the person's token's, for at most 1,024 people (the entry that ends
   soonest goes first); a failed exchange is not kept. A question with three calls costs one exchange. A pod that
