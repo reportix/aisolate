@@ -70,8 +70,9 @@ start for a gateway. The same holds for a connector, which the Python loader tak
   by reference to the Secret that holds it, that server's client secret; a Service on the lending port alone, no
   Ingress rule, and a NetworkPolicy that reaches kube-dns, that server's host, the identity provider, the trace
   collector, the backend's ingest port when the install has one, and the egress proxy only when the host of its tool
-  server, of the identity provider or of the collector is proxied. It starts and lends nothing yet, answering 404 to
-  every request on its lending port ([A connector pod](configuration.md#a-connector-pod)).
+  server, of the identity provider or of the collector is proxied. It serves the lending entry: it exchanges the
+  person's token at the identity provider, lists and calls its tool server's read-only tools with the exchanged token
+  and writes its own audit lines ([Connectors](connectors.md), [A connector pod](configuration.md#a-connector-pod)).
 - **The pod pair** runs under the restricted Pod Security Standard.
   The airlock pod reaches
   its own MCP server, the hosts of its LLMs and data sources, the identity provider, the backend's ingest port and

@@ -52,6 +52,77 @@ The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aiso
 
 Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation or asks for their history (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
+## A connector's identity provider
+
+A connector ([Connectors](connectors.md)) exchanges the token of the person asking, at the identity provider of the
+application users, for one meant for its tool server. Until a connector is made AIsolate holds no credential there; this
+section is what the identity provider's admin sets, once, in the realm of the people who ask airlocks (the chart's
+`platform.identity`, not the operators' realm). The exchange is the standard one, RFC 8693.
+
+| What the admin sets | In Keycloak's console | Why |
+|---|---|---|
+| A confidential client, with a secret, whose id is the tool server's `clientId` (`aisolate` when the airlock's tool server names none) | Clients, Create client: Client authentication on, and no flow ticked (standard flow, direct access grants, implicit flow and service accounts off) | AIsolate authenticates the exchange with it |
+| That client may exchange tokens | Its Capability config: **Standard token exchange** on | An exchange is refused for a client without it |
+| People's tokens name that client in their audience | Nothing to do for `aisolate`: every token AIsolate accepts already has `aud: aisolate` (above). A client of another id needs an audience mapper in the scope people's tokens get | An identity provider exchanges a token only for a client the token is meant for |
+| The client may ask for the tool server's audience | The tool server as a client of its own, and a client scope with an **Audience** mapper that adds it (included client audience), among the exchange client's default client scopes | The exchanged token is meant for that server alone |
+
+As commands, against Keycloak's admin tool, with the realm `acme`, the exchange client `aisolate` and the tool server
+`archive-api`:
+
+```bash
+kcadm.sh config credentials --server https://idp.example.org --realm master --user admin
+
+# 1 and 2: the confidential client that may exchange, every flow off
+CLIENT=$(kcadm.sh create clients -r acme -i \
+  -s clientId=aisolate -s publicClient=false -s clientAuthenticatorType=client-secret \
+  -s standardFlowEnabled=false -s implicitFlowEnabled=false \
+  -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false \
+  -s 'attributes."standard.token.exchange.enabled"=true')
+
+# its secret: type it in the airlock's form, where the tool server's Secret is made
+kcadm.sh get clients/$CLIENT/client-secret -r acme --fields value
+
+# 4: the tool server as a client of its own, and a scope that puts its audience in a token
+kcadm.sh create clients -r acme -s clientId=archive-api -s publicClient=false \
+  -s standardFlowEnabled=false -s implicitFlowEnabled=false \
+  -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false
+SCOPE=$(kcadm.sh create client-scopes -r acme -i -s name=archive-api -s protocol=openid-connect \
+  -s 'attributes."include.in.token.scope"=false')
+kcadm.sh create client-scopes/$SCOPE/protocol-mappers/models -r acme \
+  -s name=archive-api-audience -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper \
+  -s 'config."included.client.audience"=archive-api' -s 'config."access.token.claim"=true' \
+  -s 'config."id.token.claim"=false'
+
+# the scope is a default scope of the exchange client alone
+kcadm.sh update clients/$CLIENT/default-client-scopes/$SCOPE -r acme -n
+```
+
+The tool server's audience is the airlock's `audience` for that server, and the client scope's audience must be the same
+text. Keep the scope out of the realm's default scopes: a person's token for the chat should not name the tool server.
+
+**Why the connector always sends an audience.** A client made in the console gets the realm's default client scopes,
+which may include AIsolate's own audience scope. An exchange without `audience` would then answer a token that names
+`aisolate` as well as the tool server, which an airlock would take, and a tool server holding it could ask an airlock as
+the person. So the connector always asks for the tool server's audience alone, and fails the request
+(`exchange_refused`) when the token that comes back does not name it or names an audience the pod accepts.
+
+**One client or one each.** One client may serve every connector, or each tool server's `clientId` may name a client of
+its own, which keeps the secrets apart; a client per connector must then be in the audience of people's tokens, by a
+mapper like the one above in the scope people's tokens carry.
+
+**The token endpoint.** The connector's pod finds the endpoint from the issuer's discovery document, at its first
+exchange. With the chart's Keycloak the pods reach Keycloak through its Service, while its discovery document names its
+public address, which the connector's NetworkPolicy does not admit. So the chart (0.2.32 and later) sets
+`platform.identity.tokenUri` for you when the chart's Keycloak serves the users and `platform.identity.issuerUri` is
+empty: the users realm's token endpoint on Keycloak's Service, `http://keycloak.<namespace>.svc:8080/realms/<users
+realm>/protocol/openid-connect/token`, as `jwkSetUri` does for the keys. Set it yourself for an identity provider the
+pods reach at another address; leave it empty to use the discovery document. The controller gives it to a connector's
+pod alone as `AISOLATE_CONNECTOR_TOKEN_URI` ([Configuration](configuration.md#a-connector-pod)), and its host counts
+with the issuer's and the keys' when the install decides what goes through the egress proxy.
+
+**The tool server's host** must be mapped in `platform.egress.hosts` (or proxied), as a model's or a data source's is;
+a connector whose host is neither is `Invalid` and runs nothing ([Documents](documents.md#an-airlocks-tool-servers)).
+
 ## Database roles
 
 Each data source connects as its own role, with `statement_timeout` set on the role:

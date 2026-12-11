@@ -44,6 +44,7 @@ CLI to trying the airlock: [docs/develop.md](docs/develop.md).
 - [Build](docs/build.md): for people who are no developers: build a version of an airlock in the AIsolate UI, try it with testers, and ask for its publication.
 - [Integrate](docs/integrate.md): call an airlock from a workflow tool such as n8n or KNIME.
 - [Lending](docs/lending.md): lending an airlock's tools to another team's airlock, and borrowing them.
+- [Connectors](docs/connectors.md): lending an outside tool server's read-only tools, and borrowing them.
 - [API](docs/api.md): connect a client; every endpoint, the chat endpoint, SSE events, errors.
 - [Amazon Bedrock](docs/bedrock.md): Bedrock as a model provider: keys, IAM policy, egress, where requests are processed, what the live tests proved.
 - [Security](docs/security.md): one request end to end, and where each guarantee is enforced.

@@ -365,9 +365,10 @@ may not be a draft. It lends as any lending version does: the `lending` block of
 names it as `spec.lending.version`, and the tools lent are the ones it lists ([An airlock's
 lending](#an-airlocks-lending)). Nothing forbids a chat version beside a connector in one airlock.
 
-**A connector's pod starts and lends nothing yet, answering 404 to every request on its lending port.** The tools it
-lists are checked and rendered, and a lending that names it holds, but nothing reaches the tool server through it until
-a later release builds its lending entry.
+**A connector's pod serves the lending entry,** when it is its airlock's lending version: it lends the tools it lists
+that its tool server marks read-only, as the person asking, through an exchange of the person's token at the identity
+provider ([Connectors](connectors.md)). A connector that is not the lending version answers 404 to every request on its
+lending port, as any version that lends nothing does.
 
 A deploy refuses a connector, as it refuses a gateway: a connector takes no code, so for now it is written as a
 document in an install without a backend; the AIsolate UI and the API will create one in a later release.

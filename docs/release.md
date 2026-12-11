@@ -83,8 +83,8 @@ lists:
   failed fetch; without a backend (headless) it does not start. A version without code fetches nothing.
 - A connector ([Documents](documents.md#a-connectors-document)) is its airlock pod alone, with the Service on the
   lending port and no Ingress, given its tool server's address, audience and client and the client's secret from the
-  Secret `secretRef` names ([Configuration](configuration.md#a-connector-pod)). It starts and lends nothing yet,
-  answering 404 to every request on its lending port.
+  Secret `secretRef` names ([Configuration](configuration.md#a-connector-pod)). It serves the lending entry
+  ([Connectors](connectors.md)).
 - A version gets an MCP server only when it has code and lists a tool of its own in `tools`; a borrowed tool
   (`<airlock>/<tool>`) is not its own.
 - Once per namespace, owned by every `Space` so they go with the last one: discovery, `aisolate-discovery`.

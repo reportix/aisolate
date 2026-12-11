@@ -45,7 +45,8 @@ or kept in clear alike on a development install ([A development install](#a-deve
   question, answer, reason, evidence, verifiers, figures, grounding or model: its `tools` holds the one call, an
   exchange's tool entry, with the data source, the rows, the rule version, the rules that matched, the fingerprint of
   the restrictions the MCP server applied, the statement's and the rows' hash, and its arguments sealed as an exchange's
-  tool arguments are. The fields: [Security, Audit trail](security.md#audit-trail).
+  tool arguments are. The fields: [Security, Audit trail](security.md#audit-trail). A connector's pod writes a
+  `tool_call` and a `refusal` for its outside tool server's calls ([A connector's lines](#a-connectors-lines)).
 
 A line of the lending entry, a `tool_call` or a `refusal`, has one more field, `borrower`: `{"space", "airlock",
 "version"}`, the borrowing airlock the call came from, written right after `client`, before the sealed line's `text`.
@@ -96,6 +97,61 @@ borrowing ends with `reason` `deadline`, having read no `borrowed.json`, told no
 for once the time is spent is not sent, and no entry blames a lending airlock that was never asked. The lending
 airlock's own `tool_call` line for the same call, which has the `borrower` field, carries the same `trace_id`
 ([Observability, Traces](observability.md#traces)).
+
+### A connector's lines
+
+A connector's pod ([Connectors](connectors.md)) writes a lending entry's lines for the calls it serves, with one more
+field, `tool_server`: the id of the outside tool server, as its airlock defines it, right after `text`. The order of a
+call's line is `ts, event, trace_id, space, airlock, version, revision, user, client, borrower, text, tool_server,
+outcome, tools, duration_ms`, and `sealed` last when sealed; a refusal's has `tool_server` after `text` too. Only the
+connector's lines have it, so no other line changes. It is readable on a sealed line, in no part of the seal and in no
+part's additional authenticated data.
+
+- **`tool_call`**, one per call that passed the entry's checks, answered or failed. `outcome` is `answered` when the
+  server returned a result, an empty one included, and `error` when the call failed.
+- **`refusal`**, one per call the entry turned away, with the tool and the arguments sealed. `reason` is `role` or
+  `client` (the person is not admitted; a machine client's token is refused `client`, which an airlock's lending entry
+  never writes), `tool` (the tool is not lent to this airlock, not listed by the version, or not listed by the server
+  for the person with the read-only mark) or `limit`. `tester` is never a reason, since a connector is never a draft.
+  A call refused for `role` or `client` was answered an empty result and one for `tool` or `limit` a JSON-RPC error; the
+  line is the only trace. A list leaves no line.
+
+A connector's call is one tool entry, with these keys, every one always present:
+
+| Key | Holds |
+|---|---|
+| `name` | The tool's name, as the server gives it |
+| `args` | The arguments as sent to the server, sealed on a sealed line. Held whenever the call was sent to the server, a failed one included. `null` when the call failed before: at the exchange or at the server's list |
+| `data_source` | The tool server's id, a failed call's too |
+| `rows`, `passages` | The number returned to the borrower, the other `null`; both `null` for a failed call |
+| `rule_version`, `rules`, `obligations_hash`, `sql_hash` | `null`: no rule of AIsolate's applied to an outside server's answer |
+| `rows_hash` | The hash of what was returned to the borrower: the rows, or the passages as `[{"text": <passage>}, …]` in order |
+| `truncated` | Whether the answer was cut to the bounds; `null` for a failed call |
+| `description_hash` | The tool as the server listed it for this call; `null` when the call failed before the list |
+| `error` | `null`, or the word of a failed call |
+
+`args` means something less than at an airlock's line. An airlock's `args` are what its server ran. AIsolate cannot know
+what an outside server ran, only what it was asked, which is what the line promises: who asked, through which airlock,
+and what was asked ([Security, What a connector changes](security.md#what-a-connector-changes)).
+
+**The words of `error`:** `exchange_refused` and `exchange_unreachable` (at the identity provider),
+`server_unreachable`, `server_failed` and `server_error` (at the tool server), `unreadable` and `too_large` (its
+answer); none of the airlock's own words. What each means is in [Connectors, Change and
+failure](connectors.md#change-and-failure).
+
+**The two hashes.** `description_hash` is the SHA-256, lower-case hex, of the compact JSON of `{"description",
+"inputSchema", "name"}` as the server listed them for this call: keys sorted at every depth, numbers as written with an
+exponent written out (`1e2` and `1E+2` both hash as `100`), `description` `null` when absent. Nothing pins what an
+outside server says of a tool, so a change shows from one call's line to the next. `rows_hash` is the hash of the rows
+([Security, Audit trail](security.md#audit-trail)); of passages, that of the list `[{"text": <passage>}, …]` in order,
+so the borrowing side can compute the same one.
+
+```json
+{"ts":"2026-12-11T09:21:07.642Z","event":"tool_call","trace_id":"7d4deef3dc15c5233aabbc34c02b1d31","space":"records","airlock":"archive","version":"v1","revision":"25d47e24e424","user":"eric@example.com","client":"workforce-chat","borrower":{"space":"planning","airlock":"workforce-cost","version":"v1"},"text":"clear","tool_server":"archive","outcome":"answered","tools":[{"name":"search_minutes","args":{"query":"headcount"},"data_source":"archive","rows":3,"passages":null,"rule_version":null,"rules":null,"obligations_hash":null,"sql_hash":null,"rows_hash":"f228979d4f314e653af0855fa17b27b1981d72410ea9804b92c06f2278a74ec6","truncated":false,"description_hash":"774e0c425d97dde7b89cb5a1ad0b8f1cc5558fd9c27ce263af5d50762e195112","error":null}],"duration_ms":212}
+```
+
+The connector's lines join the borrowing airlock's by the trace id, as any lending's do, and each call counts once in
+`aisolate_lending_calls_total` ([Observability](observability.md#metrics)).
 
 ### How a line reaches the backend
 

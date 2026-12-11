@@ -153,9 +153,9 @@ In this order, each step ending the request where it refuses:
 nothing: the same 404 answers every method and every path of the lending port that is not a proven request to
 `/lending/mcp`, including what the Java connector refuses before any filter (`TRACE`, a reserved path). The chat port
 answers it at the lending path, so a lending's secret opens nothing on the port the Ingress reaches. A chat version
-that is not its airlock's lending version holds no hash, so it answers the 404 to everything on its lending port, and so
-does a connector's pod for now, whether it is the lending version or not: it lends nothing yet, so it has no lending
-entry to answer; a gateway's pod opens no such port. The 404 carries `Content-Type: application/problem+json` and the
+that is not its airlock's lending version holds no hash, so it answers the 404 to everything on its lending port, as
+does a connector's pod that is not its airlock's lending version; a gateway's pod opens no such port. The 404 carries
+`Content-Type: application/problem+json` and the
 HTTP framing headers, and no header of the pod's, no challenge and no `x-aisolate-revision`: the Python pod sends no
 `server` header on any of its ports, and the Java pod never did. The management port, 9464, is no part of this: it
 answers the path as it answers every unknown path. What the HTTP server itself refuses as malformed, a request line or a
@@ -850,8 +850,107 @@ A connector ([Concepts](concepts.md#connectors)) is a pod that holds the client 
 reaches that server, and it is asked by no person. What the controller renders keeps it small: it has no model, data
 source or MCP server, no Ingress and no rule for the ingress controller, a Service on the lending port alone, and a
 NetworkPolicy that reaches kube-dns, its one tool server's host, the trace collector, the backend's ingest port and the
-identity provider. A connector's pod starts and lends nothing yet, answering 404 to every request on its lending port;
-it exchanges no token and calls no server.
+identity provider.
+
+A connector's pod serves the lending entry, in lending's order with three additions: the exchange of the person's
+token, the tool server's list and the call. It runs no model, no handler and no rule: the pod admits the request, asks
+the outside server as the person and writes the call's line.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Borrower as Borrowing airlock's pod (workforce-cost, for Eric)
+    participant CP as connector's pod (archive v1)
+    participant IDP as Identity provider
+    participant TS as Tool server (archive)
+    Borrower->>CP: POST :8082/lending/mcp, tools/call search_minutes, AIsolate-Lending, Bearer token
+    Note over CP: the secret, the token, the buffer and Eric's audit key, Eric admitted, never a machine client
+    CP->>IDP: RFC 8693 exchange, Eric's token for audience archive-api, the client's secret
+    IDP-->>CP: a token for Eric, audience archive-api alone
+    CP->>TS: tools/list as Eric (handshake first), Bearer exchanged token
+    TS-->>CP: the tools Eric may use, each with readOnlyHint
+    Note over CP: the tool lent, listed by the version and marked read-only; Eric's limit
+    CP->>TS: tools/call search_minutes, Bearer exchanged token
+    TS-->>CP: a result
+    Note over CP: rows or passages, one tool_call line with tool_server
+    CP-->>Borrower: the result as any lent call's
+```
+
+In this order, each step ending the request where it refuses. A list takes the person, the exchange and the list alone,
+with no buffer and no key, since it leaves no line:
+
+| Step | Checks | A refusal answers | Line |
+|---|---|---|---|
+| 1 to 4 | The secret, the token, the method and the stated version, the body, as at any lending entry | 404, 401, 405, 415, 413, 400 | none |
+| 5 | For a call, the audit buffer and the person's audit key | 503, nothing sent to anyone | none |
+| 6 | The person: a role the connector's space or airlock lists. A token without an e-mail from a client the airlock's `access.clients` lists, a machine client's, is refused whatever its roles | A list: no tools, nothing asked. A call: 200 with the connector's empty result (the bytes a server's answer with nothing left has), nothing asked | one `refusal`, `role` or `client` |
+| 7 | The exchange of the person's token (below) | A list: `-32603`. A call: a failed call, `exchange_refused` or `exchange_unreachable` | one `tool_call`, error |
+| 8 | The tool server's list, asked as the person at each request and never kept | A list: `-32603`. A call: a failed call, `server_unreachable` or `server_failed` | one `tool_call`, error |
+| 9 | For a call, the tool: lent to this borrower, listed by the version, and listed by the server with `readOnlyHint: true` | `-32602` `Unknown tool: <name>`, one sentence for every cause | one `refusal`, `tool` |
+| 10 | The person's limit, shared with their calls at the door and through every borrower | `-32000` `Tool call limit reached: <n> calls per minute` | one `refusal`, `limit` |
+| 11 | The call, then the conversion of the answer | A failed call in the entry's fixed sentence, its word on the line | one `tool_call` |
+
+A person the connector does not admit is judged before the exchange, so neither the identity provider nor the server
+learns that they tried. A call that cannot be recorded is refused at step 5, before anything is sent.
+
+**The exchange.**
+
+- **The request.** `POST` to the identity provider's token endpoint, form-encoded, the client authenticated with its
+  secret by HTTP basic (RFC 6749, 2.3.1), and five parameters and no other: `grant_type` (RFC 8693's), `subject_token`
+  (the person's token as the entry received it), `subject_token_type`, `requested_token_type` and `audience`. It
+  carries no `traceparent` and no header of AIsolate's. Neither the person's token nor the exchanged one is put in an
+  address.
+- **The audience is always sent.** Without it the identity provider answers a token that names every audience the
+  client may ask for, AIsolate's own among them, and a tool server holding such a token could ask an airlock as the
+  person ([Install](install.md#a-connectors-identity-provider)). So the connector fails the request, `exchange_refused`,
+  when the token that comes back does not name the tool server's audience or names one of the audiences the pod
+  accepts.
+- **Refused or unreachable.** An answer of 400, 401 or 403, or a token that fails the audience rule, is
+  `exchange_refused`. No answer within one second (the connection included), no connection, any other status (a
+  redirect is never followed), an answer that is no JSON holding a JWT access token with an `aud` and a numeric `exp`,
+  and a token endpoint that could not be found are `exchange_unreachable`. Neither is retried. The connector reads the
+  exchanged token's `aud` and `exp` and nothing else, without checking its signature: it came from the identity
+  provider's endpoint, over the pod's own connection, in answer to its own request.
+- **Kept in memory.** An exchanged token is kept by the SHA-256 of the person's token and the tool server's id, until 5
+  seconds before the earlier of its own end and the person's token's, for at most 1,024 people (the entry that ends
+  soonest goes first); a failed exchange is not kept. A question with three calls costs one exchange. A pod that
+  restarts starts with none.
+- **Written nowhere.** No token, and not the client's secret, is in a file, a log line, an exception message, a span, a
+  metric or an audit line.
+- **The token endpoint** is the install's `platform.identity.tokenUri` when it gives one
+  (`AISOLATE_CONNECTOR_TOKEN_URI`), else the one the issuer's discovery document names, read at the first exchange and
+  kept; a discovered address is taken only when it is an absolute `https` address or has the issuer's own scheme, so a
+  document cannot turn an `https` issuer's exchange into a clear one.
+
+**What goes to the tool server, and what never does.** The exchanged token, in `Authorization: Bearer`; the protocol's
+own headers; the call's `traceparent`, which holds ids alone; and the tool's name and the arguments as the model wrote
+them. Never the person's AIsolate token, the lending's secret, the client's secret, an `AIsolate-` header, `tracestate`,
+`baggage` or a `_meta` member. The address is the one the airlock names, and no redirect is followed, so the exchanged
+token goes there and nowhere else. The pod does not retry. The person's token goes to the identity provider alone.
+
+**What comes back** is the entry's own: a tool server's error text, its status line and the identity provider's answer
+never reach the model, a line or a span; a failed call is one of three fixed sentences ([Connectors, Change and
+failure](connectors.md#change-and-failure)). A request of the server's in an event stream (sampling, roots, elicitation)
+is answered with the protocol's error for an unknown method, and a stream that ends before the response is `unreadable`.
+No answer is read past `platform.connectors.maxAnswerBytes`.
+
+### What a connector changes
+
+A connector changes some of what AIsolate promises, for the outside tool alone. An airlock's own tools, and the rows
+they return, keep every promise they had.
+
+| Today | With a connector |
+|---|---|
+| The token is never exchanged | It is exchanged, in a connector's pod alone, for a token meant for one tool server |
+| AIsolate holds no credential at the identity provider | It holds a client's secret, and still no access to people's accounts: it never searches, creates or changes a person |
+| Rules are compiled into the query, and a denial is silent | For an outside tool the server decides. AIsolate promises who asked, through which airlock, and what was asked |
+| Arguments are validated against the catalogue | For an outside tool, only their size is bounded |
+| Combining never widens what a person sees | For an outside tool, as far as its server enforces it for the person |
+| Every figure's subject, period and unit are checked | For an outside row, the reference and the value alone |
+| A pod reaches its model, its data sources, its MCP server and the identity provider | A connector's pod reaches one outside host and the identity provider. A borrowing pod's reach is unchanged |
+
+What does not change: a person needs a role on both sides, nothing is lent onward, an airlock's own tools read and
+never write, the model never sees an identity or a credential, and no call is served without its record.
 
 ## Where an airlock's code comes from
 
@@ -1010,6 +1109,10 @@ known (the 404, the 401, a stated version that is no label, a body the door woul
 be recorded, a method the entry does not serve). A lent call counts once in `aisolate_lending_calls_total`, not in
 `aisolate_door_calls_total`, and its refusal once more in `aisolate_lending_refusals_total` ([Observability,
 Metrics](observability.md#metrics)).
+
+A connector's pod writes these two lines for its outside tool server's calls, with one more field, `tool_server`, and a
+tool entry of its own ([Audit, A connector's lines](audit.md#a-connectors-lines)); its refusal's `reason` is `role`,
+`client`, `tool` or `limit`.
 
 ### A borrowed call on the exchange line
 
@@ -1245,8 +1348,26 @@ names, its row counts and its timings from the other. Spans hold no argument, no
 - **A gateway pod's buffer is large.** Its audit buffer is `platform.gateway.auditBufferBytes`, 256 MiB, on an
   `emptyDir` sized at the buffer and, beyond it, half as much again or eight of the largest lines, whichever is more
   ([A gateway pod](configuration.md#a-gateway-pod)), which counts toward the pod's ephemeral-storage limit.
+- **The connector's client secret and the exchanged tokens.** The secret is in a Secret of the namespace and in the
+  connector's pod. Whoever holds it and a person's valid token can obtain that person's token for the tool servers the
+  client may ask for; a client per connector narrows this. The pod holds people's exchanged tokens in memory, for their
+  lifetime, and a compromised connector pod can use them at its one server and nowhere else its network reaches.
+- **An outside tool's arguments are a way out.** The model writes them. In a version that also has governed or borrowed
+  tools, an instruction hidden in a document or a row can make it put rows it read into them, and they reach the tool
+  server and its logs. The rows are ones the person may see, the call carries that person, the server is the
+  organisation's own, and the arguments are in the sealed record. Listing both kinds in one version is its developer's
+  decision.
+- **An outside server's word steers the model.** Its descriptions and its results are text the model reads, and nothing
+  pins them: a compromised server can steer an exchange towards the airlock's other tools, for that person, within
+  three calls. The line's `description_hash` shows a change from one call to the next.
+- **The read-only mark is the server's own statement.** A server that marks a writing tool as reading has it offered.
+- **Rows without labels.** A wrong unit, a wrong period or a wrong person in an answer over an outside server's rows is
+  not caught, and a computation over mixed units is not refused.
+- **The record says what was asked, not that the answer was right.** A connector's line proves the call, its person and
+  the hash of what came back. The tool server sees who uses the borrowing airlock, for the calls that reach it, and a
+  trace id per call.
 - **A connector's pod reaches the egress proxy only for what it needs, and then reaches every proxied domain.** Its
-  NetworkPolicy has the proxy's rule when its tool server's host, the identity provider's (issuer or JWK set) or the
+  NetworkPolicy has the proxy's rule when its tool server's host, the identity provider's (issuer, JWK set or token endpoint) or the
   trace collector's is proxied. The proxy has one domain list for every pod it admits, so a connector whose tool
   server's host is itself proxied reaches, through that list, every proxied domain, the model hosts included, though its
   own NetworkPolicy names no model. Map a tool server's host in `platform.egress.hosts` instead: a tool server is one of
