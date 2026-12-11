@@ -73,8 +73,11 @@ public final class Rfc8693Exchange implements TokenExchange {
    * @param http the pod's one client, {@link ConnectorHttp#client()}
    * @param clientId the client the tool server's block names, the pod's audience by default
    * @param audience the tool server's audience, always sent
-   * @param ownAudiences the audiences the pod accepts: a token naming one is never handed on
+   * @param ownAudiences the audiences the pod accepts: a token naming one is never handed on; at
+   *     least one
    * @param limit {@link #LIMIT} in a pod
+   * @throws IllegalArgumentException no audience for the tool server, a limit that is not positive,
+   *     or no audience the pod accepts; the message quotes nothing given
    */
   public Rfc8693Exchange(
       HttpClient http,
@@ -93,6 +96,11 @@ public final class Rfc8693Exchange implements TokenExchange {
     }
     if (!limit.isPositive()) {
       throw new IllegalArgumentException("the connector's exchange needs a positive limit");
+    }
+    if (ownAudiences.isEmpty()) {
+      // With none, a token naming AIsolate's own audience would be handed on unnoticed
+      throw new IllegalArgumentException(
+          "the connector's exchange needs the audiences the pod accepts");
     }
     this.http = http;
     this.endpoint = endpoint;

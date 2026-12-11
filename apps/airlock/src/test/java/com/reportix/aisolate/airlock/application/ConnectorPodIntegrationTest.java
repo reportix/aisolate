@@ -51,10 +51,11 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * A connector's pod as the controller renders one, with real Keycloak tokens: pinned to records'
  * archive v1, a connector of its airlock's tool server; no model variable, no ingest (its lines go
- * to stdout alone), its lending directory, the tool call limits and the connector's own variables,
- * which nothing reads yet. It is never asked a question: its chat, its history, its door and its
- * OpenAI paths are those of an unknown version, and its lending port answers 404 to every request,
- * a proven borrower's included, until a connector has a lending entry of its own.
+ * to stdout alone), its lending directory, the tool call limits and the connector's own variables.
+ * It is never asked a question: its chat, its history, its door and its OpenAI paths are those of
+ * an unknown version. Its lending port is the connector's entry: the port's 404 for a request whose
+ * secret proves no borrower, and the entry for a proven one. What the entry does past its handshake
+ * is {@code ConnectorEntryIntegrationTest}'s, with a tool server to ask.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -78,6 +79,11 @@ class ConnectorPodIntegrationTest {
           + "\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"not_found\"}}";
 
   private static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
+
+  private static final String INITIALIZE =
+      "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":"
+          + "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
+          + "\"clientInfo\":{\"name\":\"a borrowing airlock\",\"version\":\"1.0\"}}}";
 
   private static final String CALL =
       "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":"
@@ -225,18 +231,17 @@ class ConnectorPodIntegrationTest {
     assertThat(audit.lines()).isEmpty();
   }
 
-  static Stream<Arguments> lendingSecrets() {
+  static Stream<Arguments> secretsThatProveNoBorrower() {
     // The right secret with its last character changed: one lent.json holds no hash of
     String changed = SECRET.substring(0, SECRET.length() - 1) + (SECRET.endsWith("A") ? "B" : "A");
     return Stream.of(
-        arguments(named("no secret", null)),
-        arguments(named("a changed one", changed)),
-        arguments(named("the right one", SECRET)));
+        arguments(named("no secret", null)), arguments(named("a changed one", changed)));
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("lendingSecrets")
-  void givenAConnectorsPod_whenItsLendingPortIsCalled_then404AndNoLine(String secret) {
+  @MethodSource("secretsThatProveNoBorrower")
+  void givenAConnectorsPod_whenItsLendingPortIsCalledWithoutAProvenSecret_then404AndNoLine(
+      String secret) {
     // Arrange: a person's token as workforce-cost's pod would send it, and the version it states
     HttpRequest.Builder request = lendingRequest(secret, CALL);
 
@@ -244,12 +249,42 @@ class ConnectorPodIntegrationTest {
     HttpResponse<String> response =
         Http.send(Http.bearer(request, Tokens.forUser("eric", "password")).build());
 
-    // Assert: the lending port's own 404, the proven borrower's included; nothing relayed or
-    // written
+    // Assert: the lending port's own 404, before the token is read; nothing asked or written
     assertThat(response.statusCode()).isEqualTo(404);
     assertThat(response.headers().allValues("Content-Type"))
         .containsExactly("application/problem+json");
     assertThat(response.body()).isEqualTo(NOT_FOUND);
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAProvenBorrower_whenItCallsWithoutAToken_then401AndNoLine() {
+    // Arrange: workforce-cost's secret, and no person
+    HttpRequest request = lendingRequest(SECRET, CALL).build();
+
+    // Act
+    HttpResponse<String> response = Http.send(request);
+
+    // Assert: past the port's 404, the entry's token check, as at any lending entry
+    assertThat(response.statusCode()).isEqualTo(401);
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAProvenBorrower_whenItsHandshakeComesWithAPersonsToken_thenAnsweredAndNoLine() {
+    // Arrange
+    HttpRequest.Builder request = lendingRequest(SECRET, INITIALIZE);
+
+    // Act
+    HttpResponse<String> response =
+        Http.send(Http.bearer(request, Tokens.forUser("eric", "password")).build());
+
+    // Assert: the connector's entry, named as its version, answering from no tool and asking
+    // nobody
+    assertThat(response.statusCode()).isEqualTo(200);
+    JsonNode serverInfo = JSON.readTree(response.body()).path("result").path("serverInfo");
+    assertThat(serverInfo.path("name").asString()).isEqualTo("records/archive");
+    assertThat(serverInfo.path("version").asString()).isEqualTo("v1");
     assertThat(audit.lines()).isEmpty();
   }
 
@@ -280,8 +315,12 @@ class ConnectorPodIntegrationTest {
             .build());
     Http.send(Http.bearer(lendingRequest(SECRET, CALL), eric).build());
 
-    // Assert: the pod's start is in the output, and the secret nowhere in it
-    assertThat(output.getAll()).contains("config_loaded").doesNotContain(CLIENT_SECRET);
+    // Assert: the pod's start is in the output, and so is the exchange the call made with the
+    // secret, which Keycloak does not know; the secret itself is nowhere in it
+    assertThat(output.getAll())
+        .contains("config_loaded")
+        .containsPattern("the connector's exchange ended exchange_(refused|unreachable)")
+        .doesNotContain(CLIENT_SECRET);
   }
 
   /** The chat (as a document) or the history of {@code version}, with a person's token. */

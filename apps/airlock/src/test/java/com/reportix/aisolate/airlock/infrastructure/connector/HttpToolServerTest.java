@@ -1,6 +1,7 @@
 package com.reportix.aisolate.airlock.infrastructure.connector;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -33,6 +34,7 @@ import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -49,6 +51,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -544,6 +547,25 @@ class HttpToolServerTest {
       assertThat(methods())
           .containsExactly("initialize", "notifications/initialized", "tools/list", "tools/call");
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpClient.Redirect.class,
+      names = {"NORMAL", "ALWAYS"})
+  void givenAClientThatFollowsRedirects_whenMade_thenRefused(HttpClient.Redirect redirect) {
+    // Arrange: a client that would take the token to whatever address a Location names
+    HttpClient following = HttpClient.newBuilder().followRedirects(redirect).build();
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            new HttpToolServer(following, server.url(), DEFAULT_BOUND, Limits.FIXED, POD_JSON));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("a tool server's client follows no redirect");
   }
 
   static Stream<Arguments> statusesOtherThan200() {

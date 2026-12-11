@@ -160,14 +160,14 @@ public class AirlockAdmissionService {
   }
 
   /**
-   * The chat version this pod lends from: the one version it serves, as a cluster's pod serves one.
-   * Empty when it serves none, several, a gateway, which runs no tool, or a connector, which has no
-   * MCP server for the lending entry to relay to until it has an entry of its own: such a pod lends
-   * nothing, whatever its lending directory holds.
+   * The version this pod lends from: the one version it serves, as a cluster's pod serves one, when
+   * it is a chat version, whose entry relays to its MCP server, or a connector, whose entry asks
+   * its tool server. Empty when it serves none, several or a gateway, which runs no tool: such a
+   * pod lends nothing, whatever its lending directory holds.
    */
   public Optional<AirlockDefinition> lender() {
     List<AirlockDefinition> served = airlocks.served();
-    return served.size() == 1 && served.getFirst().chat()
+    return served.size() == 1 && (served.getFirst().chat() || served.getFirst().connector() != null)
         ? Optional.of(served.getFirst())
         : Optional.empty();
   }

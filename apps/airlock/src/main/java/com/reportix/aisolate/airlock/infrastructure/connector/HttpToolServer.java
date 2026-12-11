@@ -109,7 +109,7 @@ public final class HttpToolServer implements ToolServer {
   private final AtomicBoolean warnedOfACut = new AtomicBoolean();
 
   /**
-   * @param http the pod's one client, {@link ConnectorHttp#client()}
+   * @param http the pod's one client, {@link ConnectorHttp#client()}: one that follows no redirect
    * @param endpoint the tool server's address, which its token goes to alone
    * @param maxAnswerBytes {@code platform.connectors.maxAnswerBytes}: the most an answer may hold
    * @param limits {@link Limits#FIXED} in a pod
@@ -117,6 +117,10 @@ public final class HttpToolServer implements ToolServer {
    */
   public HttpToolServer(
       HttpClient http, URI endpoint, long maxAnswerBytes, Limits limits, JsonMapper json) {
+    if (http.followRedirects() != HttpClient.Redirect.NEVER) {
+      // A Location would take the person's exchanged token to an address the airlock never named
+      throw new IllegalArgumentException("a tool server's client follows no redirect");
+    }
     String scheme = endpoint.getScheme();
     if (!endpoint.isAbsolute()
         || endpoint.getHost() == null

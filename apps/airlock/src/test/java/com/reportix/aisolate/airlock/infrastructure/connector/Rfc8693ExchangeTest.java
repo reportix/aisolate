@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.infrastructure.connector;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -396,6 +397,27 @@ class Rfc8693ExchangeTest {
     assertThat(outcome).isEqualTo(new Failed(ConnectorError.EXCHANGE_UNREACHABLE));
     assertThat(stub.discoveries()).hasSize(1);
     assertThat(stub.tokenRequests()).isEmpty();
+  }
+
+  @Test
+  void givenNoAudienceThePodAccepts_whenMade_thenRefused() {
+    // Act: with none, a token naming AIsolate's own audience would be handed on unnoticed
+    Throwable thrown =
+        catchThrowable(() ->
+            new Rfc8693Exchange(
+                ConnectorHttp.client(),
+                TokenEndpoint.given(stub.tokenUri()),
+                CLIENT_ID,
+                SECRET,
+                AUDIENCE,
+                Set.of(),
+                Rfc8693Exchange.LIMIT,
+                JSON));
+
+    // Assert: the secret is in no message
+    assertThat(thrown)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the connector's exchange needs the audiences the pod accepts");
   }
 
   @Test

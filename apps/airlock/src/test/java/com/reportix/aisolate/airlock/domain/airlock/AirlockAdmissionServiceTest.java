@@ -1415,7 +1415,7 @@ class AirlockAdmissionServiceTest {
   }
 
   @Test
-  void givenAPodServingAConnector_whenItsLenderIsAsked_thenNone() {
+  void givenAPodServingAConnector_whenItsLenderIsAsked_thenTheConnector() {
     // Arrange: the connector's pod, pinned to it, its airlock lending it to workforce-cost
     AirlockAdmissionService admission =
         service(new DocumentsAirlockCatalog(Documents.parseWith(ARCHIVE), "archive", "v1"));
@@ -1423,9 +1423,14 @@ class AirlockAdmissionServiceTest {
     // Act
     Optional<AirlockDefinition> lender = admission.lender();
 
-    // Assert: the airlock's lending entry relays to an MCP server, which a connector has none of,
-    // so its pod lends nothing until a connector has an entry of its own
-    assertThat(lender).isEmpty();
+    // Assert: a connector lends through an entry of its own, its tool server's tools
+    assertThat(lender)
+        .get()
+        .satisfies(connector -> {
+          assertThat(connector.id()).isEqualTo("archive");
+          assertThat(connector.version()).isEqualTo("v1");
+          assertThat(connector.connector().toolServer()).isEqualTo("archive");
+        });
   }
 
   /** The connector's pod: archive's v1 alone, its admission spans recorded in {@code spans}. */
