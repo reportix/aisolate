@@ -1009,22 +1009,29 @@ public final class Renderer {
 
   /**
    * Whether a connector's pod needs the egress proxy: its tool server's host is proxied, the
-   * identity provider's (its issuer's or its JWK set's, as {@link #buildProxyEnv} reads them), or
-   * the trace collector's when one is set, which the release accepts behind the proxy. The proxy
-   * has one list of domains for every pod it admits, the proxied model hosts among them, so a
-   * connector that reaches it for nothing it needs would reach them all: it would reach more than
-   * its one outside host, the identity provider and the collector.
+   * identity provider's (its issuer's, its JWK set's or its token endpoint's, as {@link
+   * #buildProxyEnv} reads them), or the trace collector's when one is set, which the release
+   * accepts behind the proxy. The proxy has one list of domains for every pod it admits, the
+   * proxied model hosts among them, so a connector that reaches it for nothing it needs would reach
+   * them all: it would reach more than its one outside host, the identity provider and the
+   * collector.
    */
   private boolean reachesThroughProxy(Target t) {
-    return Stream.of(
-            t.toolServer().url(),
-            settings.identity().issuerUri(),
-            settings.identity().jwkSetUri(),
-            settings.otlpEndpoint())
+    return Stream.concat(Stream.of(t.toolServer().url(), settings.otlpEndpoint()), identityUris())
         .filter(Renderer::notBlank)
         .map(Urls::host)
         .filter(Objects::nonNull)
         .anyMatch(settings.egress()::proxies);
+  }
+
+  /**
+   * The identity provider's addresses the pods call: the issuer, the JWK set and the token endpoint
+   * a connector's pod exchanges at. Each may be on a host of its own, and each such host is the
+   * identity provider's for the proxy's decisions.
+   */
+  private Stream<String> identityUris() {
+    ControllerProperties.Identity identity = settings.identity();
+    return Stream.of(identity.issuerUri(), identity.jwkSetUri(), identity.tokenUri());
   }
 
   /**
@@ -1039,7 +1046,7 @@ public final class Renderer {
     ControllerProperties.Proxy proxy = egress.proxy();
     if (proxy == null || !proxy.enabled()) return List.of();
     TreeSet<String> direct = new TreeSet<>(egress.hosts().keySet());
-    Stream.of(settings.identity().issuerUri(), settings.identity().jwkSetUri())
+    identityUris()
         .filter(Renderer::notBlank)
         .map(Urls::host)
         .filter(Objects::nonNull)
@@ -1252,10 +1259,12 @@ public final class Renderer {
 
   /**
    * A connector's tool server, which its pod alone is given: its id, address and audience, the
-   * client of the exchange when one is written (else the pod takes AIsolate's own), that client's
-   * secret, and the largest answer the pod takes from the server. The secret by reference alone,
-   * not optional: the pod reads it from the Secret the tool server names at its start, so no object
-   * the controller writes holds it, and a pod without the Secret does not start.
+   * identity provider's token endpoint when the install names one (else the pod reads it from the
+   * issuer's discovery document), the client of the exchange when one is written (else the pod
+   * takes AIsolate's own), that client's secret, and the largest answer the pod takes from the
+   * server. The secret by reference alone, not optional: the pod reads it from the Secret the tool
+   * server names at its start, so no object the controller writes holds it, and a pod without the
+   * Secret does not start.
    */
   private List<EnvVar> buildConnectorEnv(Target t) {
     AirlockDocument.ToolServer toolServer = t.toolServer();
@@ -1263,6 +1272,9 @@ public final class Renderer {
     env.add(buildEnv("AISOLATE_CONNECTOR_TOOL_SERVER", toolServer.id()));
     env.add(buildEnv("AISOLATE_CONNECTOR_URL", toolServer.url()));
     env.add(buildEnv("AISOLATE_CONNECTOR_AUDIENCE", toolServer.audience()));
+    if (notBlank(settings.identity().tokenUri())) {
+      env.add(buildEnv("AISOLATE_CONNECTOR_TOKEN_URI", settings.identity().tokenUri()));
+    }
     if (notBlank(toolServer.clientId())) {
       env.add(buildEnv("AISOLATE_CONNECTOR_CLIENT_ID", toolServer.clientId()));
     }

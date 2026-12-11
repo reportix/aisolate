@@ -68,6 +68,37 @@ class ControllerPropertiesTest {
     assertThat(settings.resources().airlock().limits()).containsEntry("cpu", "2");
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "UNSET",
+      value = {
+        "http://keycloak.aisolate.svc:8080/realms/users/protocol/openid-connect/token",
+        "UNSET"
+      })
+  void givenTheSettingsTokenUri_whenBound_thenIdentityHoldsIt(String tokenUri) throws IOException {
+    // Arrange: the chart's platform.identity.tokenUri beside the issuer and the JWK set, or a
+    // settings.yaml without it, as every chart before it wrote one
+    String issuerUri = "https://keycloak.example.com/realms/users";
+    String jwkSetUri =
+        "http://keycloak.aisolate.svc:8080/realms/users/protocol/openid-connect/certs";
+    String endpoints = "issuerUri: \"%s\", jwkSetUri: \"%s\"".formatted(issuerUri, jwkSetUri);
+    String yaml =
+        """
+        aisolate:
+          controller:
+            identity: {%s}
+        """
+            .formatted(
+                tokenUri == null ? endpoints : endpoints + ", tokenUri: \"" + tokenUri + "\"");
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert: none without the key, so the connector reads the endpoint from the discovery document
+    assertThat(settings.identity())
+        .isEqualTo(new ControllerProperties.Identity(issuerUri, jwkSetUri, null, null, tokenUri));
+  }
+
   @Test
   void givenAuditSettingsAndTheKeyInTheEnvironment_whenBound_thenTheIngestIsOn()
       throws IOException {

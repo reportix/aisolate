@@ -76,6 +76,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The objects of each fixture version, pinned as golden YAML. */
@@ -133,6 +134,15 @@ class RendererTest {
           "AISOLATE_CONNECTOR_CLIENT_ID",
           "AISOLATE_CONNECTOR_CLIENT_SECRET",
           "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES");
+
+  /**
+   * The users realm's token endpoint on Keycloak's Service, where the connector's pod reaches it.
+   */
+  private static final String TOKEN_URI =
+      "http://keycloak.aisolate-dev.svc:8080/realms/acme/protocol/openid-connect/token";
+
+  /** A host of the identity provider's that is neither the issuer's nor the JWK set's. */
+  private static final String TOKEN_HOST = "sts.example.com";
 
   // A lending between two teams' spaces: hr-contracts, in hr, lends to workforce-cost, in planning
   private static final String HR = "hr";
@@ -2068,6 +2078,134 @@ class RendererTest {
         .filteredOn(name -> name.startsWith("AISOLATE_CONNECTOR_"))
         .containsExactlyElementsOf(
             CONNECTOR_ENV.stream().filter(name -> !name.endsWith("_CLIENT_ID")).toList());
+  }
+
+  @Test
+  void givenATokenUri_whenAConnectorIsRendered_thenItsPodIsGivenIt() {
+    // Arrange: the token endpoint on Keycloak's Service, since the issuer's discovery document
+    // names the public one, which the pod's policy does not reach
+    Renderer withTokenUri =
+        new Renderer(TestSettings.withTokenUri(TestSettings.SETTINGS, TOKEN_URI));
+
+    // Act
+    Deployment pod = findDeployment(withTokenUri.render(RELEASE, MINUTES, OWNERS), MINUTES_POD);
+
+    // Assert: as written, after the audience the pod asks it for
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_TOKEN_URI")).isEqualTo(TOKEN_URI);
+    assertThat(listEnvNames(pod))
+        .filteredOn(name -> name.startsWith("AISOLATE_CONNECTOR_"))
+        .containsExactly(
+            "AISOLATE_CONNECTOR_TOOL_SERVER",
+            "AISOLATE_CONNECTOR_URL",
+            "AISOLATE_CONNECTOR_AUDIENCE",
+            "AISOLATE_CONNECTOR_TOKEN_URI",
+            "AISOLATE_CONNECTOR_CLIENT_ID",
+            "AISOLATE_CONNECTOR_CLIENT_SECRET",
+            "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES");
+  }
+
+  @Test
+  void givenATokenUri_whenAChatVersionAndAGatewayAreRendered_thenNeitherPodIsGivenIt() {
+    // Arrange: a gateway of hr-assistant beside its chat version
+    Renderer withTokenUri =
+        new Renderer(TestSettings.withTokenUri(TestSettings.SETTINGS, TOKEN_URI));
+    Configuration release = withGateway(withCatalogue(RELEASE), List.of("qwen", "nova"));
+
+    // Act
+    List<HasMetadata> chat = withTokenUri.render(release, HR_V1, OWNERS);
+    List<HasMetadata> gateway = withTokenUri.render(release, GW, OWNERS);
+
+    // Assert: neither exchanges a person's token, so no container of theirs is told the endpoint
+    // and no object of theirs names it
+    assertThat(findEnvOfEveryContainer("AISOLATE_CONNECTOR_TOKEN_URI", chat, gateway))
+        .isEqualTo(
+            Map.of(
+                HR_POD + "/airlock",
+                Optional.empty(),
+                HR_MCP + "/tools",
+                Optional.empty(),
+                GW_POD + "/airlock",
+                Optional.empty()));
+    assertThat(renderYaml(withTokenUri, release, HR_V1, GW)).doesNotContain(TOKEN_URI);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = " ")
+  void givenNoTokenUri_whenAConnectorIsRendered_thenItsPodHasNoTokenUriVariable(String tokenUri) {
+    // Arrange: none, or a blank one, as an empty platform.identity.tokenUri may be written
+    Renderer without = new Renderer(TestSettings.withTokenUri(TestSettings.SETTINGS, tokenUri));
+
+    // Act
+    List<HasMetadata> objects = without.render(RELEASE, MINUTES, OWNERS);
+
+    // Assert: the pod then reads the endpoint from the issuer's discovery document, and a blank
+    // value told to it would be no address; every object is the one of an install without it
+    assertThat(listEnvNames(findDeployment(objects, MINUTES_POD)))
+        .filteredOn(name -> name.startsWith("AISOLATE_CONNECTOR_"))
+        .containsExactlyElementsOf(CONNECTOR_ENV);
+    assertThat(objects).isEqualTo(renderer.render(RELEASE, MINUTES, OWNERS));
+  }
+
+  @Test
+  void
+      givenATokenUriWhoseHostAloneIsProxied_whenAConnectorIsRendered_thenItsPolicyReachesTheEgressProxy() {
+    // Arrange: minutes on the host the admin maps, the issuer and the JWK set reached directly,
+    // and the token endpoint on a host the egress proxy lets through
+    ControllerProperties proxied =
+        TestSettings.withProxyDomains(
+            MAPPED, List.of(TestSettings.PROXIED_HOST, TestSettings.BEDROCK_HOST, TOKEN_HOST));
+    String tokenUri = "https://" + TOKEN_HOST + "/realms/acme/protocol/openid-connect/token";
+    Configuration release =
+        withToolServers(RELEASE, minutesAt("https://" + MAPPED_TOOL_HOST + "/mcp"));
+
+    // Act
+    List<HasMetadata> objects =
+        new Renderer(TestSettings.withTokenUri(proxied, tokenUri)).render(release, MINUTES, OWNERS);
+    List<HasMetadata> without = new Renderer(proxied).render(release, MINUTES, OWNERS);
+
+    // Assert: the pod exchanges every person's token there, so its policy reaches the proxy and
+    // its JVM sends the host through it; without the endpoint nothing it needs is proxied, and its
+    // policy does not reach the proxy, which would let it through to every proxied model host
+    String proxy = "aisolate.dev/role=egress-proxy:3128";
+    assertThat(egressPeers(findPolicy(objects, MINUTES_POD)))
+        .containsExactly(
+            "k8s-app=kube-dns:53",
+            MAPPED_TOOL_PEER,
+            "app=tempo:4318",
+            "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+            "app=keycloak:8080",
+            proxy);
+    assertThat(nonProxyHosts(findDeployment(objects, MINUTES_POD))).doesNotContain(TOKEN_HOST);
+    assertThat(egressPeers(findPolicy(without, MINUTES_POD))).doesNotContain(proxy);
+  }
+
+  @Test
+  void
+      givenAnUnproxiedTokenUriHost_whenTheProxyIsRendered_thenTheHostIsAmongTheJvmsNonProxyHosts() {
+    // Arrange: the proxy on, the token endpoint on a host of its own that it does not let through
+    Renderer withTokenUri =
+        new Renderer(
+            TestSettings.withTokenUri(
+                TestSettings.SETTINGS,
+                "https://" + TOKEN_HOST + "/realms/acme/protocol/openid-connect/token"));
+
+    // Act
+    Deployment pod = findDeployment(withTokenUri.render(RELEASE, MINUTES, OWNERS), MINUTES_POD);
+
+    // Assert: the JVM would send the exchange to the proxy, which refuses a host off its list; the
+    // host bypasses it as the issuer's and the JWK set's do
+    assertThat(nonProxyHosts(pod))
+        .contains(TOKEN_HOST, "keycloak.localtest.me", "keycloak.aisolate-dev.svc");
+  }
+
+  /** The hosts a pod's JVM reaches directly rather than through the egress proxy. */
+  private static List<String> nonProxyHosts(Deployment deployment) {
+    String option = "-Dhttp.nonProxyHosts=";
+    return Stream.of(findEnv(deployment, "JDK_JAVA_OPTIONS").split(" "))
+        .filter(o -> o.startsWith(option))
+        .flatMap(o -> Stream.of(o.substring(option.length()).split("\\|")))
+        .toList();
   }
 
   @Test

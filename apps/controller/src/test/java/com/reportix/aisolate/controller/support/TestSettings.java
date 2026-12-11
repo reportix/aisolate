@@ -172,6 +172,38 @@ public final class TestSettings {
         s.connectors());
   }
 
+  /**
+   * The same installation with {@code tokenUri} as its identity provider's token endpoint; null or
+   * blank, as a settings.yaml without {@code identity.tokenUri} binds it, for none.
+   */
+  public static ControllerProperties withTokenUri(ControllerProperties s, String tokenUri) {
+    ControllerProperties.Identity identity = s.identity();
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        new ControllerProperties.Identity(
+            identity.issuerUri(),
+            identity.jwkSetUri(),
+            identity.rolesClaim(),
+            identity.egress(),
+            tokenUri),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        s.lending(),
+        s.connectors());
+  }
+
   /** The same installation sending its traces to {@code endpoint}; blank for nowhere. */
   public static ControllerProperties withOtlpEndpoint(ControllerProperties s, String endpoint) {
     return new ControllerProperties(
