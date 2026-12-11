@@ -179,6 +179,29 @@ class ConnectorConfigTest {
         .doesNotContain(String.valueOf(maxAnswerBytes));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"aisolate", "aisolate-reports"})
+  void givenTheToolServersAudienceOneThePodAccepts_whenChecked_thenRefusedNamingTheVariables(
+      String audience) {
+    // Arrange: every token exchanged for it would name an audience an airlock takes, which the
+    // exchange refuses, so every call would fail
+    List<String> audiences = List.of("aisolate", "aisolate-reports");
+    ConnectorProperties properties =
+        new ConnectorProperties("archive", URL, audience, CLIENT_ID, SECRET, null, 262_144);
+
+    // Act
+    List<String> problems = ConnectorConfig.problems(List.of(CONNECTOR), properties, audiences);
+
+    // Assert: the variables, and no value
+    assertThat(shown(problems))
+        .singleElement()
+        .asString()
+        .startsWith("AISOLATE_CONNECTOR_AUDIENCE ")
+        .contains("spring.security.oauth2.resourceserver.jwt.audiences");
+    assertThat(problems.getFirst().contains(SECRET)).as("the secret in the problem").isFalse();
+    assertThat(problems.getFirst().contains(audience)).as("the audience in the problem").isFalse();
+  }
+
   @Test
   void givenNoClientIdAndTwoAudiences_whenChecked_thenTheClientIdIsRequired() {
     // Arrange: a pod accepting two audiences cannot tell which one is the exchange's client

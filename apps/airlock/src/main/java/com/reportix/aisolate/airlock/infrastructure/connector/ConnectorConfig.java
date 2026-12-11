@@ -153,6 +153,13 @@ public class ConnectorConfig {
       problems.add(
           "AISOLATE_CONNECTOR_AUDIENCE is not set: a connector's pod asks for a token meant for"
               + " its tool server's audience alone");
+    } else if (audiences.contains(properties.audience())) {
+      // Every token exchanged for it would name an audience an airlock takes, which the exchange
+      // refuses: the pod would start and fail every call
+      problems.add(
+          "AISOLATE_CONNECTOR_AUDIENCE is one of the audiences the pod accepts"
+              + " (spring.security.oauth2.resourceserver.jwt.audiences): a tool server's audience"
+              + " is never AIsolate's own");
     }
     if (!given(properties.clientSecret())) {
       problems.add(

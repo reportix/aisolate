@@ -343,8 +343,10 @@ differences. A Python pod refuses to start for a connector, as for a gateway: th
   (RFC 8693), lists and calls its tool server's read-only tools with the exchanged token, turns the answers into rows or
   passages and writes its own audit lines ([Connectors](connectors.md)).
 - **It refuses to start** without `AISOLATE_CONNECTOR_TOOL_SERVER` (equal to the id its block names), `_URL`,
-  `_AUDIENCE` or `_CLIENT_SECRET`, with `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` below 1, or, when it accepts other than
-  exactly one audience, without `_CLIENT_ID`. A pod that is no connector's refuses to start when it is given any of
+  `_AUDIENCE` or `_CLIENT_SECRET`, with `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` below 1, with `_AUDIENCE` one of the
+  audiences the pod accepts (`spring.security.oauth2.resourceserver.jwt.audiences`: every exchanged token would name
+  an audience an airlock takes, and every call would fail), or, when it accepts other than exactly one audience,
+  without `_CLIENT_ID`. A pod that is no connector's refuses to start when it is given any of
   `_TOOL_SERVER`, `_URL`, `_AUDIENCE`, `_CLIENT_ID`, `_CLIENT_SECRET` or `_TOKEN_URI`, so that no chat or gateway pod
   makes a connector's entry and no pod but a connector's holds a tool server's secret. Each sentence names the
   variable and never a secret.
