@@ -12,9 +12,8 @@ sees.
 ## What a connector is
 
 - **A third kind of version,** beside a chat version and a gateway ([Concepts](concepts.md#connectors)). It has no
-  model,
-  no prompt, no stage and no code, and nobody asks it: it has no chat endpoint, no door and no route from outside the
-  cluster. It serves the lending entry and nothing else.
+  model, no prompt, no stage and no code, and nobody asks it: it has no chat endpoint, no door and no route from outside
+  the cluster. It serves the lending entry and nothing else.
 - **It lends as an airlock does.** Both sides admit the person, the owner decides per airlock and per tool, and
   nothing is lent onward ([Lending](lending.md)).
 - **Its pod holds the credential and the only route to the server.** No model and no team's code runs in it, and no
@@ -203,9 +202,8 @@ argument from the server's message.
 
 A list that fails answers `-32603` with the same sentence. A call for a tool that is not offered (not lent, not listed
 by the version, not listed by the server for this person, not marked read-only, or outside the protocol's shape) is
-`-32602` `Unknown tool: <name>`, one
-sentence for every cause. A person past the calls they may make in a minute, `platform.tools.callsPerMinute`, shared
-with their calls through every borrower and the door, is told `-32000`.
+`-32602` `Unknown tool: <name>`, one sentence for every cause. A person past the calls they may make in a minute,
+`platform.tools.callsPerMinute`, shared with their calls through every borrower and the door, is told `-32000`.
 
 The bounds hold whatever the server does: one lending airlock per call and never two, three calls an exchange, the
 exchange's own time limit, the person's limit per minute.
@@ -214,12 +212,11 @@ exchange's own time limit, the person's limit per minute.
 
 One question leaves two records, joined by the trace id. The connector's pod writes one `tool_call` line per call, with
 the borrowing airlock and the tool server's id; a request it refuses at its entry is a `refusal` line. The line holds
-the
-tool, the arguments sealed with the person's key, the number of rows or passages, the hash of what was returned and a
-hash of the tool as the server listed it for that call, so a change in what a server says of a tool shows from one call
-to the next. No row, passage or token is in any line. The fields, the words and the hashes are in [Audit, A connector's
-lines](audit.md#a-connectors-lines). The connector's team may ask to read the arguments of the calls into its server;
-the borrowing team its questions and answers; neither reads the other's.
+the tool, the arguments sealed with the person's key, the number of rows or passages, the hash of what was returned and
+a hash of the tool as the server listed it for that call, so a change in what a server says of a tool shows from one
+call to the next. No row, passage or token is in any line. The fields, the words and the hashes are in [Audit, A
+connector's lines](audit.md#a-connectors-lines). The connector's team may ask to read the arguments of the calls into
+its server; the borrowing team its questions and answers; neither reads the other's.
 
 ## What AIsolate does not enforce
 
@@ -244,7 +241,8 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
   pinned: nothing reaches the server when a version is saved.
 - **The read-only mark is the server's own statement.** A server that marks a writing tool as reading has it offered.
 - **The exchange secret.** Whoever holds it and a person's valid token can obtain that person's token for the tool
-  servers the client may ask for. A client per connector narrows this.
+  servers the client may ask for, and with the default client, `aisolate`, for AIsolate's own audience too, which every
+  airlock takes. A client per connector narrows this.
 - **The pod holds people's exchanged tokens,** in memory, until 5 seconds before the earlier of their end and the
   person's token's, or until the server answers one 401 or 403, for at most 1,024 people.
 - **Rows without labels.** A wrong unit, period or person in an answer over outside rows is not caught.
@@ -262,5 +260,4 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
 | `platform.lending.maxAirlocks` | 8 | A connector counts as one |
 
 The time limits, the 100 rows, the 50 columns, the 20 passages and their 32,000 characters are fixed. The connector
-pod's
-own variables are in [Configuration](configuration.md#a-connector-pod).
+pod's own variables are in [Configuration](configuration.md#a-connector-pod).

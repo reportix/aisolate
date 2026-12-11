@@ -1355,8 +1355,22 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   ([A gateway pod](configuration.md#a-gateway-pod)), which counts toward the pod's ephemeral-storage limit.
 - **The connector's client secret and the exchanged tokens.** The secret is in a Secret of the namespace and in the
   connector's pod. Whoever holds it and a person's valid token can obtain that person's token for the tool servers the
-  client may ask for; a client per connector narrows this. The pod holds people's exchanged tokens in memory, for their
-  lifetime, and a compromised connector pod can use them at its one server and nowhere else its network reaches.
+  client may ask for; a client per connector narrows this. Those audiences include AIsolate's own: with the default
+  client, `aisolate` itself, an exchange that asks for `aisolate` is answered with a token for the person that names
+  `aisolate` (`aud` and `azp`, measured against the chart's Keycloak), which every airlock takes. So the secret and a
+  person's token also reach that person's airlocks; the connector itself never asks for it and refuses such a token. The
+  pod holds people's exchanged tokens in memory, for their lifetime, and a compromised connector pod can use them at its
+  one server and nowhere else its network reaches.
+- **An exchanged token may name more than its tool server.** The connector refuses a token that does not name the tool
+  server's audience or that names one of AIsolate's own, and sends any other on as it came: a token naming the tool
+  server and another audience as well reaches the tool server, which can present it wherever that audience is taken.
+  The realm's mappers decide what else an exchanged token names; keep the exchange client's scopes to the tool
+  servers' audiences ([Install](install.md#a-connectors-identity-provider)).
+- **With the chart's Keycloak, the exchange crosses the cluster in clear.** The token endpoint the chart sets by
+  default is Keycloak's Service, plain HTTP inside the cluster, so the client's secret and the person's token cross the
+  cluster network unencrypted at each exchange, as the other hops inside the cluster do. An install that wants them
+  encrypted sets `platform.identity.tokenUri` (or `platform.identity.issuerUri`) to an `https` endpoint, or encrypts
+  the hop with its service mesh.
 - **An outside tool's arguments are a way out.** The model writes them. In a version that also has governed or borrowed
   tools, an instruction hidden in a document or a row can make it put rows it read into them, and they reach the tool
   server and its logs. The rows are ones the person may see, the call carries that person, the server is the
