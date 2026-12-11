@@ -62,6 +62,10 @@ public sealed interface ChatEvent {
    * Provenance of one tool result. Rows never travel here.
    *
    * @param dataSource the data source the tool read; null for passages and tools that read none
+   * @param outside the result is an outside tool server's, through a connector, as {@code
+   *     borrowed.json} names its lender (design 6.3); false for every other evidence: an own
+   *     tool's, an airlock lender's and a handler's passages. Every evidence event holds it, so a
+   *     browser reads one key
    * @param obligationsHash the fingerprint of the restrictions the tool server applied, for the
    *     audit line alone: the browser learns the rules that matched, not what they bound; null for
    *     passages and from a tool server that does not send one
@@ -79,6 +83,7 @@ public sealed interface ChatEvent {
       List<String> rules,
       @JsonProperty("sql_hash") String sqlHash,
       @JsonProperty("data_source") String dataSource,
+      boolean outside,
       @JsonIgnore String obligationsHash,
       @JsonIgnore String rowsHash)
       implements ChatEvent {}

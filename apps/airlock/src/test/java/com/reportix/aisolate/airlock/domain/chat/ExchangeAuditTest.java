@@ -125,6 +125,7 @@ class ExchangeAuditTest {
         List.of("department-totals"),
         "b6b78ec101a3",
         "hr",
+        false,
         "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
         "7effd156f3720746a60878afaadbf97bdb58f80d0805f3a7948faaa3a3611f19");
   }

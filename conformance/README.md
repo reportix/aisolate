@@ -1825,20 +1825,27 @@ answer say, and the audit line. Shared inputs: `token`, `door/door.json`'s; `ver
 `callers` `acme-chat`, `toolCallers` `agents`, no testers, `tools` its own `estimate_cost`, then
 `hr-contracts/read_headcount`, `hr-contracts/read_salaries` and `budget/read_budget`, which other airlocks lend it);
 `tool_server`, its MCP server, which lists and answers `estimate_cost` as in `door/door.json`; `borrowed`, the text of
-the pod's `borrowed.json`, `lending/borrowed-file.json`'s `file`: `hr-contracts` of `hr-acme` lends `read_headcount`
-and `read_salaries` by its `v2`, `budget` of `finance` lends `read_budget` by its `v3`, each of kind `airlock` (a case's
-own `borrowed` text likewise); `lenders`, by lending airlock,
+the pod's `borrowed.json`: `lending/borrowed-file.json`'s `file`, where `hr-contracts` of `hr-acme` lends
+`read_headcount` and `read_salaries` by its `v2` and `budget` of `finance` lends `read_budget` by its `v3`, each of kind
+`airlock`, then a third lending, `archive` of `records`, kind `connector`, the connector of `search_minutes` by its
+`v1`, which the shared version does not list, so no case lists or calls it but one whose `tools` names it (a case's own
+`borrowed` text likewise); `lenders`, by lending airlock,
 what its lending entry answers: `list`, its answer to every `tools/list`, and `calls`, by tool, its answer to that
 tool's `tools/call` (each lists its tools with a description and an input schema, and answers each with its rows:
-`hr.headcount` and `hr.compensation`, with labels, at `hr-contracts`' revision, and `finance.budget`); `person`, the
+`hr.headcount` and `hr.compensation`, with labels, at `hr-contracts`' revision, `finance.budget`, and `archive`'s three
+board minutes as its connector writes them, `ConnectorResults`' text of its tool server's result); `person`, the
 claims of `pat@acme.example`, role `planner`, through `acme-chat`; `question`, what the person asks; and `event_keys`,
 by event type, the keys a browser is sent in an event of that type, `ChatEvent`'s and nothing of the line's (no
-`lender`, no data source of a failed call, no rows' hash).
+`lender`, no data source of a failed call, no rows' hash), the evidence's `outside` among them.
 
 A lending entry's answer is one of: `result`, the JSON-RPC result answering the request's id; `error` (`code`,
 `message`), a JSON-RPC error; `status`, an HTTP answer of that status, of `content_type` with `body` when given, else
 with no body; `silent`, no answer at all, the request held until the case ends. A tool its entry has no answer for is
-answered the entry's `-32602 Unknown tool`.
+answered the entry's `-32602 Unknown tool`. A call's answer may also hold `server_result`, the tool server's
+`CallToolResult` a connector's answer comes from, which no stub sends: the Java runner converts it with
+`ConnectorResults`, its numbers as written (`78000.00` stays `78000.00`), and finds the answer's text and structured
+content equal to what that writes (`ConnectorEntry` answers a call with both), so each connector's answer in the file
+is one a connector sends. The Python runner does not read it.
 
 A case: `model`, the model's replies in order, each a `tool_call` (`name`, `arguments`) or an `answer` (its text), with
 `after_ms`, when given, how long the model takes to give it; and optionally `question`; `claims`, replacing `person`;
@@ -1876,6 +1883,8 @@ question to its chat.
 - `line`: the fields given of the exchange's audit line, clear (the pod has no ingest), compared as values in wire
   order; when `unavailable` is not given the line holds none. `null`: the request left no line.
 - `borrowed_reads`: how many times the pod read `borrowed.json` over the case's exchanges.
+- `absent`: texts that no event of any exchange and no line holds; the Java runner also finds them in nothing the pod
+  printed.
 - `asked_to_answer`: the model's last call offered no tool and ended with `prompts/airlock.json`'s `ANSWER_NOW`.
 - `opened_within_ms`: the model was first asked within that many milliseconds of the question.
 - `door_tools`: the names the door's `tools/list` answered, in order.
@@ -1969,12 +1978,35 @@ What is pinned:
   `reason` `deadline`) having read no file, told nothing unavailable and sent nothing, whether its tools would have
   needed lists or, `borrowed.json` lending none of them, not. A borrowed call the model asks for once the time is spent
   is neither told nor sent, so no entry on the line blames a lending airlock that was never asked.
+- **A connector's rows** (`a-connectors-rows`, `a-connectors-cut-rows`, `the-same-claim-on-an-airlocks-rows`,
+  `the-kind-is-the-files`, `a-connectors-passages`, `a-connectors-row-with-self`, `a-connectors-result-with-labels`,
+  `a-connectors-empty-result`, `a-connectors-failed-call`, `outside-is-false-for-the-rest`): a lender is a connector by
+  its `kind` in `borrowed.json`, never by its result, so an airlock's result holding `truncated`, `outside` and `kind`
+  is read and judged as any airlock's (`the-kind-is-the-files`). A connector is listed and called as any lending
+  airlock is, at its address with its secret. Its result is read in the one form a connector writes rows
+  (`lending/outside-rows.json`); anything else from it, its passages, a row holding `self` and labels among them, is
+  `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of it, which is in no
+  event and no line, nor, in the Java runner, anything printed (`a-connectors-passages`, `a-connectors-row-with-self`,
+  `a-connectors-result-with-labels`). The model is told its rows as an airlock's, `{"evidence_id","row_count","rows"}`,
+  with `"more": true` after `row_count`, before the rows, when the connector cut them (`a-connectors-cut-rows`), and
+  never otherwise. Its evidence event says `outside` `true`, names the tool server as its `data_source` and holds no
+  rule version, rules or query hash; every other evidence says `outside` `false`: a handler's passages, an own tool's
+  rows and an airlock lender's (`outside-is-false-for-the-rest`). A figure on its rows cites a cell, and a claim of
+  whom (`self` or a name), when or what unit on them is neither confirmed nor refused, while the same claim on an
+  airlock's rows is judged as before, labels or none: `self` on `budget`'s row, which no `self` marks, is a mismatch
+  (`the-same-claim-on-an-airlocks-rows`). Its call is on the line with the lender's `kind` `connector`, the tool server
+  as `data_source`, `rule_version`, `rules`, `obligations_hash` and `sql_hash` `null`, and its rows by their
+  `rows_hash`; a failed call keeps its connector lender and names no data source (`a-connectors-failed-call`: the
+  connector's fixed sentence with `isError`, which the model is told). Its empty result is an evidence of 0 rows, and
+  the answer `I don't know` (`a-connectors-empty-result`).
 
 What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach
 of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
 `aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
-`aisolate.lender` (Java `AgentLoopServiceTest`); the secret and the token in no log line and no exception's message,
-and a refused connection or a name that does not resolve read as no answer (Java `HttpLendersTest`).
+`aisolate.lender` (Java `AgentLoopServiceTest`); a connector's cut result repeated, `more` included, its connector
+asked once, and nothing of a connector's refused result in the log (Java `AgentLoopServiceTest`); the secret and the
+token in no log line and no exception's message, and a refused connection or a name that does not resolve read as no
+answer (Java `HttpLendersTest`).
 
 ## lending/outside-rows.json
 
