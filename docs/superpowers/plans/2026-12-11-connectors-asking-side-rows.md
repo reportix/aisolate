@@ -127,6 +127,9 @@ confirm at approval**.
 2. Decision 9: no cluster run in this plan.
 3. The execution method.
 
+**Answered 2026-12-11 by Federico Cavalieri:** all as recommended (Decisions 2, 3 and 9 as written), executed
+subagent-driven.
+
 ## Review Focus
 
 1. **A connector's call that fails** (the connector answers its fixed sentence with `isError`). Expected: a
