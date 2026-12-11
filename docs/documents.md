@@ -243,9 +243,9 @@ spec:
 The rules the loader checks, in both runtimes (one conformance case, `conformance/cases/documents/gateway.json`), and
 the one the controller adds:
 
-- **A version is a chat version, a gateway or a connector.** A `gateway` block beside `llm`, `prompt`, `tools`, a handler list
-  (`preLLM`, `postLLM`) or `jar` is refused, naming the field. A gateway has no code, so it has no MCP server, and no
-  tool or handler.
+- **A version is a chat version, a gateway or a connector.** A `gateway` block beside `llm`, `prompt`, `tools`, a
+  handler list (`preLLM`, `postLLM`) or `jar` is refused, naming the field. A gateway has no code, so it has no MCP
+  server, and no tool or handler.
 - **A gateway is never a draft.** `spec.draft` beside `spec.gateway` is refused: a tester is an e-mail, and a person
   whom a client names has none.
 - **A `gateway` key with nothing under it** is a gateway written without its models, refused as such; it is never read
@@ -322,8 +322,8 @@ every proxied domain, the model hosts among them ([Security, Residual risks](sec
 
 ## A connector's document
 
-A version that offers the tools of one of its airlock's tool servers is a **connector** ([Concepts](concepts.md#connectors)).
-It carries a `connector` block instead of an LLM, a prompt and code:
+A version that offers the tools of one of its airlock's tool servers is a **connector**
+([Concepts](concepts.md#connectors)). It carries a `connector` block instead of an LLM, a prompt and code:
 
 ```yaml
 apiVersion: aisolate.dev/v1
@@ -346,46 +346,48 @@ The `connector` key makes the version a connector, whatever stands under it, as 
 rules the loader checks, in both runtimes (one conformance case each, `conformance/cases/documents/tool-servers.json`
 and `conformance/cases/documents/connector.json`), each after `spec.`:
 
-- **A connector has no model, no prompt, no stage, no code, no draft and no gateway.** `llm`, `llms`, `prompt`, `preLLM`,
-  `postLLM`, `jar`, `draft` or `gateway` beside `connector` is refused, each by name: `connector: a connector has no
-  llm`. A version with both a `connector` and a `gateway` is told as a connector alone.
-- **Its tool server is one of its airlock's.** `connector.toolServer is required` and `connector.toolServer minutes is no
-  tool server of this airlock`.
+- **A connector has no model, no prompt, no stage, no code, no draft and no gateway.** `llm`, `llms`, `prompt`,
+  `preLLM`, `postLLM`, `jar`, `draft` or `gateway` beside `connector` is refused, each by name: `connector: a connector
+  has no llm`. A version with both a `connector` and a `gateway` is told as a connector alone.
+- **Its tool server is one of its airlock's.** `connector.toolServer is required` and `connector.toolServer minutes is
+  no tool server of this airlock`.
 - **It lists at least one tool, and borrows none.** `tools: a connector lists at least one tool` and `tools:
-  budget/read_budget is a borrowed tool: a connector borrows nothing`. A tool listed twice, or with a space in its name, is
-  refused as for any version.
+  budget/read_budget is a borrowed tool: a connector borrows nothing`. A tool listed twice, or with a space in its name,
+  is refused as for any version.
 - **A tool server's entries are checked as written:** `toolServers[0].id is required`, `toolServers[0].id Archive: 1 to
   41 lowercase letters, digits, _ or -, starting with a letter or digit`, `toolServers[1].id archive is listed twice`,
   `toolServers[0].url is required`, `toolServers[0].url must hold no user, no query and no fragment`,
-  `toolServers[0].url must be https, or http for a service inside the cluster`, `toolServers[0].audience is required` and
-  `toolServers[0].clientId must be a client id without spaces; leave it out for AIsolate's own`.
+  `toolServers[0].url must be https, or http for a service inside the cluster`, `toolServers[0].audience is required`
+  and `toolServers[0].clientId must be a client id without spaces; leave it out for AIsolate's own`.
 
 A connector is never asked a question. It has no chat endpoint, no door and no route from outside the cluster, and it
 may not be a draft. It lends as any lending version does: the `lending` block of its airlock
-names it as `spec.lending.version`, and the tools lent are the ones it lists ([An airlock's lending](#an-airlocks-lending)).
-Nothing forbids a chat version beside a connector in one airlock.
+names it as `spec.lending.version`, and the tools lent are the ones it lists ([An airlock's
+lending](#an-airlocks-lending)). Nothing forbids a chat version beside a connector in one airlock.
 
 **A connector's pod starts and lends nothing yet, answering 404 to every request on its lending port.** The tools it
 lists are checked and rendered, and a lending that names it holds, but nothing reaches the tool server through it until
 a later release builds its lending entry.
 
 A deploy refuses a connector, as it refuses a gateway: a connector takes no code, so for now it is written as a
-document in an install without a backend; the AIsolate UI and the API will create one in a later release. `aisolate deploy` with `spec.connector` in
-the project's version is refused (`aisolate.yaml: AirlockVersion <name>: spec.connector: a connector takes no code;
-create it in the AIsolate UI or through the API`).
+document in an install without a backend; the AIsolate UI and the API will create one in a later release.
+`aisolate deploy` with `spec.connector` in the project's version is refused (`aisolate.yaml: AirlockVersion <name>:
+spec.connector: a connector takes no code; create it in the AIsolate UI or through the API`).
 
 The controller adds three cases, each making the version `Invalid` ([What the controller
 checks](release.md#what-the-controller-checks)): the host of its tool server is neither mapped nor proxied
-(`AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is not allowed: the admin maps it
-in platform.egress.hosts or proxies it in platform.egress.proxy.domains`), the tool server has no `secretRef`
+(`AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is not allowed: the admin maps
+it in platform.egress.hosts or proxies it in platform.egress.proxy.domains`), the tool server has no `secretRef`
 (`AirlockVersion archive-v1: toolServers[archive].secretRef is required`), and, on an install without a backend, the
 Secret the tool server names is absent or holds no non-empty `clientSecret`
 (`AirlockVersion archive-v1: toolServers[archive].secretRef: no Secret <name> with a clientSecret in the namespace`). A
 version held back for that Secret is still its airlock's lending version: each borrower keeps its entry and its egress
 rule toward a pod that does not run, and the borrower's calls fail as a lender that does not answer
-(`lender_unreachable`) until the Secret exists. The controller looks again every 30 seconds, so a pipeline that applies
-the Secret after the version is seen without anything else changing. On an install with a backend the Secret is not checked today, and a pod whose Secret is absent waits unstarted
-and tells nobody why; the backend will write the Secret in a later release.
+(`lender_unreachable`) until the Secret exists. The controller looks again every 30 seconds, so a Secret that a
+pipeline applies after the version is seen is picked up within 30 seconds without anything else changing. On an
+install with a backend the Secret is not checked today, and a pod whose Secret is absent waits unstarted: the version
+stays `Pending` and its status does not say why, while the pod's own status (`CreateContainerConfigError`) and its
+events name the missing Secret. The backend will write the Secret in a later release.
 
 ## An airlock's lending
 
@@ -418,13 +420,13 @@ spec:
 | `spec.lending.to[].tools` | The tools lent to that airlock, by the names the lending version lists, at least one. There is no wildcard, and no name with a `/`: a tool an airlock borrowed is not lent onward |
 
 An airlock with no `lending` block, or with a block whose `to` is empty or absent, lends nothing: no lending Secret and
-no network rule is made for it as a lender. Its chat versions' pods still carry the lending files, its `lent.json`
-listing nothing, and the port, as every chat version's do ([Configuration, Lending](configuration.md#lending)). The
-loader checks the block alone, as written; what it names that does not hold now (a version that cannot lend, a tool
-that version lacks, a borrowing airlock that is not in the named space) lends nothing or less, which the controller
-tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` block does not change a version's
-[revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it, so making, changing or
-withdrawing a lending restarts no pod.
+no network rule is made for it as a lender. Its chat versions' and connectors' pods still carry the lending files, its
+`lent.json` listing nothing, and the port, as every chat version's and every connector's do ([Configuration,
+Lending](configuration.md#lending)). The loader checks the block alone, as written; what it names that does not hold now
+(a version that cannot lend, a tool that version lacks, a borrowing airlock that is not in the named space) lends
+nothing or less, which the controller tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` block
+does not change a version's [revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it,
+so making, changing or withdrawing a lending restarts no pod.
 
 Nothing is lent by default. A lending is the lending team's trust in the borrowing team: once a lent tool is called,
 its rows reach the borrowing airlock's pod, its handlers and its model, and the lending team sees, on the line of
@@ -647,13 +649,14 @@ compiled: [Rules become SQL](security.md#rules-become-sql).
 A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`, its
 `Airlock` without its `lending` block and without its `toolServers`, and itself. A connector is served the one tool
 server its block names, and no other version is served any: a tool server added or changed restarts the connector that
-names it and no other version, and a chat version beside a connector never learns the server's address. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every
-response carries `x-aisolate-revision` (but for the lending port's 404 and the chat port's at `/lending/mcp`: [Security,
-The lending entry's path](security.md#the-lending-entrys-path)), every MCP call carries `_meta.revision`, and every
-evidence's `rule_version` starts with it. A change to a version restarts only that version's pods; a change to an
-airlock restarts the pods of its versions (a change to its `lending` block restarts none, and a change to a tool server restarts the connector that names it alone), a change to a space those of
-every version in it, a change to a global LLM or data source every version's. The MCP server answers only for the
-revision it loaded, so an exchange that spans a rollout may end in "I don't know".
+names it and no other version, and a chat version beside a connector never learns the server's address. Both of its pods
+carry it (`AISOLATE_CONFIG_REVISION`), every response carries `x-aisolate-revision` (but for the lending port's 404 and
+the chat port's at `/lending/mcp`: [Security, The lending entry's path](security.md#the-lending-entrys-path)), every MCP
+call carries `_meta.revision`, and every evidence's `rule_version` starts with it. A change to a version restarts only
+that version's pods; a change to an airlock restarts the pods of its versions (a change to its `lending` block restarts
+none, and a change to a tool server restarts the connector that names it alone), a change to a space those of every
+version in it, a change to a global LLM or data source every version's. The MCP server answers only for the revision it
+loaded, so an exchange that spans a rollout may end in "I don't know".
 
 ## Validation
 
@@ -666,9 +669,9 @@ The loader refuses a set of documents and names the file, the document and the f
   space's; whose `access.clients` or `access.toolCallers` lists a blank, repeated or spaced client id, or `*` (`* is no wildcard: list each client id`); either may list none;
 - an `AirlockVersion` without `spec.airlock`, or whose `spec.airlock` is no `Airlock`; without `spec.version`,
   or with one that breaks the [version name](#names-ids-and-revision) rule; whose `metadata.name` is not
-  `<airlock>-<version>`; without `prompt`; without `llm`, or whose `llm` resolves to nothing (`hr-contracts-v1:
-  llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an `access`
-  or a `dataSources` of its own, unknown fields there;
+  `<airlock>-<version>`; a chat version without `prompt`, without `llm`, or whose `llm` resolves to nothing
+  (`hr-contracts-v1: llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an
+  `access` or a `dataSources` of its own, unknown fields there;
 - an `AirlockVersion` with a `spec.gateway` that lists no model, lists one twice or one no level of its catalogue
   defines, that lists a blank, spaced, repeated or `*` client in `onBehalfOf`, or that sits beside `llm`, `prompt`,
   `tools`, handlers, `jar` or `draft` ([A gateway's document](#a-gateways-document));
@@ -677,9 +680,9 @@ The loader refuses a set of documents and names the file, the document and the f
   inside the cluster, or breaks the address rule, without an `audience`, or with a blank `clientId` or one that holds a
   space ([An airlock's tool servers](#an-airlocks-tool-servers); the cases are
   `conformance/cases/documents/tool-servers.json`);
-- an `AirlockVersion` with a `spec.connector` that names no tool server or one its airlock does not define, that lists no
-  tool or one with a `/`, or that sits beside `llm`, `llms`, `prompt`, handlers, `jar`, `draft` or `gateway`
-  ([A connector's document](#a-connectors-document); the cases are `conformance/cases/documents/connector.json`);
+- an `AirlockVersion` with a `spec.connector` that names no tool server or one its airlock does not define, that lists
+  no tool or one with a `/`, or that sits beside `llm`, `llms`, `prompt`, handlers, `jar`, `draft` or `gateway` ([A
+  connector's document](#a-connectors-document); the cases are `conformance/cases/documents/connector.json`);
 - an `Airlock` whose `spec.lending` breaks one of the rules of [An airlock's lending](#an-airlocks-lending), in the
   sentences it lists there;
 - an `AirlockVersion` with a name in `spec.tools` that holds a `/` and is not `<airlock>/<tool>`

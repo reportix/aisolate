@@ -139,8 +139,8 @@ developer's side.
 
 ## Gateways
 
-An airlock answers a question in AIsolate's own answer format, over the data the person may see. A **gateway** is another
-kind of version: a system that already speaks OpenAI's chat completions API (a script, an agent framework, a
+An airlock answers a question in AIsolate's own answer format, over the data the person may see. A **gateway** is
+another kind of version: a system that already speaks OpenAI's chat completions API (a script, an agent framework, a
 product with a "custom model" setting) reaches the models of the catalogue through it, with OpenAI's own client, and
 AIsolate records who asked which model. It is an `AirlockVersion` with a `gateway` block, listing the models it offers
 by their catalogue ids ([Documents](documents.md#a-gateways-document)). Who may call it is its airlock's `access`, as
@@ -184,14 +184,14 @@ The residual risks are in [Security, Residual risks](security.md#residual-risks)
 
 A **connector** is the third kind of version, beside a chat version and a gateway. A team that owns an outside server of
 the Model Context Protocol defines it as a tool server on an airlock of its own and makes a connector version that lists
-the tools it offers from that server ([Documents](documents.md#a-connectors-document)). Other airlocks borrow those tools
-as they borrow any lent tool ([Lending](lending.md)).
+the tools it offers from that server ([Documents](documents.md#a-connectors-document)). Other airlocks borrow those
+tools as they borrow any lent tool ([Lending](lending.md)).
 
 | | A chat version | A gateway | A connector |
 |---|---|---|---|
 | Who asks it | people, through the chat endpoint, and the door | a system, through OpenAI's API | nobody: it has no chat endpoint, no door and no Ingress |
 | What it holds | a model, a prompt, tools, code | a list of models | one tool server of its airlock, and the tools it lists |
-| Lends | its tools | nothing | the tools it lists, as a lending version |
+| Lends | its tools | nothing | the tools it lists, as a lending version, once its lending entry is built |
 | Borrows | other airlocks' tools | nothing | nothing |
 | Code and MCP server | the version's, when it has code | none | none |
 
@@ -208,9 +208,9 @@ renders it and a lending that names it holds, but what the pod does at its lendi
 | Customer's chat | The organisation's app; `apps/chat` is the sample | Signs the user in with PKCE, discovers the airlocks, posts questions with the user's token, renders the answer and its evidence. |
 | Airlock pod | `aisolate/airlock`, one per version | The version's endpoint. Validates the token, admits the user who holds a role the space or the airlock lists and the client the airlock lists, or a machine client the airlock lists, runs the version's handlers and the agent loop, streams the answer. Serves its version only. A chat version's pod also serves the lending port, 8082, where a lending version's pod relays the tools it lends to a borrowing airlock's pod, and calls the lending airlocks of the borrowed tools it lists. |
 | Gateway pod | `aisolate/airlock`, one per gateway version | The version's OpenAI base URL: validates the token, admits as an airlock does, is given only the models its block names (its NetworkPolicy names only their hosts), relays the answer as it arrives (a Bedrock answer is translated) and writes the audit lines. No MCP server, no data source, no conversation. |
-| Connector pod | `aisolate/airlock`, one per connector version | The version's one tool server, whose client secret only this pod is given; it reaches that server and the identity provider outside the cluster and nothing else. No model, data source, MCP server or conversation; no chat endpoint, no door and no Ingress. Its lending port, 8082, answers 404 to every request for now. |
+| Connector pod | `aisolate/airlock`, one per connector version | The version's one tool server, whose client secret no pod is given but a connector's that names it. It reaches kube-dns, that server's host, the identity provider, the trace collector when one is set, the backend's ingest port when the install has one, and the egress proxy only when the host of its tool server, of the identity provider or of the collector is proxied, and nothing else. No model, data source, MCP server or conversation; no chat endpoint, no door and no Ingress. Its lending port, 8082, answers 404 to every request for now. |
 | MCP server | `aisolate/tool-server`, one per version | Publishes the version's tools. Validates the token again, evaluates the rules, compiles them into one SELECT on the tool's data source, returns evidence. Reachable from its own airlock pod only. |
-| Controller | `aisolate/controller`, one per install | Watches `Space`, `Airlock` and `AirlockVersion` and renders the pod pair, Services, routes, policies, the documents' ConfigMap and the token Secrets of every valid version. For each lending it makes the lending's Secret, an ingress rule at the lending version's airlock pod and an egress rule at each chat version of the borrowing airlock, and each chat version's lending files. Reports status. |
+| Controller | `aisolate/controller`, one per install | Watches `Space`, `Airlock` and `AirlockVersion` and renders the pod pair, Services, routes, policies, the documents' ConfigMap and the token Secrets of every valid version. For each lending it makes the lending's Secret, an ingress rule at the lending version's airlock pod and an egress rule at each chat version of the borrowing airlock, and the lending files of each chat version and each connector. Reports status. |
 | Backend | `aisolate/backend`, with the AIsolate UI only | The UI's API and the CLI's endpoint. Keeps spaces, airlocks, versions and their code in its own PostgreSQL, applies them to the cluster after every write, keeps credentials in Secrets. Refuses a lending or a borrowed tool that does not hold, and keeps the record of lending. |
 | AIsolate UI | Next.js, with `headless=false` only | Where admins define the global LLMs and data sources, and developers and admins spaces with their developers and roles, LLMs and data sources, and airlocks with LLMs and data sources of their own and their versions, and see each version's code. |
 | CLI and SDK | the `aisolate` binary; `libs/sdk` | `create`, `login`, `logout`, `build` and `deploy`. The SDK is what a project compiles against. |

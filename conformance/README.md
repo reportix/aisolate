@@ -1201,9 +1201,11 @@ YAML 1.1 takes numbers, booleans, `~`, `Null` and `NULL` for what they spell, an
 whole number, a decimal or a boolean is text to Java, looked up among the tool servers, and refused by the Python loader
 (`spec.connector.toolServer must be a string`); `1e3` is looked up in both, as `1000.0` and as `1e3`; `~`, `Null` and
 `NULL` are looked up by Java and told as missing by the Python loader (`is required`). Beside the block, `~`, `Null` or
-`NULL` as `llm`, `prompt`, `jar`, `llms`, `preLLM` or `postLLM` is refused by Java, as a text where none or a block
-stands, and is no field to the Python loader, which loads the connector; as `draft`, `gateway` or `tools`, both refuse.
-None of this opens anything: a Python pod refuses every connector, so only Java's reading serves one.
+`NULL` as `llm` or `prompt` is a text to Java, so a field written, which it tells as any field beside a connector
+(`spec.connector: a connector has no llm`); as `jar`, `llms`, `preLLM` or `postLLM` it is a text where a block stands,
+which Java's reader refuses; as any of the six it is no field to the Python loader, which loads the connector. As
+`draft`, `gateway` or `tools`, both refuse. None of this opens anything: a Python pod refuses every connector, so only
+Java's reading serves one.
 
 ## documents/draft.json
 
@@ -1298,8 +1300,14 @@ space or an airlock id of a no-break space is refused by the slug sentence in bo
 lend, a tool it lacks or a borrowing airlock not in the named space is the controller's to tell, and lends nothing or
 less.
 
-Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
-text; the Python loader refuses it.
+Not a case here: a scalar that is no string (a number, a boolean, a null) where a string stands, since a shared case
+cannot pin a reading the two do not share. Java's reader reads it as text, a decimal as its value (`1.50` as `1.5`,
+`1e3` as `1000.0`) and `~`, `Null` and `NULL` as the text they spell. The Python loader refuses a whole number, a
+decimal or a boolean (`7`, `1.50`, `true`) as `must be a string`, and reads `~`, `Null` and `NULL` as null, which it
+tells as missing (`spec.lending.version is required`, a blank tool name). Not every such scalar is refused: `1e3` is
+text to the Python loader and `1000.0` to Java's, so a `version` of `1e3` loads in the Python loader alone and a tool of
+`1e3` loads in both, read differently; a tool of `~` loads in Java alone. None of this opens anything: the pods are
+served the Airlock without its lending block, so only the controller's reading, Java's, decides what is lent.
 
 ## documents/tool-callers.json
 
@@ -1373,8 +1381,8 @@ Java's reader takes the tilde for a text and refuses it, while the Python loader
 `lending: ~` already reads differently. None of this opens anything. The controller serves a chat version its Airlock
 without `toolServers`, and a Python pod refuses every connector, so only Java's reading serves a tool server. And in the
 controller's canonical YAML, which every pod is served, a text YAML 1.1 would take for a boolean or null is quoted, so
-both read it alike, while one that looks like a number is written bare, which the Python loader refuses rather than
-reads otherwise.
+both read it alike, while one that looks like a number is written bare: the Python loader refuses a whole number or a
+decimal (`7`, `1.5`) rather than reads it otherwise, and reads a bare `1e3` as the same text.
 
 ## door/door.json
 

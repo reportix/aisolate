@@ -70,7 +70,7 @@ sequenceDiagram
 | Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
 | At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
 | At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute, their calls through the version's lending entry counted with them | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
-| At the door: a version whose airlock names no tool callers, or a gateway, which runs no tool | 404, no line: the door does not exist |
+| At the door: a version whose airlock names no tool callers, a gateway, which runs no tool, or a connector, which no person asks | 404, no line: the door does not exist |
 | Model names an unknown, hidden or masked column, or an unknown operator | Tool error "Invalid arguments", no SQL built |
 | Database or driver failure in the MCP server | Fixed tool error by kind (login refused, unreachable, failed) with its data source id, no SQL text or credential leaks |
 | The MCP server cannot be listed | `error` event; the exchange fails closed |
@@ -153,20 +153,21 @@ In this order, each step ending the request where it refuses:
 nothing: the same 404 answers every method and every path of the lending port that is not a proven request to
 `/lending/mcp`, including what the Java connector refuses before any filter (`TRACE`, a reserved path). The chat port
 answers it at the lending path, so a lending's secret opens nothing on the port the Ingress reaches. A chat version
-that is not its airlock's lending version holds no hash, so it answers the 404 to everything on its lending port, and so does a connector's pod for now, whether it is the lending version or not: it lends nothing yet, so it has no lending entry to answer; a
-gateway's pod opens no such port. The 404 carries `Content-Type: application/problem+json` and the HTTP framing
-headers, and no header of the pod's, no challenge and no `x-aisolate-revision`: the Python pod sends no `server` header
-on any of its ports, and the Java pod never did. The management port, 9464, is no part of this: it answers the path as
-it answers every unknown path. What the HTTP server itself refuses as malformed, a request line or a header it cannot
-parse, gets the server's own 400 on every port, before any secret or token is read. White space around the secret's
-header value, a folded line included, is no part of the value (RFC 9110), so a secret sent with a space or a tab
-around it is the secret; a value that holds any character outside the secret's alphabet, padding, 42 or 44 characters,
-the header twice, and the secret's hash sent in its place are no secret. `lent.json` is read at each request, so a
-lending withdrawn is the 404 at the first request after the kubelet syncs the version's lending Secret, `s-a-v-lending`,
-which holds `lent.json` ([Configuration, Lending](configuration.md#lending)), into the airlock pod (about 90 seconds),
-with no restart. One made anew passes the gate from then on, but its calls read nothing until the kubelet has synced
-that Secret into the MCP server's pod as well, whose own copy of `lent.json` admits the borrower: until then each call
-answers empty, with no error ([Lending](lending.md#a-new-lending-is-served-empty-at-first)).
+that is not its airlock's lending version holds no hash, so it answers the 404 to everything on its lending port, and so
+does a connector's pod for now, whether it is the lending version or not: it lends nothing yet, so it has no lending
+entry to answer; a gateway's pod opens no such port. The 404 carries `Content-Type: application/problem+json` and the
+HTTP framing headers, and no header of the pod's, no challenge and no `x-aisolate-revision`: the Python pod sends no
+`server` header on any of its ports, and the Java pod never did. The management port, 9464, is no part of this: it
+answers the path as it answers every unknown path. What the HTTP server itself refuses as malformed, a request line or a
+header it cannot parse, gets the server's own 400 on every port, before any secret or token is read. White space around
+the secret's header value, a folded line included, is no part of the value (RFC 9110), so a secret sent with a space or
+a tab around it is the secret; a value that holds any character outside the secret's alphabet, padding, 42 or 44
+characters, the header twice, and the secret's hash sent in its place are no secret. `lent.json` is read at each
+request, so a lending withdrawn is the 404 at the first request after the kubelet syncs the version's lending Secret,
+`s-a-v-lending`, which holds `lent.json` ([Configuration, Lending](configuration.md#lending)), into the airlock pod
+(about 90 seconds), with no restart. One made anew passes the gate from then on, but its calls read nothing until the
+kubelet has synced that Secret into the MCP server's pod as well, whose own copy of `lent.json` admits the borrower:
+until then each call answers empty, with no error ([Lending](lending.md#a-new-lending-is-served-empty-at-first)).
 
 **The secret goes nowhere.** It reaches no log line, span, exception message, request attribute or audit line, and the
 gate keeps the entry it proves, never the value. The Java airlock holds the connector's request-parsing logger
@@ -486,10 +487,12 @@ never read it. A Java deploy is the exception (see the residual risks): its code
 holds the key.
 
 A tool server's client secret ([Documents](documents.md#an-airlocks-tool-servers)) is to be kept in a Secret by
-name (the backend does not write it yet: for now whoever applies the documents creates it, [Release](release.md#create-the-secrets)): the airlock's `secretRef` names it, under the key `clientSecret`. No document holds the value. The Secret is given
-to the one connector pod that names the tool server, by `secretKeyRef` in that pod's environment alone: no other pod's
-environment names it, and the controller never writes its value into a log, a status, an event or an exception's message.
-A Secret changed in place reaches the pod at its next restart, since `secretKeyRef` is read when the pod starts.
+name (the backend does not write it yet: for now whoever applies the documents creates it,
+[Release](release.md#create-the-secrets)): the airlock's `secretRef` names it, under the key `clientSecret`. No document
+holds the value. The Secret is given to each connector pod that names the tool server, by `secretKeyRef` in that pod's
+environment alone: no other pod's environment names it, and the controller never writes its value into a log, a status,
+an event or an exception's message. A Secret changed in place reaches the pod at its next restart, since `secretKeyRef`
+is read when the pod starts.
 
 Every store, delete, reveal and refused reveal is one row of `credential_events`: who, when, which Secret and
 level, and for a refusal why.
@@ -828,9 +831,10 @@ neither mapped nor proxied is Invalid and runs nothing.
 ### Lending between airlocks
 
 A lending adds an ingress rule to the policy of the lending version's airlock pod and an egress rule to that of each
-chat version of the borrowing airlock, on 8082 alone. A gateway of the borrowing airlock gets none, and a connector, which borrows nothing, gets none either. A connector that is a lending version takes the ingress rule as any lending version does. The MCP server's
-policy is unchanged: its own airlock pod alone. The lending's secret is a Secret of the namespace,
-`lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending secrets.
+chat version of the borrowing airlock, on 8082 alone. A gateway of the borrowing airlock gets none, and a connector,
+which borrows nothing, gets none either. A connector that is a lending version takes the ingress rule as any lending
+version does. The MCP server's policy is unchanged: its own airlock pod alone. The lending's secret is a Secret of the
+namespace, `lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending secrets.
 
 What answers on 8082 is the lending entry ([The lending entry's path](#the-lending-entrys-path)): the lending airlock's
 pod serves the tools lent to the borrowing airlock there, and the borrowing airlock's pod calls them ([A borrowed
@@ -1243,10 +1247,10 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   ([A gateway pod](configuration.md#a-gateway-pod)), which counts toward the pod's ephemeral-storage limit.
 - **A connector's pod reaches the egress proxy only for what it needs, and then reaches every proxied domain.** Its
   NetworkPolicy has the proxy's rule when its tool server's host, the identity provider's (issuer or JWK set) or the
-  trace collector's is proxied. The proxy has one domain list for every pod it admits, so a connector whose tool server's
-  host is itself proxied reaches, through that list, every proxied domain, the model hosts included, though its own
-  NetworkPolicy names no model. Map a tool server's host in `platform.egress.hosts` instead: a tool server is one of the
-  organisation's own servers, inside its network ([Documents](documents.md#an-airlocks-tool-servers)).
+  trace collector's is proxied. The proxy has one domain list for every pod it admits, so a connector whose tool
+  server's host is itself proxied reaches, through that list, every proxied domain, the model hosts included, though its
+  own NetworkPolicy names no model. Map a tool server's host in `platform.egress.hosts` instead: a tool server is one of
+  the organisation's own servers, inside its network ([Documents](documents.md#an-airlocks-tool-servers)).
 - **A version may change kind.** A version without code may become a gateway through its form, and back; the old
   endpoint's callers then get 404. Every line carries the revision, so the trail stays unambiguous. A version with
   code cannot become a gateway.

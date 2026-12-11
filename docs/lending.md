@@ -24,12 +24,13 @@ a team writes, what it sees and what happens when a lending changes.
 - **The lending team decides,** per borrowing airlock and per tool. Nothing is lent by default.
 - **Java and Python airlocks lend and borrow alike,** in every pairing.
 - **A connector lends as a chat version does.** The lending version may be a connector of the airlock, a version that
-  offers the tools of an outside tool server ([Documents](documents.md#a-connectors-document)): it is named in `lending.version`,
-  its tools are the ones it lists, and a borrower lists them as `<airlock>/<tool>` as any lent tool. The borrowing
-  pod's `borrowed.json` names each lending version's `kind`, `airlock` for a chat version or `connector` for a
-  connector, written by the controller from the lending version's document ([Configuration,
+  offers the tools of an outside tool server ([Documents](documents.md#a-connectors-document)): it is named in
+  `lending.version`, its tools are the ones it lists, and a borrower lists them as `<airlock>/<tool>` as any lent tool.
+  The borrowing pod's `borrowed.json` names each lending version's `kind`, `airlock` for a chat version or `connector`
+  for a connector, written by the controller from the lending version's document ([Configuration,
   Lending](configuration.md#lending)). A connector borrows nothing. **A connector's pod starts and lends nothing yet,
-  answering 404 to every request on its lending port**, so a borrower's call to a lent connector's tool is told `not_lent`, as for any 404 ([Security, A borrowed
+  answering 404 to every request on its lending port**, the borrowing pod's list included, so each tool of a lent
+  connector is told `not_lent` before any call is made, as for any list answered 404 ([Security, A borrowed
   call](security.md#a-borrowed-call)), until a later release builds its lending entry.
 
 ## Lend a tool
@@ -80,10 +81,7 @@ version and lend it:
 | `lending.to[<i>].tools <t> is not a tool of version <v>` | the version does not list the tool; a deploy prefixes `Airlock <id>: `, as in `Airlock hr-contracts: lending.to[0].tools read_payroll is not a tool of version v2` |
 
 Only a block with at least one entry is held to the versions: a block with none is saved as it is. A stopped or Invalid
-built version is a chat version and no draft, so it may be named: it lends nothing while it runs nothing. A connector
-whose pod is held back, for want of the Secret its tool server names, is the lending version all the same: each borrower keeps
-its entry and its egress rule toward a pod that does not run, and calls fail as a lender that does not answer until the
-Secret exists ([Documents](documents.md#a-connectors-document)).
+built version is a chat version and no draft, so it may be named: it lends nothing while it runs nothing.
 
 A save of the lending version that drops a lent tool is refused too, by the version's form and by a deploy:
 
@@ -309,3 +307,8 @@ pipeline, the controller makes the checks of the version when it renders it, put
 `status.problems` and leaves the tool out ([Documents](documents.md#what-a-version-may-not-borrow)). There are the
 documents, the pods' lines on stdout and the metrics ([Observability](observability.md#metrics)), and no record, no
 Lending section and no counts.
+
+Only on such an install does the controller hold a connector back for want of the Secret its tool server names. A
+connector held back so is the lending version all the same: each borrower keeps its entry and its egress rule toward a
+pod that does not run, and its tools are told `lender_unreachable`, as a lender's that does not answer, until the
+Secret exists ([Documents](documents.md#a-connectors-document)).

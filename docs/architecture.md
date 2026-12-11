@@ -56,7 +56,7 @@ start for a gateway. The same holds for a connector, which the Python loader tak
   reconciler each. For a valid `AirlockVersion` it renders the airlock pod and, when the version has code and lists a
   tool of its own, its MCP server; the documents' ConfigMap; the code token Secret, the audit token Secret and the
   lending Secret; the Services,
-  the Ingress rule for the version's path and one NetworkPolicy per pod.
+  the Ingress rule for the version's path (none for a connector) and one NetworkPolicy per pod.
 - **A gateway's pod** is the one pod of a version with a `gateway` block, on the Java airlock's image: no MCP server, no
   code, no data source and no conversation. The controller gives it the catalogue entries its block names and no other
   model's credentials, a NetworkPolicy that reaches those models' hosts, an Ingress rule for the version's path (whose
@@ -65,6 +65,13 @@ start for a gateway. The same holds for a connector, which the Python loader tak
   `platform.gateway.auditBufferBytes`. It needs the backend: it seals each request and answer with the person's key and
   hands the two lines to the ingest ([A gateway pod](configuration.md#a-gateway-pod), [Audit, Gateway
   lines](audit.md#gateway-lines)).
+- **A connector's pod** is the one pod of a version with a `connector` block, on the Java airlock's image: no MCP
+  server, no code, no model, no data source and no conversation. The controller gives it its one tool server and,
+  by reference to the Secret that holds it, that server's client secret; a Service on the lending port alone, no
+  Ingress rule, and a NetworkPolicy that reaches kube-dns, that server's host, the identity provider, the trace
+  collector, the backend's ingest port when the install has one, and the egress proxy only when the host of its tool
+  server, of the identity provider or of the collector is proxied. It starts and lends nothing yet, answering 404 to
+  every request on its lending port ([A connector pod](configuration.md#a-connector-pod)).
 - **The pod pair** runs under the restricted Pod Security Standard.
   The airlock pod reaches
   its own MCP server, the hosts of its LLMs and data sources, the identity provider, the backend's ingest port and

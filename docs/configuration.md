@@ -207,29 +207,29 @@ HTTP, stateless, JSON responses) to its own airlock pod alone; a request without
 
 ### Lending
 
-Every chat version and every connector has one Secret, `s-a-v-lending`, owned by the version, which its pods (both of a chat version's, a connector's one) mount at
-`/var/run/aisolate/lending` (`AISOLATE_LENDING_DIR`) as a volume, never with `subPath`, which the kubelet does not
-refresh. The Secret, the volume, the variable and the airlock pod's port `lending` are in the pod template from the
-version's first render, lending or not, so a lending changes the Secret's contents and nothing of the template. The
-Secret holds two files, always both:
+Every chat version and every connector has one Secret, `s-a-v-lending`, owned by the version, which its pods (both of a
+chat version's, a connector's one) mount at `/var/run/aisolate/lending` (`AISOLATE_LENDING_DIR`) as a volume, never with
+`subPath`, which the kubelet does not refresh. The Secret, the volume, the variable and the airlock pod's port `lending`
+are in the pod template from the version's first render, lending or not, so a lending changes the Secret's contents and
+nothing of the template. The Secret holds two files, always both:
 
 | File | Read by | Holds |
 |---|---|---|
 | `lent.json` | both pods | What this version lends: `{"to": [{"space", "airlock", "tools", "secretSha256"}]}`, one entry per borrowing airlock, by airlock id: its space, its id, the tools lent to it and the lowercase hex SHA-256 of the lending's secret. Empty unless the version is its airlock's lending version |
 | `borrowed.json` | the airlock pod alone | What this version's airlock borrows: `{"from": [{"space", "airlock", "version", "kind", "url", "secret", "tools"}]}`, one entry per lending to the airlock, by lending airlock id: the lending airlock's space and id, the label of its lending version, its `kind` (`airlock` for a chat version, `connector` for a connector, the controller's word, written from the lending version's document), `url` (`http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`, the lending version's airlock pod), the secret and `tools`, those this version lists and may borrow |
 
-The MCP server (a connector has none) mounts `lent.json` alone, so it holds hashes and no secret. Every chat version of a borrowing airlock
-holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
+The MCP server (a connector has none) mounts `lent.json` alone, so it holds hashes and no secret. Every chat version of
+a borrowing airlock holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
 
 **The lending entry.** The airlock pod serves the lending port, 8082, whenever the controller names a lending directory,
-which it does for every chat version and every connector, and for no gateway. The Java airlock's property is `aisolate.lending.dir` (the
-variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port `aisolate.lending.port`, 8082; the
-Python airlock reads the variable and serves the port as a third server of its own. On it `POST /lending/mcp` is the
-lending entry, which a borrowing airlock's pod asks for the tools this version lends it ([Security, The lending entry's
-path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and the airlock pod of a borrowing airlock calls it
-([The borrowing side](#the-borrowing-side)). A
-request that is not a proven request to `/lending/mcp` is a 404, as is the lending path on the chat port; a chat version
-that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
+which it does for every chat version and every connector, and for no gateway. The Java airlock's property is
+`aisolate.lending.dir` (the variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port
+`aisolate.lending.port`, 8082; the Python airlock reads the variable and serves the port as a third server of its own.
+On it `POST /lending/mcp` is the lending entry, which a borrowing airlock's pod asks for the tools this version lends it
+([Security, The lending entry's path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and
+the airlock pod of a borrowing airlock calls it ([The borrowing side](#the-borrowing-side)). A request that is not a
+proven request to `/lending/mcp` is a 404, as is the lending path on the chat port; a chat version that is not its
+airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
 covers](security.md#the-lending-entrys-path)).
 
 Both pods read `lent.json` at each request, and nothing is cached between two: the airlock pod for each request at the
@@ -267,12 +267,13 @@ holds at the next exchange, and the kubelet's refresh of the Secret (about 90 se
 lists no borrowed tool never reads the file. The file is read whole or not at all: it is the controller's, or the pod
 borrows nothing. Among what the reader checks, each entry's `url` must equal, exactly, the address its own `space`,
 `airlock` and `version` give, `http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`. A file that names any other
-address lends nothing, so the person's token goes to the lending pod's address alone, and so does a file in which an entry has no `kind`, or holds another word than `airlock` or `connector`: the reader takes it for none. An absent or unreadable file
-lends nothing, and each tool the version borrows is then told to the person as `not_lent`. The exchange lists each
-lending airlock once, all at once, for 3 seconds at most (or the exchange's time left, when that is less), and each
-borrowed call waits 20 seconds at most (or the time left): the same limit as a call to the version's own tool server.
-Neither is a setting; there is no retry. The pod sends the lending's secret in `AIsolate-Lending` to that address and
-to no other, and writes it in no log line, span, exception message, metric or audit line. The chart renders
+address lends nothing, so the person's token goes to the lending pod's address alone. A file in which an entry has no
+`kind`, or holds another word than `airlock` or `connector`, lends nothing too: the reader takes it for none. An absent
+or unreadable file lends nothing, and each tool the version borrows is then told to the person as `not_lent`. The
+exchange lists each lending airlock once, all at once, for 3 seconds at most (or the exchange's time left, when that is
+less), and each borrowed call waits 20 seconds at most (or the time left): the same limit as a call to the version's own
+tool server. Neither is a setting; there is no retry. The pod sends the lending's secret in `AIsolate-Lending` to that
+address and to no other, and writes it in no log line, span, exception message, metric or audit line. The chart renders
 nothing more for this: the egress rule and the mount are the controller's ([Lending between
 airlocks](security.md#lending-between-airlocks)). What the exchange does with the answers: [Security, A borrowed
 call](security.md#a-borrowed-call).
@@ -313,14 +314,34 @@ takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEW
 
 A version with a `connector` block ([Documents](documents.md#a-connectors-document)) runs on the Java airlock's image
 (`aisolate/airlock`), as one pod and no MCP server, and the controller renders it from the same documents with these
-differences. A Python pod refuses to start for a connector, as for a gateway: the Python airlock stops with `AISOLATE_VERSION
-names a connector, which runs on the Java airlock's image`.
+differences. A Python pod refuses to start for a connector, as for a gateway: the Python airlock stops with
+`AISOLATE_VERSION names a connector, which runs on the Java airlock's image`.
 
 - **Its tool server.** The pod is given the one tool server its block names, and no model, no data source and no
-  conversation: no `AISOLATE_LLM*`, no `AISOLATE_DATASOURCE_<i>_*` and no `AISOLATE_CONVERSATIONS_URL`. Its documents are
-  served the `Airlock` with that one tool server and without its `lending` block ([Documents](documents.md#names-ids-and-revision)).
-- **Six variables.** Not `AISOLATE_TOOL_SERVER_*`, which names the version's own MCP server. The controller renders
-  them and the pod does not read them yet: each says what the pod will do with it.
+  conversation: no `AISOLATE_LLM*`, no `AISOLATE_DATASOURCE_<i>_*` and no `AISOLATE_CONVERSATIONS_URL`. Its documents
+  are served the `Airlock` with that one tool server and without its `lending` block
+  ([Documents](documents.md#names-ids-and-revision)).
+- **Six variables,** in the table below. Not `AISOLATE_TOOL_SERVER_*`, which names the version's own MCP server. The
+  controller renders them and the pod does not read them yet. Besides them the pod has the person's call limit,
+  `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS`, as every pod that serves the lending entry has.
+- **Lending, as any lending version, and nothing borrowed.** The pod has the lending files, with a `lent.json` that
+  lists what the version lends when it is its airlock's lending version, and a `borrowed.json` that lists nothing: a
+  connector borrows nothing, so its pod holds no lending's secret and reaches no lending pod.
+- **The Service names the lending port, 8082, alone.** No person asks a connector, so no Ingress routes to it and its
+  NetworkPolicy has no rule for the ingress controller. The pod's container still declares port 8080, where its process
+  listens and which nothing reaches.
+- **Its policy.** It admits the scrapers on the management port, as every pod does, and, when it is its airlock's
+  lending version, the airlock pods of each airlock its airlock lends to, on the lending port. It reaches kube-dns, the
+  tool server's host, the trace collector's, the backend's ingest port (when the install has one) and the identity
+  provider, and nothing else: no model, no data source, no MCP server and no lending pod. It has the egress proxy's rule
+  only when the tool server's host, the identity provider's (its issuer or its JWK set) or the trace collector's is
+  proxied: a rule for any other reason would give it every proxied domain, the model hosts among them ([Security,
+  Residual risks](security.md#residual-risks)).
+- **It starts and lends nothing yet, answering 404 to every request on its lending port**, a proven borrower's included.
+- **A Secret changed in place reaches the pod at its next restart,** since `secretKeyRef` is read when the pod starts.
+  Naming another Secret in the tool server's `secretRef` restarts the pod at once.
+
+The six variables, each with what it holds:
 
 | Variable | Meaning |
 |---|---|
@@ -331,43 +352,26 @@ names a connector, which runs on the Java airlock's image`.
 | `AISOLATE_CONNECTOR_CLIENT_SECRET` | The client's secret, by reference alone: a `secretKeyRef` to the Secret `secretRef` names, key `clientSecret`, not optional. No document, ConfigMap or other pod's environment holds it, and a pod without the Secret does not start |
 | `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` | The largest answer the pod will take from the server, in bytes (the pod does not read it yet): the chart's `platform.connectors.maxAnswerBytes`, `262144` by default, at least 1, or the controller does not start |
 
-  Besides them the pod has the person's call limit, `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS`, as every
-  pod that serves the lending entry has.
-- **Lending, as any lending version, and nothing borrowed.** The pod has the lending files, with a `lent.json` that lists
-  what the version lends when it is its airlock's lending version, and a `borrowed.json` that lists nothing: a connector borrows nothing, so its pod holds no
-  lending's secret and reaches no lending pod.
-- **The Service names the lending port, 8082, alone.** No person asks a connector, so no Ingress routes to it and its
-  NetworkPolicy has no rule for the ingress controller. The pod's container still declares port 8080, where its process
-  listens and which nothing reaches.
-- **Its policy.** It admits the scrapers on the management port, as every pod does, and the airlock pods of each airlock
-  its airlock lends to, on the lending port. It reaches kube-dns, the tool server's host, the trace collector's, the
-  backend's ingest port (when the install has one) and the identity provider, and nothing else: no model, no data source,
-  no MCP server and no lending pod. It has the egress proxy's rule only when the tool server's host, the identity provider's
-  (its issuer or its JWK set) or the trace collector's is proxied: a rule for any other reason would give it every
-  proxied domain, the model hosts among them ([Security, Residual risks](security.md#residual-risks)).
-- **It starts and lends nothing yet, answering 404 to every request on its lending port**, a proven borrower's included.
-- **A Secret changed in place reaches the pod at its next restart,** since `secretKeyRef` is read when the pod starts.
-  Naming another Secret in the tool server's `secretRef` restarts the pod at once.
-
 A connector needs no backend. On an install without one, the controller holds the version back as `Invalid` while the
-Secret its tool server names is absent or holds no `clientSecret`, and looks again every 30 seconds ([What the controller
-checks](release.md#what-the-controller-checks)).
+Secret its tool server names is absent or holds no `clientSecret`, and looks again every 30 seconds ([What the
+controller checks](release.md#what-the-controller-checks)).
 
 ### Network and egress
 
 - **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are rendered
-  on the airlock pods of every chat version and every connector, since each serves the lending entry, which shares the person's limit with
-  the door, and making or withdrawing a lending restarts no pod; a gateway's pods get neither and are untouched. Those
-  pods (`Recreate`) restart when `platform.tools.callsPerMinute` or the replica count changes. A version whose airlock
-  names no `toolCallers` still serves no door (404): the door is decided by `toolCallers` in its documents, not by the
-  variables. The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP
-  server's NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
-  NetworkPolicy.
+  on the airlock pods of every chat version and every connector, since each serves the lending entry, which shares the
+  person's limit with the door, and making or withdrawing a lending restarts no pod; a gateway's pods get neither and
+  are untouched. Those pods (`Recreate`) restart when `platform.tools.callsPerMinute` or the replica count changes. A
+  version whose airlock names no `toolCallers` still serves no door (404): the door is decided by `toolCallers` in its
+  documents, not by the variables. The door's endpoint is under the path the version's Ingress already routes to its
+  airlock pod, and the MCP server's NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door
+  changes no Ingress and no NetworkPolicy.
 - **Lending.** A lending adds an ingress rule to the NetworkPolicy of the lending version's airlock
   pod, from the airlock pods of the borrowing airlock (every version of it, selected by its airlock's id), and an
   egress rule to that of each chat version of the borrowing airlock, to the lending version's airlock pod alone, not
-  its MCP server and not another version, both on 8082 alone. A gateway of the borrowing airlock gets no egress rule, and a connector, which borrows nothing, gets none either.
-  The MCP server's NetworkPolicy does not change, and no Ingress routes to 8082.
+  its MCP server and not another version, both on 8082 alone. A gateway of the borrowing airlock gets no egress rule,
+  and a connector, which borrows nothing, gets none either. The MCP server's NetworkPolicy does not change, and no
+  Ingress routes to 8082.
 - With the proxy, the Java pods get
   `JDK_JAVA_OPTIONS` (`-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=…`); the Python pods get
   `HTTPS_PROXY=http://egress:3128` and the same exceptions as `NO_PROXY`. The exceptions are the admin's mapped hosts,
@@ -390,9 +394,9 @@ ingest as `AISOLATE_AUDIT_TEXT`; any other value stops the controller at start; 
 airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
 `gateway.maxRequestBytes`, `gateway.maxAnswerBytes` and `gateway.auditBufferBytes`, the chart's `platform.gateway` ([A
 gateway pod](#a-gateway-pod));
-`connectors.maxAnswerBytes`, the chart's `platform.connectors.maxAnswerBytes` (default 262144, at least 1, or the controller
-does not start): the largest answer a connector's pod will take from its tool server (the pod does not read it yet), rendered as
-`AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` ([A connector pod](#a-connector-pod));
+`connectors.maxAnswerBytes`, the chart's `platform.connectors.maxAnswerBytes` (default 262144, at least 1, or the
+controller does not start): the largest answer a connector's pod will take from its tool server (the pod does not read
+it yet), rendered as `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` ([A connector pod](#a-connector-pod));
 `conversations.url`, the backend's conversation endpoints the airlock pods keep conversations at
 (`http://backend.<namespace>.svc:8085/v1/conversations`, empty without the AIsolate UI; the pods are given none
 either when the audit ingest is off, since the ingest token that authorises their calls comes with it);
