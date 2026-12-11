@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 
 import java.util.List;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -9,7 +10,9 @@ import tools.jackson.databind.json.JsonMapper;
  * A connector's result, as the asking pod reads a lender of kind connector (design 5.6, 6.2): only
  * in the one form a connector writes rows, or not at all. In that form nothing in it is one of
  * AIsolate's marks: no row holds self, and no labels, rule, query or passages are there. Whose
- * result it is comes from borrowed.json (Lender), never from here.
+ * result it is comes from borrowed.json (Lender), never from here. A member given twice, in any
+ * object at any depth, makes it unreadable: a connector never writes one, and two readers need not
+ * take one alike.
  *
  * <p>Logs nothing and throws nothing: everything it reads is a lender's text, and a parser's
  * message quotes it.
@@ -27,9 +30,11 @@ record OutsideRows(ToolEvidence evidence, boolean more) {
 
   /**
    * Jackson's own limits, which refuse a text nested past 500 levels, as the evidence reader's and
-   * the Python reader's do.
+   * the Python reader's do; and a member given twice refused at any depth, before the evidence
+   * reader, which binds each copy in turn, ever sees it.
    */
-  private static final JsonMapper TREE = JsonMapper.builder().build();
+  private static final JsonMapper TREE =
+      JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
   /** The rows of the text when it is a connector's; else null. */
   static OutsideRows read(String json) {

@@ -1992,13 +1992,12 @@ The form, member by member:
   `nested-too-deep` nests a member `note` 600 arrays deep, which Jackson's default limit refuses in Java and the Python
   reader's own limit refuses past 500 levels. A number of more than 1,000 digits is refused too, by Jackson's own limit
   and the Python reader's (`a-number-of-1001-digits-in-a-row`). A number outside the rows is never read as a value,
-  whatever its exponent (`an-exponent-past-every-decimal-outside-the-rows`), while a decimal in a row, nested or one a
-  member given twice replaces, is read as Jackson 3.3 reads a `BigDecimal`, with FastDoubleParser (measured), so the
-  Python reader keeps each decimal as its source text until then: the exponent's digits added up until the sum reaches
-  2^31 − 1 and any after dropped, then the fraction's digits taken off, and a result not above −2^31 or past 2^31 − 1
-  refuses the whole result (`an-exponent-…-scale-…`, `a-negative-exponent-…`, `a-fraction-…`, `digits-before-the-dot-…`,
+  whatever its exponent (`an-exponent-past-every-decimal-outside-the-rows`), while a decimal in a row, nested ones
+  included, is read as Jackson 3.3 reads a `BigDecimal`, with FastDoubleParser (measured), so the Python reader keeps
+  each decimal as its source text until then: the exponent's digits added up until the sum reaches 2^31 − 1 and any
+  after dropped, then the fraction's digits taken off, and a result not above −2^31 or past 2^31 − 1 refuses the whole
+  result (`an-exponent-…-scale-…`, `a-negative-exponent-…`, `a-fraction-…`, `digits-before-the-dot-…`,
   `zero-past-the-largest-scale-in-a-row`, `a-long-decimal-…`, `a-decimal-of-251-digits-…`,
-  `a-row-member-twice-the-first-past-the-largest-scale`, `rows-twice-the-first-past-the-largest-scale`,
   `an-exponent-past-every-decimal-in-a-row`), so that `1e21474836470` reads as `1E+2147483647`
   (`an-exponent-whose-last-digit-is-dropped-…`).
 - `entity` and `data_source`: strings.
@@ -2016,11 +2015,11 @@ The form, member by member:
 
 Other members are ignored, as a newer result's are (`members-it-does-not-know`): an `outside`, a `kind` or a `note` in
 the result is never read as a kind or a mark, since the lender's kind comes from `borrowed.json` alone. A member given
-twice counts by its last value, as both readers take it: `rows` twice reads when the last copy is in the form
-(`rows-twice-self-in-the-first`) and not when it holds `self` (`rows-twice-self-in-the-last`). Anything else
-is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for two passages,
-unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's message quotes
-the text, and the text holds rows.
+twice, in any object, makes the result unreadable, in both readers (`rows-twice-self-in-the-first`,
+`rows-twice-self-in-the-last`, `a-member-twice-in-a-row`, `a-member-twice-in-a-nested-value`, `row-count-twice`).
+Anything else is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for
+two passages, unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's
+message quotes the text, and the text holds rows.
 
 The base text, the case `a-connectors-rows`, is `ConnectorResults`' own text for two records of `search_minutes` from
 the tool server `archive`, `78000.00` as written; every other case is the base, or for
