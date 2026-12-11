@@ -288,7 +288,7 @@ spec:
     - id: archive
       url: https://archive.internal.example/mcp
       audience: archive-api          # the audience the server's tokens name
-      clientId: aisolate             # optional; left out, the pod takes AIsolate's own audience
+      clientId: aisolate             # optional; left out, AIsolate's own audience will be taken
       secretRef: records-archive-ts-archive-k3x9pa
 ```
 
@@ -298,7 +298,7 @@ spec:
 | `spec.toolServers[].url` | Required: the server's address. `https`, or `http` for a service inside the cluster alone, a host that ends in `.svc` or `.cluster.local`. It holds no user, no query and no fragment, and the host is one the admin mapped ([Map the hosts](release.md#map-the-hosts)) |
 | `spec.toolServers[].audience` | Required: the audience the server's tokens name |
 | `spec.toolServers[].clientId` | Optional: the tool server's client, a client id without spaces. Left out, it is AIsolate's own. A `clientId` that is written and blank is refused |
-| `spec.toolServers[].secretRef` | The name of the Secret that holds that client's secret, under the key `clientSecret`. The loader does not require it: the AIsolate UI sets it when it saves the airlock, and the controller requires it for the tool server a connector names |
+| `spec.toolServers[].secretRef` | The name of the Secret that holds that client's secret, under the key `clientSecret`. The loader does not require it, and the controller requires it for the tool server a connector names. For now it is written in the document; the backend and the AIsolate UI will set it, and write the Secret, in a later release |
 
 The address rule is the same in both runtimes, to the character. First, a `url` that holds `@`, `?` or `#` is refused
 as holding a user, a query or a fragment. Then it must match, whole,
@@ -369,8 +369,8 @@ Nothing forbids a chat version beside a connector in one airlock.
 lists are checked and rendered, and a lending that names it holds, but nothing reaches the tool server through it until
 a later release builds its lending entry.
 
-A deploy refuses a connector, as it refuses a gateway: a connector takes no code, so it is created in the AIsolate UI or
-through the API, or written as a document in an install without a backend. `aisolate deploy` with `spec.connector` in
+A deploy refuses a connector, as it refuses a gateway: a connector takes no code, so for now it is written as a
+document in an install without a backend; the AIsolate UI and the API will create one in a later release. `aisolate deploy` with `spec.connector` in
 the project's version is refused (`aisolate.yaml: AirlockVersion <name>: spec.connector: a connector takes no code;
 create it in the AIsolate UI or through the API`).
 
@@ -384,8 +384,8 @@ Secret the tool server names is absent or holds no non-empty `clientSecret`
 version held back for that Secret is still its airlock's lending version: each borrower keeps its entry and its egress
 rule toward a pod that does not run, and the borrower's calls fail as a lender that does not answer
 (`lender_unreachable`) until the Secret exists. The controller looks again every 30 seconds, so a pipeline that applies
-the Secret after the version is seen without anything else changing. An install with a backend is not checked: the
-backend writes the Secret when it saves the tool server.
+the Secret after the version is seen without anything else changing. On an install with a backend the Secret is not checked today, and a pod whose Secret is absent waits unstarted
+and tells nobody why; the backend will write the Secret in a later release.
 
 ## An airlock's lending
 

@@ -115,8 +115,8 @@ even while another is broken. The problems:
   The version is `Invalid`, nothing of it runs, and the controller looks again every 30 seconds, so a pipeline that applies
   the Secret after the version is seen without anything else changing. The version stays its airlock's lending version: each
   borrower keeps its entry and its egress rule toward a pod that does not run, and the borrower's calls fail as a lender
-  that does not answer (`lender_unreachable`) until the Secret exists. An install with a backend is not checked, since the
-  backend writes the Secret when it saves the tool server;
+  that does not answer (`lender_unreachable`) until the Secret exists. On an install with a backend the Secret is not checked today, and a pod whose Secret is absent waits unstarted and
+  tells nobody why; the backend will write the Secret in a later release;
 - a host, of an LLM URL or of a data source URL a version, its airlock or its space defines, neither mapped in
   `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status
   instead, and that entry is left out of every version's catalog, so one global typo stops no space; a version

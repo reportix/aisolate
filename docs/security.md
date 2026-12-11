@@ -485,8 +485,8 @@ Through the API a developer can replace a credential,
 never read it. A Java deploy is the exception (see the residual risks): its code runs in the backend, which
 holds the key.
 
-A tool server's client secret ([Documents](documents.md#an-airlocks-tool-servers)) is kept in a Secret the same way, by
-name: the airlock's `secretRef` names it, under the key `clientSecret`. No document holds the value. The Secret is given
+A tool server's client secret ([Documents](documents.md#an-airlocks-tool-servers)) is to be kept in a Secret by
+name (the backend does not write it yet: for now whoever applies the documents creates it, [Release](release.md#create-the-secrets)): the airlock's `secretRef` names it, under the key `clientSecret`. No document holds the value. The Secret is given
 to the one connector pod that names the tool server, by `secretKeyRef` in that pod's environment alone: no other pod's
 environment names it, and the controller never writes its value into a log, a status, an event or an exception's message.
 A Secret changed in place reaches the pod at its next restart, since `secretKeyRef` is read when the pod starts.

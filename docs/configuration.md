@@ -319,16 +319,17 @@ names a connector, which runs on the Java airlock's image`.
 - **Its tool server.** The pod is given the one tool server its block names, and no model, no data source and no
   conversation: no `AISOLATE_LLM*`, no `AISOLATE_DATASOURCE_<i>_*` and no `AISOLATE_CONVERSATIONS_URL`. Its documents are
   served the `Airlock` with that one tool server and without its `lending` block ([Documents](documents.md#names-ids-and-revision)).
-- **Six variables.** Not `AISOLATE_TOOL_SERVER_*`, which names the version's own MCP server.
+- **Six variables.** Not `AISOLATE_TOOL_SERVER_*`, which names the version's own MCP server. The controller renders
+  them and the pod does not read them yet: each says what the pod will do with it.
 
 | Variable | Meaning |
 |---|---|
 | `AISOLATE_CONNECTOR_TOOL_SERVER` | The tool server's id |
 | `AISOLATE_CONNECTOR_URL` | Its `url` |
 | `AISOLATE_CONNECTOR_AUDIENCE` | Its `audience` |
-| `AISOLATE_CONNECTOR_CLIENT_ID` | Its `clientId`, set only when the document writes one. Without it the pod takes its own audience, `spring.security.oauth2.resourceserver.jwt.audiences` (`aisolate`), the audience every token for AIsolate carries |
+| `AISOLATE_CONNECTOR_CLIENT_ID` | Its `clientId`, set only when the document writes one. Without it the pod will take its own audience, `spring.security.oauth2.resourceserver.jwt.audiences` (`aisolate`), the audience every token for AIsolate carries. The controller renders it; the pod does not read it yet |
 | `AISOLATE_CONNECTOR_CLIENT_SECRET` | The client's secret, by reference alone: a `secretKeyRef` to the Secret `secretRef` names, key `clientSecret`, not optional. No document, ConfigMap or other pod's environment holds it, and a pod without the Secret does not start |
-| `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` | The largest answer the pod takes from the server, in bytes: the chart's `platform.connectors.maxAnswerBytes`, `262144` by default, at least 1, or the controller does not start |
+| `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` | The largest answer the pod will take from the server, in bytes (the pod does not read it yet): the chart's `platform.connectors.maxAnswerBytes`, `262144` by default, at least 1, or the controller does not start |
 
   Besides them the pod has the person's call limit, `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS`, as every
   pod that serves the lending entry has.
@@ -390,7 +391,7 @@ airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty withou
 `gateway.maxRequestBytes`, `gateway.maxAnswerBytes` and `gateway.auditBufferBytes`, the chart's `platform.gateway` ([A
 gateway pod](#a-gateway-pod));
 `connectors.maxAnswerBytes`, the chart's `platform.connectors.maxAnswerBytes` (default 262144, at least 1, or the controller
-does not start): the largest answer a connector's pod takes from its tool server, rendered as
+does not start): the largest answer a connector's pod will take from its tool server (the pod does not read it yet), rendered as
 `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` ([A connector pod](#a-connector-pod));
 `conversations.url`, the backend's conversation endpoints the airlock pods keep conversations at
 (`http://backend.<namespace>.svc:8085/v1/conversations`, empty without the AIsolate UI; the pods are given none
