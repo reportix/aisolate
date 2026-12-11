@@ -1,15 +1,15 @@
-package com.reportix.aisolate.airlock.infrastructure.gateway;
+package com.reportix.aisolate.airlock.infrastructure.http;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * Stops a model's stream that went silent or ran out of time: {@code stop} runs once, after {@code
- * idle} without a {@link #touch}, or at the deadline, whichever comes first. A stream's reader
- * blocks on its next line, which no timeout of the HTTP client bounds once the headers came; the
- * stop closes what it reads from, so the reader fails, and {@link #fired} tells it why. A virtual
- * thread waits for the moment, until {@link #close}.
+ * Stops a stream that went silent or ran out of time, a model's at the gateway: {@code stop} runs
+ * once, after {@code idle} without a {@link #touch}, or at the deadline, whichever comes first. A
+ * stream's reader blocks on its next line, which no timeout of the HTTP client bounds once the
+ * headers came; the stop closes what it reads from, so the reader fails, and {@link #fired} tells
+ * it why. A virtual thread waits for the moment, until {@link #close}.
  */
 public final class Watchdog implements AutoCloseable {
 
@@ -25,8 +25,8 @@ public final class Watchdog implements AutoCloseable {
   private volatile boolean closed;
 
   /**
-   * @param idle the model read timeout: how long the stream may stay silent
-   * @param deadline when the exchange's maximum duration runs out
+   * @param idle how long the stream may stay silent: the gateway's model read timeout
+   * @param deadline when the stream must have ended: the gateway's exchange's maximum duration
    * @param stop closes the stream; it may run while the stream is being read
    */
   public Watchdog(Duration idle, Instant deadline, Runnable stop) {
