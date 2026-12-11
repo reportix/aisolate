@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
  * The exchange a connector's pod asks of the identity provider (RFC 8693, Keycloak's standard token
@@ -232,6 +233,20 @@ class KeycloakExchangeTest {
     // Assert: every case above holds for the identity provider the product ships, so a newer one
     // in the Dockerfile is proven here before it is shipped
     assertThat(running).isEqualTo(from);
+  }
+
+  @Test
+  void givenTheComposeStack_whenItStartsKeycloak_thenItRunsTheImageTheseTestsProve() {
+    // Arrange
+    JsonNode compose =
+        YAMLMapper.builder().build().readTree(Keycloak.DOCKER.resolve("compose.yaml").toFile());
+
+    // Act
+    String local = compose.path("services").path("keycloak").path("image").asString();
+
+    // Assert: the laptop's identity provider is the one the exchange is proven on, so a bump of
+    // the Dockerfile that leaves compose behind fails here
+    assertThat(local).isEqualTo(Keycloak.IMAGE);
   }
 
   /**
