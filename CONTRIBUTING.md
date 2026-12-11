@@ -13,8 +13,10 @@ AIsolate's own PostgreSQL, and Keycloak (login themes under `docker/keycloak/the
 `aisolate` (`docker/keycloak/realm-aisolate.json`), AIsolate's own, where the operators sign in to the UI and the CLI
 (`andrew` and `nora` admins, `auditor`, `approver` who decides requests to read a person's audit text,
 `auditor-approver` with both of those roles, `jasmine` a developer, `guest` with no role), and `acme` (`docker/keycloak/realm-acme.json`), the
-organisation's, whose application users ask the airlocks (`eric`, `leo`, `nora`, `ivy`, `jasmine`). The integration
-tests start the same images through Testcontainers.
+organisation's, whose application users ask the airlocks (`eric`, `leo`, `nora`, `ivy`, `jasmine`, `paul`). Its
+confidential client `aisolate` (secret `aisolate-exchange-secret`) is the connectors' exchange client: with the switch
+"Standard token exchange" on, it exchanges a person's token for one meant for the tool server `archive-api` alone. The
+integration tests start the same images through Testcontainers.
 
 ```bash
 docker compose -f docker/compose.yaml up -d
