@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -24,7 +27,9 @@ class DoorRequestTest {
         arguments("496 objects around a list", nested(496, "[1]"), 497),
         arguments("248 objects around a list around 248 objects", nestedAroundAList(248, 248), 497),
         arguments("1 object", nested(1, "1"), 1),
-        arguments("an object holding a list of objects", "{\"a\":[{\"a\":1}]}", 3));
+        arguments("an object holding a list of objects", "{\"a\":[{\"a\":1}]}", 3),
+        arguments("497 levels behind an object's first value", besideAScalar(497), 497),
+        arguments("497 levels behind a list's first item", behindAListsFirstItem(497), 497));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -43,7 +48,9 @@ class DoorRequestTest {
     return Stream.of(
         arguments("498 objects", nested(498, "1")),
         arguments("497 objects around a list", nested(497, "[1]")),
-        arguments("248 objects around a list around 249 objects", nestedAroundAList(248, 249)));
+        arguments("248 objects around a list around 249 objects", nestedAroundAList(248, 249)),
+        arguments("498 levels behind an object's first value", besideAScalar(498)),
+        arguments("498 levels behind a list's first item", behindAListsFirstItem(498)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -80,20 +87,40 @@ class DoorRequestTest {
     return nested(outer, "[" + nested(inner, "1") + "]");
   }
 
-  /** Levels of objects and lists, the outermost counted, as Jackson counts them. */
-  private static int levels(Object value) {
+  /**
+   * {@code levels} in all, the deep branch the object's second value, after a scalar: {@code
+   * {"b":1,"a":{"a":…}}}.
+   */
+  private static String besideAScalar(int levels) {
+    return "{\"b\":1,\"a\":" + nested(levels - 1, "1") + "}";
+  }
+
+  /**
+   * {@code levels} in all, the deep branch a list's second item, after a scalar: {@code
+   * {"a":[1,{"a":…}]}}.
+   */
+  private static String behindAListsFirstItem(int levels) {
+    return "{\"a\":[1," + nested(levels - 2, "1") + "]}";
+  }
+
+  /**
+   * Levels of objects and lists along the deepest branch, the outermost counted, as Jackson does.
+   */
+  private static int levels(Map<String, Object> arguments) {
     int deepest = 0;
-    Object at = value;
-    while (true) {
-      if (at instanceof Map<?, ?> object) {
-        deepest++;
-        at = object.isEmpty() ? null : object.values().iterator().next();
-      } else if (at instanceof List<?> list) {
-        deepest++;
-        at = list.isEmpty() ? null : list.getFirst();
-      } else {
-        return deepest;
+    Deque<Map.Entry<Collection<?>, Integer>> pending = new ArrayDeque<>();
+    pending.push(Map.entry(arguments.values(), 1));
+    while (!pending.isEmpty()) {
+      Map.Entry<Collection<?>, Integer> next = pending.pop();
+      deepest = Math.max(deepest, next.getValue());
+      for (Object child : next.getKey()) {
+        if (child instanceof Map<?, ?> object) {
+          pending.push(Map.entry(object.values(), next.getValue() + 1));
+        } else if (child instanceof List<?> list) {
+          pending.push(Map.entry(list, next.getValue() + 1));
+        }
       }
     }
+    return deepest;
   }
 }

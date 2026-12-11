@@ -69,10 +69,11 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>A connector lends too, its tool server's read-only tools: steps 1 to 6 are the same, the
  * handshake answered from a door with no tool, asking nobody; its list and its calls go to {@link
- * ConnectorEntry}, which runs the connector's checks in its own order (for a call, arguments its
- * line could not hold, refused as step 3 refuses a body, then the buffer and the person's key, the
+ * ConnectorEntry}, which runs the connector's checks in its own order (for a call, one whose line
+ * could not be written, refused as step 3 refuses a body, then the buffer and the person's key, the
  * person, the exchange, the tool server's list, the tool, the limit, the call), and whose answers
- * this controller writes as it writes its own.
+ * this controller writes as it writes its own. Arguments nested deeper than a call's line holds
+ * never reach it: step 3's reading refuses them ({@link DoorRequest#MAX_ARGUMENTS_DEPTH}).
  *
  * <p>The lending airlock's {@code callers} and {@code toolCallers} are never read: the borrowing
  * airlock stands where they would. The secret never reaches a log line, a span, an exception or the

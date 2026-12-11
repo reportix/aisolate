@@ -492,14 +492,14 @@ class ConnectorEntryIntegrationTest {
     HttpResponse<String> deeper = entry(eric, call("search_minutes", nested(DEEPEST + 2)));
 
     // Act
-    HttpResponse<String> deepest = entry(eric, call("search_minutes", nested(DEEPEST + 1)));
+    HttpResponse<String> tooDeep = entry(eric, call("search_minutes", nested(DEEPEST + 1)));
 
     // Assert: refused when the body is read, as every entry refuses a body that is no call, before
     // the probe of the line is reached; nothing is asked and no call goes out without its record
     assertThat(deeper.statusCode()).isEqualTo(400);
     assertThat(JSON.readTree(deeper.body()).path("error").path("code").asInt()).isEqualTo(-32700);
-    assertThat(deepest.statusCode()).isEqualTo(400);
-    assertThat(JSON.readTree(deepest.body()))
+    assertThat(tooDeep.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(tooDeep.body()))
         .isEqualTo(
             JSON.readTree(
                 "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,"

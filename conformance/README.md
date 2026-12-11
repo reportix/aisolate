@@ -1480,12 +1480,12 @@ given, sent instead of `POST`, a `GET`, a `DELETE` or an `OPTIONS` without a bod
 Numbers compare as decimals throughout. Each runner also checks that no model was asked, and that each relayed call
 carried the case's bearer, which the file cannot name. A case's values sit below the file's own levels, so a line 500
 levels deep is 506 levels deep in the file: the Java runner reads the file past Jackson's 500, and the Python runner
-compares values without recursion, which the interpreter's stack would not hold at that depth. The Java runner serves every case from one pod whose clock it
-moves a day between cases, so no window of the limit carries over, except a case with `listing` or `tools`: a version's
-first listing happens once per pod, and its door's tools are added from it, so each such case gets a pod of its own.
-The Python runner gives every case a pod of its own, in-process: the ASGI callable with its lifespan entered, the real
-token check over a JWKS it serves, and the real MCP client (`ToolServer`) over a transport that plays the version's MCP
-server and records each call it receives.
+compares values without recursion, which the interpreter's stack would not hold at that depth. The Java runner serves
+every case from one pod whose clock it moves a day between cases, so no window of the limit carries over, except a case
+with `listing` or `tools`: a version's first listing happens once per pod, and its door's tools are added from it, so
+each such case gets a pod of its own. The Python runner gives every case a pod of its own, in-process: the ASGI callable
+with its lifespan entered, the real token check over a JWKS it serves, and the real MCP client (`ToolServer`) over a
+transport that plays the version's MCP server and records each call it receives.
 
 What is pinned:
 

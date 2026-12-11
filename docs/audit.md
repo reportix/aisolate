@@ -47,9 +47,9 @@ or kept in clear alike on a development install ([A development install](#a-deve
   the restrictions the MCP server applied, the statement's and the rows' hash, and its arguments sealed as an exchange's
   tool arguments are. The fields: [Security, Audit trail](security.md#audit-trail). A connector's pod writes a
   `tool_call` and a `refusal` for its outside tool server's calls ([A connector's lines](#a-connectors-lines)). No call
-  is relayed without its line: arguments nested deeper than the line holds them (497 levels, since a line nests at
-  most 500 and three of them are above the arguments) are refused when the door or the lending entry reads the
-  request ([API](api.md#the-door-to-an-airlocks-tools)).
+  is relayed with a line that could not be written: arguments nested deeper than the line holds them (497 levels,
+  since a line nests at most 500 and three of them are above the arguments) are refused when the door or the lending
+  entry reads the request ([API](api.md#the-door-to-an-airlocks-tools)).
 
 A line of the lending entry, a `tool_call` or a `refusal`, has one more field, `borrower`: `{"space", "airlock",
 "version"}`, the borrowing airlock the call came from, written right after `client`, before the sealed line's `text`.

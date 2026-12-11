@@ -266,13 +266,25 @@ def _nested(objects: int, innermost: str = "1") -> str:
     return '{"a":' * objects + innermost + "}" * objects
 
 
+def _beside_a_scalar(levels: int) -> str:
+    """``levels`` in all, the deep branch the object's second value, after a scalar: ``{"b":1,"a":{"a":…}}``."""
+    return '{"b":1,"a":' + _nested(levels - 1) + "}"
+
+
+def _behind_a_lists_first_item(levels: int) -> str:
+    """``levels`` in all, the deep branch a list's second item, after a scalar: ``{"a":[1,{"a":…}]}``."""
+    return '{"a":[1,' + _nested(levels - 2) + "]}"
+
+
 def _levels(value) -> int:
-    """Levels of objects and lists along the first value of each, the outermost counted, as Jackson counts them."""
-    levels = 0
-    while isinstance(value, (dict, list)):
-        levels += 1
-        value = next(iter(value.values() if isinstance(value, dict) else value), None)
-    return levels
+    """Levels of objects and lists along the deepest branch, the outermost counted, as Jackson counts them."""
+    deepest, pending = 0, [(value, 1)]
+    while pending:
+        node, level = pending.pop()
+        if isinstance(node, (dict, list)):
+            deepest = max(deepest, level)
+            pending.extend((child, level + 1) for child in (node.values() if isinstance(node, dict) else node))
+    return deepest
 
 
 @pytest.mark.parametrize(("arguments", "levels"), [
@@ -281,6 +293,8 @@ def _levels(value) -> int:
     pytest.param(_nested(248, "[" + _nested(248) + "]"), 497, id="248 objects around a list around 248 objects"),
     pytest.param(_nested(1), 1, id="1 object"),
     pytest.param('{"a":[{"a":1}]}', 3, id="an object holding a list of objects"),
+    pytest.param(_beside_a_scalar(497), 497, id="497 levels behind an object's first value"),
+    pytest.param(_behind_a_lists_first_item(497), 497, id="497 levels behind a list's first item"),
 ])
 def test_given_arguments_at_most_as_deep_as_the_line_holds_when_read_then_the_call_is_read(arguments, levels):
     # Act
@@ -295,6 +309,8 @@ def test_given_arguments_at_most_as_deep_as_the_line_holds_when_read_then_the_ca
     pytest.param(_nested(498), id="498 objects"),
     pytest.param(_nested(497, "[1]"), id="497 objects around a list"),
     pytest.param(_nested(248, "[" + _nested(249) + "]"), id="248 objects around a list around 249 objects"),
+    pytest.param(_beside_a_scalar(498), id="498 levels behind an object's first value"),
+    pytest.param(_behind_a_lists_first_item(498), id="498 levels behind a list's first item"),
 ])
 def test_given_arguments_one_level_deeper_than_the_line_holds_when_read_then_malformed_400_invalid_params(arguments):
     # Act
