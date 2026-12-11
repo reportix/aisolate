@@ -54,8 +54,10 @@
 #       refuses the person's own token, which names aisolate) and --model-host does not; from the borrower's probe,
 #       the reverse: its model answers and the fake does not. Each closed path is open from the other probe, so a
 #       "does not" is a NetworkPolicy the cluster enforces, not a host that is down. Both probes are then deleted.
-#   12. The connector's log, every container of its pod, holds none of the person's tokens the run held, the client's
-#       secret or the lending's secret, nor any text of a JWT's form; nor does the fake's.
+#   12. The connector's log, every container of its pod, holds none of the person's tokens the run held, nor any of
+#       their signatures alone, the client's secret, its Basic credentials (the form it travels in to the identity
+#       provider: Base64 of the id and the secret, each form-encoded) or the lending's secret, nor any text of a JWT's
+#       form; nor does the fake's hold a token or a signature.
 #   13. The tool server's URL at --unmapped-url: Invalid with the host's sentence, its Deployment and Service gone
 #       within a minute of the patch. 14. The URL restored: Ready again.
 #   15. connector.toolServer at ledger: Invalid with "spec.connector.toolServer ledger is no tool server of this
@@ -95,8 +97,11 @@
 # admin's and the person's passwords are read from the keycloak Secret through kubectl and sent to Keycloak in a request
 # body alone; every token stays in this process. The lending's secret is read from the borrower's lending Secret
 # through kubectl; it and the person's token reach a probe pod as curl's header file, on kubectl exec's standard input.
-# None of them is printed: everything printed has them, every token the run held, and anything of a token's or a
-# lending secret's form, replaced (scripts/lending_e2e.py, scrub), and borrowed.json is never printed.
+# None of them is printed: everything printed has them, every token the run held and each token's signature alone,
+# the client's Basic credentials, and anything of a token's or a lending secret's form, replaced
+# (scripts/lending_e2e.py, scrub), and borrowed.json is never printed. Every request this process sends, to the
+# port-forward or to --users-token-url, goes direct, never through a proxy the shell names (http_proxy and its kin):
+# the passwords, the secret and the tokens travel in them.
 #
 # Before the first step, the run deletes what an earlier run of it left (--keep, or a run that stopped), and says so:
 # the objects carrying its label e2e.aisolate.dev/run: connector, and in --realm the clients aisolate and archive-api
@@ -248,6 +253,22 @@ class Stop(Exception):
     """A step failed, and its FAIL line and output are printed."""
 
 
+# The opener of every request this process sends: no proxy, whatever the environment names, since a proxy on
+# 127.0.0.1's path would receive the passwords, the client's secret and the tokens
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def basic_credentials(client: str, secret: str) -> str:
+    """client_secret_basic (RFC 6749 2.3.1): the id and the secret, each form-encoded, joined, then Base64. The form the
+    client's secret travels in to the token endpoint, so the one a log would show."""
+    return base64.b64encode(f"{quote_plus(client)}:{quote_plus(secret)}".encode()).decode()
+
+
+def signature(token: str) -> str:
+    """A JWT's signature, its third part: a log that cut a token's header and payload away would still hold it."""
+    return token.rsplit(".", 1)[-1]
+
+
 def audiences(claims: dict) -> list:
     aud = claims.get("aud")
     return [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
@@ -318,7 +339,7 @@ class Keycloak:
     def _send(method: str, url: str, data: bytes | None, headers: dict) -> tuple[int, Message, bytes]:
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with DIRECT.open(request, timeout=30) as response:
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as answer:
             return answer.code, answer.headers, answer.read()
@@ -340,8 +361,7 @@ class Keycloak:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         if basic:
-            pair = f"{quote_plus(basic[0])}:{quote_plus(basic[1])}".encode()
-            headers["Authorization"] = "Basic " + base64.b64encode(pair).decode()
+            headers["Authorization"] = "Basic " + basic_credentials(*basic)
         url = path if path.startswith(("http://", "https://")) else self.base + path
         status, answer_headers, answer = await asyncio.to_thread(self._send, method, url, data, headers)
         log(f"{method} {urlsplit(url).path} -> {status}")
@@ -357,7 +377,7 @@ class Keycloak:
             token = None
         if not isinstance(token, str) or not token:
             raise Failed(f"{what}: Keycloak answered 200 with no access_token")
-        HIDDEN.add(token)
+        HIDDEN.update(part for part in (token, signature(token)) if part)
         return token
 
     async def admin(self) -> str:
@@ -437,6 +457,7 @@ class Run:
     users_token_url: str = ""
     # Made or read by a step for the steps after it
     client_secret: str = ""
+    client_basic: str = ""
     lending_secret: str = ""
     person_sub: str = ""
     person_email: str = ""
@@ -816,7 +837,9 @@ class Run:
         kc, realm = self.keycloak, self.args.realm
         token = await kc.admin()
         self.client_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
-        HIDDEN.add(self.client_secret)
+        # The secret as it travels to the token endpoint, which a log of the pod's requests would show
+        self.client_basic = basic_credentials(CLIENT, self.client_secret)
+        HIDDEN.update((self.client_secret, self.client_basic))
         flows_off = {"publicClient": False, "clientAuthenticatorType": "client-secret", "standardFlowEnabled": False,
                      "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
                      "serviceAccountsEnabled": False}
@@ -1119,18 +1142,24 @@ class Run:
     async def logs_clean(self) -> str:
         pods, text = await self.connector_log()
         fake = await self.fake_log()
+        signatures = [signature(t) for t in self.tokens]
         held = {"one of the person's tokens": any(t in text for t in self.tokens),
-                "the client's secret": self.client_secret in text, "the lending's secret": self.lending_secret in text,
+                "a token's signature alone": any(s in text for s in signatures),
+                "the client's secret": self.client_secret in text,
+                "the client's Basic credentials": self.client_basic in text,
+                "the lending's secret": self.lending_secret in text,
                 "text of a JWT's form": JWT.search(text) is not None}
         found = [what for what, there in held.items() if there]
         in_fake = [what for what, there in {"one of the person's tokens": any(t in fake for t in self.tokens),
+                                            "a token's signature alone": any(s in fake for s in signatures),
                                             "text of a JWT's form": JWT.search(fake) is not None}.items() if there]
         if found or in_fake:
             # Named, never shown
             raise Failed(f"the connector's log holds {found or 'none of them'}; the fake's {in_fake or 'none'}")
         return (f"{len(text.splitlines())} lines of {', '.join(pods)} hold none of the person's {len(self.tokens)} "
-                f"tokens the run held, the client's secret, the lending's secret, nor any text of a JWT's form; the "
-                f"fake's {len(fake.splitlines())} lines hold no token")
+                f"tokens the run held nor their signatures alone, the client's secret, its Basic credentials, the "
+                f"lending's secret, nor any text of a JWT's form; the fake's {len(fake.splitlines())} lines hold no "
+                "token and no signature")
 
     async def patch_url(self, frm: str, to: str) -> None:
         await self.kube.run("patch", "airlocks.aisolate.dev", AIRLOCK, "--type", "json", "-p", json.dumps([
