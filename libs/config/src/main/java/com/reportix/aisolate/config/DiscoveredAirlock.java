@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  * @param toolCallers the clients that may call its versions' tools through the door, by {@code
  *     azp}, exact; none when absent, and then left out, so an airlock without a door is projected
  *     as before doors, and a projection an earlier controller wrote reads as none
- * @param versions in version order; none before its first deploy
+ * @param versions in version order, a connector left out; none before its first deploy
  */
 public record DiscoveredAirlock(
     String id,
@@ -63,9 +63,19 @@ public record DiscoveredAirlock(
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
-  /** Every airlock of a release. */
+  /**
+   * Every airlock of a release, with the versions a client may use: discovery lists endpoints, and
+   * a connector has none, so it is left out, and so is an airlock whose every version is one, which
+   * listed with none would read as one before its first deploy. An airlock with no version at all
+   * is listed with none.
+   */
   public static List<DiscoveredAirlock> of(Configuration release) {
     return release.airlocks().values().stream()
+        .filter(airlock -> {
+          List<AirlockVersionDocument> versions = release.versionsOf(airlock.name());
+          return versions.isEmpty()
+              || versions.stream().anyMatch(version -> !version.isConnector());
+        })
         .map(airlock -> {
           AirlockDocument.Access access = release.accessOf(airlock.name());
           return new DiscoveredAirlock(
@@ -79,6 +89,7 @@ public record DiscoveredAirlock(
               access.clients(),
               access.toolCallers(),
               release.versionsOf(airlock.name()).stream()
+                  .filter(v -> !v.isConnector())
                   .sorted(
                       Comparator.comparing(
                           v -> v.spec().version(), AirlockVersionDocument.VERSION_ORDER))

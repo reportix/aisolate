@@ -674,10 +674,11 @@ def workforce_cost(*tools: str, **fields) -> Airlock:
 
 
 def _lending(space: str, airlock: str, version: str, number: str, tools: tuple[str, ...]) -> borrowed.Entry:
-    """A lending as the controller writes it: its url the address of its fields, its secret the base64url of
-    ``borrowing conformance secret <number>``, which says it is none."""
+    """A lending as the controller writes it: of kind airlock, its url the address of its fields, its secret the
+    base64url of ``borrowing conformance secret <number>``, which says it is none."""
     secret = base64.urlsafe_b64encode(f"borrowing conformance secret {number}".encode()).rstrip(b"=").decode()
-    return borrowed.Entry(space, airlock, version, borrowed.address(space, airlock, version), secret, tools)
+    return borrowed.Entry(space, airlock, version, borrowed.AIRLOCK, borrowed.address(space, airlock, version), secret,
+                          tools)
 
 
 class FakeLenders:

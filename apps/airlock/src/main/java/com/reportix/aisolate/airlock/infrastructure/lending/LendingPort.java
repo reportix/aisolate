@@ -32,9 +32,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * that port is the 404 of {@link LendingGate#notFound}, and so is the lending path on every other
  * port: a lending's secret opens nothing on the port the Ingress reaches. So is what the connector
  * refuses itself on that port, by its error page, and so is every request to a pod that lends from
- * no version ({@link AirlockAdmissionService#lender}): it serves none, several or a gateway. All of
- * it exists when the controller names a lending directory, which it does for every chat version and
- * for no gateway; without one the pod opens no such port.
+ * no version ({@link AirlockAdmissionService#lender}): it serves none, several, a gateway or a
+ * version that is a connector. All of it exists when the controller names a lending directory,
+ * which it does for every chat version and every connector and for no gateway; without one the pod
+ * opens no such port.
  */
 @Configuration
 @Conditional(LendingPort.DirectorySet.class)

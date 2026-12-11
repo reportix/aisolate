@@ -1,5 +1,6 @@
 package com.reportix.aisolate.controller.reconciler;
 
+import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Borrowing;
 import com.reportix.aisolate.config.Configuration;
@@ -216,13 +217,16 @@ public class Releases {
   /**
    * What {@code version} lends and what its airlock is lent, resolved from this snapshot's Airlocks
    * and releases alone, and the borrowed tools it lists that it is not given. Who lends what to
-   * whom, from which version and at which address never comes from a lending Secret: a Secret gives
-   * the value alone, matched to a lending by name, and only when the lending Airlock of the
-   * snapshot's uid owns it. So a Secret no block names, or one another Airlock owns, reaches no pod
-   * and opens no path.
+   * whom, from which version, of which kind and at which address never comes from a lending Secret:
+   * a Secret gives the value alone, matched to a lending by name, and only when the lending Airlock
+   * of the snapshot's uid owns it. So a Secret no block names, or one another Airlock owns, reaches
+   * no pod and opens no path.
    *
    * <p>A lending whose Secret gives no value yet is still lent: the borrower is not told otherwise
    * while the lender's pass has yet to write it, and no pod holds anything of it until then.
+   *
+   * <p>A connector lends as any lending version and borrows nothing: what its airlock is lent is
+   * never resolved for it, so its pass reads no secret of a lending to its airlock.
    *
    * @param release the release of the version's space, loaded from {@code snapshot}, which serves
    *     it
@@ -241,7 +245,6 @@ public class Releases {
         Lendings.resolve(airlock, snapshot.airlocks(), release).live().stream()
             .filter(lending -> lending.version().equals(label))
             .toList();
-    List<Lendings.Live> lentToIt = lendingsTo(snapshot, release, airlock);
 
     List<LendingView.Lent> lent = new ArrayList<>();
     Map<String, Secret> ownSecrets = listLendingSecrets(Renderer.AIRLOCK, airlock, lends);
@@ -257,7 +260,13 @@ public class Releases {
                 LendingSecrets.sha256Hex(secret)));
       }
     }
+    // Its pod holds an outside server's client secret: it is given no lending's secret and no
+    // path to a lending pod, and it lists no borrowed tool, which the loader refuses
+    if (served.isConnector()) {
+      return new VersionLending(new LendingView(lent, List.of()), List.of());
+    }
 
+    List<Lendings.Live> lentToIt = lendingsTo(snapshot, release, airlock);
     Map<String, List<String>> lentTools = new LinkedHashMap<>();
     lentToIt.forEach(lending -> lentTools.put(lending.lender(), lending.tools()));
     Borrowing.Checked checked =
@@ -270,11 +279,14 @@ public class Releases {
       // Every chat version of the airlock holds every lending's secret, also one that lists
       // none of its tools: its tools are what this version lists and is given
       if (secret != null) {
+        // The kind is the lending version's document's, never the Secret's: a Secret gives the
+        // value alone
         borrowed.add(
             new LendingView.Borrowed(
                 lending.lenderSpace(),
                 lending.lender(),
                 lending.version(),
+                lending.kind(),
                 secret,
                 checked.admitted().getOrDefault(lending.lender(), List.of())));
       }
@@ -284,6 +296,55 @@ public class Releases {
         checked.problems().stream()
             .map(problem -> "AirlockVersion " + version + ": " + problem)
             .toList());
+  }
+
+  /**
+   * Why a connector's pod could not start, on an install without a backend: the Secret its tool
+   * server names is absent, or holds no non-empty {@link Renderer#CLIENT_SECRET_KEY}, which its
+   * pod's env reads by reference and requires. Empty for any other version and on an install with a
+   * backend, which writes that Secret when the tool server is saved. Hand-written resources have no
+   * such writer: whoever applies them applies the Secret too, perhaps after the version.
+   *
+   * <p>One read by name, no cache and no watch: nothing of the Secret but its name leaves here, and
+   * its value is not kept, not even decoded.
+   *
+   * @param release the release of the version's space, which serves {@code version}, so its tool
+   *     server's {@code secretRef} is written ({@link Release})
+   */
+  public Optional<String> toolServerSecretProblem(Release release, String version) {
+    if (settings.auditEnabled()) {
+      return Optional.empty();
+    }
+    AirlockDocument.ToolServer toolServer = release.configuration().toolServerOf(version);
+    if (toolServer == null) {
+      return Optional.empty();
+    }
+    String name = toolServer.secretRef();
+    if (holdsClientSecret(client.secrets().inNamespace(namespace).withName(name).get())) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        "AirlockVersion "
+            + version
+            + ": toolServers["
+            + toolServer.id()
+            + "].secretRef: no Secret "
+            + name
+            + " with a "
+            + Renderer.CLIENT_SECRET_KEY
+            + " in the namespace");
+  }
+
+  /**
+   * Whether the key is there with a value: the API server gives a Secret's values base64-encoded in
+   * its data, and a non-empty encoding is a non-empty value.
+   */
+  private static boolean holdsClientSecret(Secret found) {
+    if (found == null || found.getData() == null) {
+      return false;
+    }
+    String encoded = found.getData().get(Renderer.CLIENT_SECRET_KEY);
+    return encoded != null && !encoded.isEmpty();
   }
 
   /**

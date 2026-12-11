@@ -38,6 +38,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *     default when absent
  * @param lending the chart's {@code platform.lending}: from how many airlocks a version may borrow
  *     tools; the default when absent
+ * @param connectors the chart's {@code platform.connectors}: what a connector's pod takes from its
+ *     tool server; the default when absent
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -57,7 +59,8 @@ public record ControllerProperties(
     Llms llms,
     Gateway gateway,
     @DefaultValue Tools tools,
-    @DefaultValue Lending lending) {
+    @DefaultValue Lending lending,
+    @DefaultValue Connectors connectors) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
@@ -380,6 +383,22 @@ public record ControllerProperties(
       if (maxAirlocks < 1) {
         throw new IllegalArgumentException(
             "platform.lending.maxAirlocks is at least 1, not " + maxAirlocks);
+      }
+    }
+  }
+
+  /**
+   * @param maxAnswerBytes the chart's {@code platform.connectors.maxAnswerBytes}: the largest
+   *     answer a connector's pod takes from its tool server, in bytes; past it the call fails as
+   *     too large
+   */
+  public record Connectors(@DefaultValue("262144") long maxAnswerBytes) {
+    public Connectors {
+      // Below one byte every answer would be too large and every call through every connector
+      // would fail: the controller refuses the setting at start rather than run such an install
+      if (maxAnswerBytes < 1) {
+        throw new IllegalArgumentException(
+            "platform.connectors.maxAnswerBytes is at least 1, not " + maxAnswerBytes);
       }
     }
   }

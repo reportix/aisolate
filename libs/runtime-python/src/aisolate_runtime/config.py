@@ -22,6 +22,12 @@ GLOBAL = "aisolate"
 """The one ``Global`` document's name."""
 LLM_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 LLM_ID_RULE = "1 to 41 lowercase letters, digits, _ or -, starting with a letter or digit"
+# Java's Names.DATA_SOURCE_ID, which its LLM_ID is: a tool server's id ends up in names and lines, as a data source's
+DATA_SOURCE_ID, DATA_SOURCE_ID_RULE = LLM_ID, LLM_ID_RULE
+# Java's ConnectorRules.ADDRESS, taken whole (fullmatch): https, or http checked apart; a host of letters, digits, dots
+# and dashes, so no IPv6 literal, which no egress entry names; a port of one to five digits; a path of printable ASCII
+# without a space.
+ADDRESS = re.compile(r"(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[!-~]*)?")
 # Java's Names.SLUG and Names.VERSION_LABEL, each taken whole (fullmatch), as Java's matches() takes it.
 SLUG = re.compile(r"[a-z]([a-z0-9-]{0,39}[a-z0-9])")
 SLUG_RULE = "use 2 to 41 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen"
@@ -40,7 +46,9 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "space": str, "displayName": str, "description": str, "access": {
             "roles": [str], "callers": [str], "clients": [str], "toolCallers": [str]},
         "llms": _LLMS, "dataSources": _DATA_SOURCES, "conversations": {"keep": bool, "retentionDays": int},
-        "lending": {"version": str, "to": [{"space": str, "airlock": str, "tools": [str]}]}}},
+        "lending": {"version": str, "to": [{"space": str, "airlock": str, "tools": [str]}]},
+        # No clientSecret: it is kept in the Secret secretRef names, never in a document
+        "toolServers": [{"id": str, "url": str, "audience": str, "clientId": str, "secretRef": str}]}},
     # No dataSources: a data source needs a login, and a version holds no credential.
     "AirlockVersion": {"metadata": {"name": str}, "spec": {
         "airlock": str, "version": str, "description": str,
@@ -50,7 +58,8 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "llms": _LLMS,
         "jar": {"digest": str, "tools": [str], "language": str},
         "draft": {"testers": [str]},
-        "gateway": {"models": [str], "onBehalfOf": [str]}}},
+        "gateway": {"models": [str], "onBehalfOf": [str]},
+        "connector": {"toolServer": str}}},
 }
 # Blank and a space as Java tells them (``String.isBlank``, the pattern ``\s``), which are not
 # ``str.strip()`` and Python's ``\s``: a no-break space is neither to Java and both to Python, and a
@@ -118,6 +127,32 @@ class Gateway:
     """Ids from the catalogue its airlock sees, as written, in their order."""
     on_behalf_of: tuple[str, ...]
     """The machine clients that may name the person; none when absent."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolServer:
+    """One entry of an Airlock's ``spec.toolServers``, as written (Java: ``AirlockDocument.ToolServer``): an outside
+    MCP server its connectors take their tools from. The document holds no secret: ``secret_ref`` names the Secret that
+    keeps the client's."""
+
+    id: str
+    url: str
+    audience: str
+    """The audience the server's tokens name."""
+    client_id: str | None
+    """The client of the exchange; None for AIsolate's own."""
+    secret_ref: str | None
+    """Not the loader's to require: the controller requires it for the tool server a connector names."""
+
+
+@dataclass(frozen=True, slots=True)
+class Connector:
+    """``spec.connector``: the version offers the tools of one of its airlock's tool servers, to lend them (Java:
+    ``AirlockVersionDocument.Connector``). It runs on the Java airlock's image alone, so a Python pod reads it only to
+    refuse it."""
+
+    tool_server: str
+    """The id of one of its airlock's tool servers."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,13 +226,14 @@ class Version:
     """``spec.version``, for example ``v1``: what ``_meta.version`` and the chat path carry."""
     description: str | None
     prompt: str
-    """``spec.prompt``; ``""`` for a gateway, which has none."""
+    """``spec.prompt``; ``""`` for a gateway or a connector, which have none."""
     tools: tuple[str, ...]
     """``spec.tools`` as written: the tools the model may call, its own and borrowed ones."""
     handlers: Mapping[Stage, tuple[str, ...]]
     """Handler names per stage, every stage present (empty when none)."""
     llm: str
-    """``spec.llm``: the id of the LLM that answers, one of ``llms``; ``""`` for a gateway, which has no main LLM."""
+    """``spec.llm``: the id of the LLM that answers, one of ``llms``; ``""`` for a gateway or a connector, which have no
+    main LLM."""
     llms: tuple[Llm, ...]
     """Every LLM it sees: the Global's, its space's, its airlock's, its own; a nearer id replacing; by id."""
     data_sources: tuple[DataSource, ...]
@@ -211,9 +247,13 @@ class Version:
     """``spec.draft.testers`` as written: of those its airlock admits, the only ones a draft answers; none
     for a draft nobody can ask. None for a version that is no draft, which is why it has no default."""
     gateway: Gateway | None = None
-    """None for a chat version."""
+    """None for a chat version or a connector."""
     lending: Lending | None = None
     """Its airlock's ``spec.lending`` as written; None when the Airlock has none or the key has nothing under it."""
+    connector: Connector | None = None
+    """None for a chat version or a gateway."""
+    tool_servers: tuple[ToolServer, ...] = ()
+    """Its airlock's ``spec.toolServers`` as written, in their order; none when the Airlock has none."""
 
     @property
     def main_llm(self) -> Llm:
@@ -545,6 +585,83 @@ def _blank_as_java(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip(_JAVA_WHITESPACE)
 
 
+def _tool_server_problems(entries: list[dict[str, Any] | None] | None) -> list[str]:
+    """Java's ``ConnectorRules.toolServerProblems``, in its words, each after the loader's ``spec.``: each entry in order,
+    id, url, audience, clientId. ``secretRef`` is not required here: the backend sets it in the airlock's form, and the
+    controller requires it for the tool server a connector names. None of these sentences echoes an address, since one
+    can carry a password."""
+    problems: list[str] = []
+    ids: set[str] = set()
+    for i, entry in enumerate(entries or ()):
+        at = f"toolServers[{i}]"
+        if entry is None:
+            # A dash with nothing after it, which Java's reader refuses and the schema check lets through
+            problems.append(f"{at} must be an object")
+            continue
+        id, url, client_id = entry.get("id"), entry.get("url"), entry.get("clientId")
+        if _blank_as_java(id):
+            problems.append(f"{at}.id is required")
+        elif not DATA_SOURCE_ID.fullmatch(id):
+            problems.append(f"{at}.id {id}: {DATA_SOURCE_ID_RULE}")
+        elif id in ids:
+            problems.append(f"{at}.id {id} is listed twice")
+        else:
+            ids.add(id)
+        if _blank_as_java(url):
+            problems.append(f"{at}.url is required")
+        elif any(c in url for c in "@?#"):
+            problems.append(f"{at}.url must hold no user, no query and no fragment")
+        elif not _address_allowed(url):
+            problems.append(f"{at}.url must be https, or http for a service inside the cluster")
+        if _blank_as_java(entry.get("audience")):
+            problems.append(f"{at}.audience is required")
+        if client_id is not None and (_blank_as_java(client_id) or _JAVA_SPACE.search(client_id)):
+            problems.append(f"{at}.clientId must be a client id without spaces; leave it out for AIsolate's own")
+    return problems
+
+
+def _address_allowed(url: str) -> bool:
+    """The address rule: the pattern whole, and with http a host inside the cluster."""
+    address = ADDRESS.fullmatch(url)
+    if address is None:
+        return False
+    if address[1] == "https":
+        return True
+    host = lower_ascii(address[2])
+    return host.endswith((".svc", ".cluster.local"))
+
+
+def _connector(spec: dict[str, Any], tools: tuple[str, ...], handlers: Mapping[Stage, tuple[str, ...]],
+               tool_server_ids: set[str], where: str, problems: list[str]) -> Connector | None:
+    """``spec.connector``; None only when ``spec`` has no ``connector`` at all (Java: ``ConnectorRules
+    .connectorProblems``). The key makes the connector, as it makes a gateway: with nothing under it, a tilde included,
+    it is a connector that names no tool server, refused, never read as a chat version. A connector has no model,
+    prompt, stage or code, is never a draft and is no gateway, so each of those fields beside the block is told: one
+    written is a field even blank, an empty list is none (the backend writes one on every version), and ``draft`` and
+    ``gateway`` are told by their key, as Java's reader takes either with nothing under it for a block. Its tools are its
+    tool server's, so every distinct name with ``/``, which would be borrowed, is told whatever its form.
+
+    ``tool_server_ids``: its airlock's; the airlock is known here, the loop having stopped at one it is not."""
+    if "connector" not in spec:
+        return None
+    tool_server = _get(spec, "connector", "toolServer")
+    if _blank_as_java(tool_server):
+        problems.append(f"{where}: spec.connector.toolServer is required")
+    elif tool_server not in tool_server_ids:
+        problems.append(f"{where}: spec.connector.toolServer {tool_server} is no tool server of this airlock")
+    fields = {"llm": spec.get("llm") is not None, "llms": bool(spec.get("llms")),
+              "prompt": spec.get("prompt") is not None,
+              "preLLM": bool(handlers[Stage.CONTEXT_PREPARATOR] or handlers[Stage.CONVERSATION_MEMORY]),
+              "postLLM": bool(handlers[Stage.ANSWER_VERIFIER]), "jar": spec.get("jar") is not None,
+              "draft": "draft" in spec, "gateway": "gateway" in spec}
+    problems += [f"{where}: spec.connector: a connector has no {field}" for field, written in fields.items() if written]
+    if not tools:
+        problems.append(f"{where}: spec.tools: a connector lists at least one tool")
+    problems += [f"{where}: spec.tools: {t} is a borrowed tool: a connector borrows nothing"
+                 for t in dict.fromkeys(t for t in tools if BorrowedTool.is_borrowed(t))]
+    return Connector(tool_server)
+
+
 def _lending_problems(lending: dict[str, Any] | None, airlock: str) -> list[str]:
     """Java's ``validateLending``: the block alone, as written. What it names that does not hold now (a version that
     cannot lend, a tool it lacks, an airlock not in its space) is the controller's to tell, and lends nothing or less.
@@ -638,6 +755,7 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         if days is not None and days < 1:
             problems.append(f"{where}: spec.conversations.retentionDays must be at least 1")
         problems += [f"{where}: {p}" for p in _lending_problems(spec.get("lending"), name)]
+        problems += [f"{where}: spec.{p}" for p in _tool_server_problems(spec.get("toolServers"))]
     versions = {}
     for name, version in documents["AirlockVersion"].items():
         where = f"{file_of[f'AirlockVersion/{name}']}: AirlockVersion {name}"
@@ -654,8 +772,11 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         space_id = airlock_spec.get("space")
         space = spaces.get(space_id) or {}
         prompt, llm = spec.get("prompt"), spec.get("llm")
-        # A chat version names its prompt and its llm; a gateway neither (Java: validateVersion)
-        if "gateway" not in spec and _blank(prompt):
+        # The key makes the connector, decided first: a version with a gateway block too is judged as a connector alone
+        connector_key = "connector" in spec
+        chat = not connector_key and "gateway" not in spec
+        # A chat version names its prompt and its llm; a gateway and a connector neither (Java: validateVersion)
+        if chat and _blank(prompt):
             problems.append(f"{where}: spec.prompt is required")
         testers = _testers(spec, where, problems)
         tools = tuple(spec.get("tools") or ())
@@ -670,15 +791,22 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
                           ("spec.tools", tools),
                           ("spec.postLLM.answerVerifier.handlers", handlers[Stage.ANSWER_VERIFIER])):
             problems += [f"{where}: {at} {p}" for p in _name_problems("name", names)]
-        problems += [f"{where}: spec.tools {p}" for p in _borrowed_tool_problems(tools)]
+        # A connector borrows nothing: its own rule tells every name with a slash, whatever its form
+        if not connector_key:
+            problems += [f"{where}: spec.tools {p}" for p in _borrowed_tool_problems(tools)]
         levels = (global_spec, _get(space, "spec") or {}, airlock_spec, spec)
         llms = {e["id"]: Llm(e["id"], e.get("provider"), e.get("url"), e.get("model"), e.get("secretRef"))
                 for level in levels for e in level.get("llms") or () if e and not _blank(e.get("id"))}
         nowhere = f"is no model of it, of Airlock {airlock_id}, of Space {space_id} or of AIsolate"
-        # A gateway runs no code and has no main LLM: its own rule replaces the code's and the main LLM's
-        gateway = _gateway(spec, tools, handlers, set(llms) if space_id in spaces else None, nowhere, where, problems)
+        tool_servers = tuple(ToolServer(e.get("id"), e.get("url"), e.get("audience"), e.get("clientId"),
+                                        e.get("secretRef")) for e in airlock_spec.get("toolServers") or () if e)
+        # A connector and a gateway run no code and have no main LLM: each one's own rule replaces the code's and the
+        # main LLM's, and a connector's the gateway's
+        connector = _connector(spec, tools, handlers, {s.id for s in tool_servers}, where, problems)
+        gateway = None if connector_key else _gateway(
+            spec, tools, handlers, set(llms) if space_id in spaces else None, nowhere, where, problems)
         code = None
-        if gateway is None:
+        if chat:
             # Its own tools and its handlers are the code's; a borrowed tool is the lending airlock's, so a version
             # without code may list one (Java: validateCode)
             own = _own_tools(tools)
@@ -708,6 +836,6 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
             # Off unless said: true alone keeps, never a value Python would merely take for true.
             _get(airlock_spec, "conversations", "keep") is True,
-            testers, gateway, _lending(airlock_spec.get("lending")),
+            testers, gateway, _lending(airlock_spec.get("lending")), connector, tool_servers,
         )
     return versions

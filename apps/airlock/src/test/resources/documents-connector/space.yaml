@@ -1,0 +1,8 @@
+apiVersion: aisolate.dev/v1
+kind: Space
+metadata: {name: records}
+spec:
+  displayName: Records
+  # Inherited by its airlocks: eric (employee) is admitted.
+  access:
+    roles: [employee]

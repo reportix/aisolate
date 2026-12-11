@@ -1464,3 +1464,433 @@ spec:
               number: 8080
         path: "/v1/spaces/hr-acme/airlocks/founders-finance/versions/v1/"
         pathType: "Prefix"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/revision: "c939671d5998"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-config"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+data:
+  Global-aisolate.yaml: |
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: Global
+    metadata:
+      name: aisolate
+    spec:
+      llms:
+      - id: granite
+        provider: ollama
+        url: https://models.example.com
+        model: granite4.1:8b
+      - id: nomic
+        provider: ollama
+        url: http://host.minikube.internal:11434
+        model: nomic-embed-text
+      dataSources:
+      - id: audit_log
+        url: jdbc:postgresql://acme-db.aisolate.svc:5432/audit
+        secretRef: aisolate-ds-audit-log-j1k2l3
+  Space-hr-acme.yaml: |
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: Space
+    metadata:
+      name: hr-acme
+    spec:
+      displayName: HR Acme
+      description: Acme people and compensation data for the HR assistant.
+      access:
+        roles:
+        - ceo
+        - hr
+      llms:
+      - id: qwen
+        provider: ollama
+        url: https://models.example.com
+        model: qwen3.6:27b-q4_K_M
+      dataSources:
+      - id: acme_hr
+        url: jdbc:postgresql://acme-db.aisolate.svc:5432/acme_hr
+        secretRef: hr-acme-ds-acme-hr-a1b2c3
+  Airlock-hr-assistant.yaml: |
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: Airlock
+    metadata:
+      name: hr-assistant
+    spec:
+      space: hr-acme
+      displayName: Acme HR assistant
+      description: "Answers people, pay and HR document questions."
+      access:
+        roles:
+        - employee
+        - hr
+        callers:
+        - '*'
+      llms:
+      - id: nomic
+        provider: ollama
+        url: http://host.minikube.internal:11434
+        model: nomic-embed-text:v1.5
+      dataSources:
+      - id: hr-documents
+        url: jdbc:postgresql://acme-db.aisolate.svc:5432/acme_hr
+        secretRef: hr-acme-hr-assistant-ds-hr-documents-d4e5f6
+      toolServers:
+      - id: minutes
+        url: https://models.example.com/mcp
+        audience: minutes-api
+        clientId: aisolate-minutes
+        secretRef: hr-acme-hr-assistant-ts-minutes-m4n5o6
+  AirlockVersion-hr-assistant-minutes.yaml: |
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: AirlockVersion
+    metadata:
+      name: hr-assistant-minutes
+    spec:
+      airlock: hr-assistant
+      version: minutes
+      description: "The HR committee's minutes, searched on their own server."
+      tools:
+      - search_minutes
+      llms: []
+      connector:
+        toolServer: minutes
+---
+apiVersion: "v1"
+kind: "Secret"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-audit"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+data:
+  token: "U2dMNUUzNlJPZ1locnBUZHgyQlVSVnFzMTFHT0l1N1IxNE9xVlIwV0R3dw=="
+type: "Opaque"
+---
+apiVersion: "v1"
+kind: "Secret"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-lending"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+data:
+  borrowed.json: "eyJmcm9tIjpbXX0="
+  lent.json: "eyJ0byI6W119"
+type: "Opaque"
+---
+apiVersion: "networking.k8s.io/v1"
+kind: "NetworkPolicy"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/revision: "c939671d5998"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-airlock"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: "UDP"
+    - port: 53
+      protocol: "TCP"
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: "kube-system"
+      podSelector:
+        matchLabels:
+          k8s-app: "kube-dns"
+  - ports:
+    - port: 4318
+      protocol: "TCP"
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: "aisolate-monitoring"
+      podSelector:
+        matchLabels:
+          app: "tempo"
+  - ports:
+    - port: 8085
+      protocol: "TCP"
+    to:
+    - podSelector:
+        matchLabels:
+          app: "backend"
+  - ports:
+    - port: 8080
+      protocol: "TCP"
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: "aisolate-dev"
+      podSelector:
+        matchLabels:
+          app: "keycloak"
+  - ports:
+    - port: 3128
+      protocol: "TCP"
+    to:
+    - podSelector:
+        matchLabels:
+          aisolate.dev/role: "egress-proxy"
+  ingress:
+  - from:
+    - namespaceSelector: {}
+      podSelector:
+        matchLabels:
+          aisolate.dev/scraper: "true"
+    ports:
+    - port: 9464
+      protocol: "TCP"
+  podSelector:
+    matchLabels:
+      aisolate.dev/airlock: "hr-assistant"
+      aisolate.dev/role: "airlock"
+      aisolate.dev/version: "minutes"
+  policyTypes:
+  - "Ingress"
+  - "Egress"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/revision: "c939671d5998"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/space: "hr-acme"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-airlock"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      aisolate.dev/airlock: "hr-assistant"
+      aisolate.dev/role: "airlock"
+      aisolate.dev/version: "minutes"
+  strategy:
+    type: "Recreate"
+  template:
+    metadata:
+      annotations:
+        aisolate.dev/revision: "c939671d5998"
+      labels:
+        aisolate.dev/airlock: "hr-assistant"
+        aisolate.dev/managed-by: "controller"
+        aisolate.dev/role: "airlock"
+        aisolate.dev/space: "hr-acme"
+        aisolate.dev/version: "minutes"
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - env:
+        - name: "AISOLATE_AIRLOCK"
+          value: "hr-assistant"
+        - name: "AISOLATE_VERSION"
+          value: "minutes"
+        - name: "AISOLATE_CONFIG_DIR"
+          value: "/etc/aisolate"
+        - name: "AISOLATE_CONFIG_REVISION"
+          value: "c939671d5998"
+        - name: "AISOLATE_LENDING_DIR"
+          value: "/var/run/aisolate/lending"
+        - name: "AISOLATE_TOOLS_CALLS_PER_MINUTE"
+          value: "30"
+        - name: "AISOLATE_TOOLS_PODS"
+          value: "1"
+        - name: "AISOLATE_PUBLIC_URL"
+          value: "http://aisolate.localtest.me"
+        - name: "AISOLATE_CORS_ALLOWED_ORIGINS"
+          value: "http://chat.localtest.me"
+        - name: "AISOLATE_ISSUER_URI"
+          value: "http://keycloak.localtest.me/realms/acme"
+        - name: "SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI"
+          value: "http://keycloak.aisolate-dev.svc:8080/realms/acme/protocol/openid-connect/certs"
+        - name: "AISOLATE_ROLES_CLAIM"
+          value: "org.roles"
+        - name: "JDK_JAVA_OPTIONS"
+          value: "-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=*.cluster.local|*.svc|acme-db.aisolate.svc|host.minikube.internal|keycloak.aisolate-dev.svc|keycloak.localtest.me|localhost|tempo.aisolate-monitoring.svc"
+        - name: "MANAGEMENT_OTLP_TRACING_ENDPOINT"
+          value: "http://tempo.aisolate-monitoring.svc:4318"
+        - name: "AISOLATE_AUDIT_URL"
+          value: "http://backend.aisolate.svc:8085/v1/audit/events"
+        - name: "AISOLATE_AUDIT_TEXT"
+          value: "sealed"
+        - name: "AISOLATE_AUDIT_TOKEN_FILE"
+          value: "/var/run/aisolate/audit/token"
+        - name: "AISOLATE_AUDIT_BUFFER_DIR"
+          value: "/var/lib/aisolate/audit"
+        - name: "AISOLATE_AUDIT_FAIL_CLOSED"
+          value: "true"
+        - name: "AISOLATE_AUDIT_STDOUT"
+          value: "true"
+        - name: "AISOLATE_CONNECTOR_TOOL_SERVER"
+          value: "minutes"
+        - name: "AISOLATE_CONNECTOR_URL"
+          value: "https://models.example.com/mcp"
+        - name: "AISOLATE_CONNECTOR_AUDIENCE"
+          value: "minutes-api"
+        - name: "AISOLATE_CONNECTOR_CLIENT_ID"
+          value: "aisolate-minutes"
+        - name: "AISOLATE_CONNECTOR_CLIENT_SECRET"
+          valueFrom:
+            secretKeyRef:
+              key: "clientSecret"
+              name: "hr-acme-hr-assistant-ts-minutes-m4n5o6"
+              optional: false
+        - name: "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES"
+          value: "262144"
+        image: "aisolate/airlock:dev"
+        imagePullPolicy: "Never"
+        livenessProbe:
+          httpGet:
+            path: "/actuator/health/liveness"
+            port: 9464
+          initialDelaySeconds: 60
+          periodSeconds: 10
+        name: "airlock"
+        ports:
+        - containerPort: 8080
+          name: "http"
+        - containerPort: 8082
+          name: "lending"
+        - containerPort: 9464
+          name: "management"
+        readinessProbe:
+          failureThreshold: 30
+          httpGet:
+            path: "/actuator/health/readiness"
+            port: 9464
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          limits:
+            cpu: "2"
+            ephemeral-storage: "1Gi"
+            memory: "1536Mi"
+          requests:
+            cpu: "250m"
+            ephemeral-storage: "256Mi"
+            memory: "768Mi"
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - "ALL"
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: "/etc/aisolate"
+          name: "config"
+          readOnly: true
+        - mountPath: "/tmp"
+          name: "tmp"
+          readOnly: false
+        - mountPath: "/var/run/aisolate/audit"
+          name: "audit-token"
+          readOnly: true
+        - mountPath: "/var/lib/aisolate/audit"
+          name: "audit-buffer"
+          readOnly: false
+        - mountPath: "/var/run/aisolate/lending"
+          name: "lending"
+          readOnly: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: "RuntimeDefault"
+      volumes:
+      - configMap:
+          name: "hr-acme-hr-assistant-minutes-config"
+        name: "config"
+      - emptyDir:
+          sizeLimit: "2Gi"
+        name: "tmp"
+      - name: "audit-token"
+        secret:
+          secretName: "hr-acme-hr-assistant-minutes-audit"
+      - emptyDir:
+          sizeLimit: "96Mi"
+        name: "audit-buffer"
+      - name: "lending"
+        secret:
+          secretName: "hr-acme-hr-assistant-minutes-lending"
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/revision: "c939671d5998"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "minutes"
+  name: "hr-acme-hr-assistant-minutes-airlock"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-minutes"
+    uid: "uid-minutes"
+spec:
+  ports:
+  - name: "lending"
+    port: 8082
+    protocol: "TCP"
+    targetPort: 8082
+  selector:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "minutes"

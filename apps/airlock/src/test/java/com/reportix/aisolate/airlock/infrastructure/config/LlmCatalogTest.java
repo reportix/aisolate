@@ -26,13 +26,17 @@ import org.springframework.web.client.RestClient;
 
 /**
  * The catalogue the controller rendered into the pod's env, read with or without a main model: a
- * gateway's pod is given its models alone and no {@code AISOLATE_LLM}, so the pod reads one without
- * a main model exactly when the one version it serves is a gateway ({@link ChatConfig#catalogOf}).
- * A chat version's pod still refuses to start without it.
+ * gateway's pod is given its models alone and no {@code AISOLATE_LLM}, and a connector's no model
+ * at all, so the pod reads one without a main model exactly when the one version it serves is a
+ * gateway or a connector ({@link ChatConfig#catalogOf}). A chat version's pod still refuses to
+ * start without it.
  */
 class LlmCatalogTest {
 
-  /** A gateway of a global model and the space's, a chat version beside it in its airlock. */
+  /**
+   * A gateway of a global model and the space's, a chat version beside it in its airlock; and a
+   * connector, of an airlock of its own.
+   */
   private static final Configuration DOCUMENTS =
       ConfigurationLoader.parse(
           Map.of(
@@ -74,6 +78,24 @@ class LlmCatalogTest {
                 version: chat
                 llm: granite
                 prompt: p
+              ---
+              apiVersion: aisolate.dev/v1
+              kind: Airlock
+              metadata: {name: archive}
+              spec:
+                space: acme
+                access: {roles: [employee], callers: ["*"]}
+                toolServers:
+                  - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: acme-archive-ts-archive-k3x9pa}
+              ---
+              apiVersion: aisolate.dev/v1
+              kind: AirlockVersion
+              metadata: {name: archive-v1}
+              spec:
+                airlock: archive
+                version: v1
+                connector: {toolServer: archive}
+                tools: [search_minutes]
               """));
 
   /** The two models as the controller renders a gateway's: in id order, no AISOLATE_LLM. */
@@ -155,6 +177,30 @@ class LlmCatalogTest {
     assertThat(llms.byId()).containsOnlyKeys("gpt", "granite");
   }
 
+  @Test
+  void givenAPodServingAConnector_whenItsCatalogIsRead_thenNoMainModelIsRequiredAndNoneGiven() {
+    // Arrange: the controller gives a connector's pod no model variable at all
+    List<AirlockDefinition> connector =
+        new DocumentsAirlockCatalog(DOCUMENTS, "archive", "v1").served();
+    Map<String, String> env = Map.of();
+
+    // Act: as ChatConfig reads it, and connects its clients
+    LlmCatalog catalog = ChatConfig.catalogOf(connector, env::get);
+    Llms llms =
+        Llms.connect(
+            catalog,
+            RestClient.builder(),
+            ObservationRegistry.NOOP,
+            new RetryTemplate(RetryPolicy.builder().maxRetries(0).build()),
+            Duration.ofSeconds(10));
+
+    // Assert: it answers no exchange and forwards to no model, so it has no client
+    assertThat(catalog.main()).isNull();
+    assertThat(catalog.entries()).isEmpty();
+    assertThat(llms.main()).isNull();
+    assertThat(llms.byId()).isEmpty();
+  }
+
   static Stream<Arguments> podsThatCannotStart() {
     Map<String, String> lostModel = gatewayEnv();
     lostModel.keySet().removeIf(key -> key.startsWith("AISOLATE_LLM_1_"));
@@ -180,8 +226,8 @@ class LlmCatalogTest {
     // Act
     Throwable thrown = catchThrowable(() -> ChatConfig.catalogOf(served, env::get));
 
-    // Assert: a main model is waived for a gateway's pod alone, and a gateway's pod has each of
-    // its models, as a chat version's has its main one
+    // Assert: a main model is waived for a gateway's pod and a connector's alone, and a gateway's
+    // pod has each of its models, as a chat version's has its main one
     assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessage(refusal);
   }
 }

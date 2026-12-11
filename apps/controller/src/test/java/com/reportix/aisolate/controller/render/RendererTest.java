@@ -25,6 +25,7 @@ import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerPort;
 import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.KeyToPathBuilder;
@@ -98,6 +99,41 @@ class RendererTest {
   private static final String GPT_SECRET = "hr-acme-hr-assistant-llm-gpt-s1t2u3";
   private static final String HR_LENDING = "hr-acme-hr-assistant-v1-lending";
 
+  // hr-assistant's connector: search_minutes of its airlock's tool server minutes, behind the proxy
+  private static final String MINUTES = "hr-assistant-minutes";
+  private static final String MINUTES_POD = "hr-acme-hr-assistant-minutes-airlock";
+  private static final String MINUTES_LENDING = "hr-acme-hr-assistant-minutes-lending";
+  private static final String MINUTES_SECRET = "hr-acme-hr-assistant-ts-minutes-m4n5o6";
+  private static final String MINUTES_URL = "https://" + TestSettings.PROXIED_HOST + "/mcp";
+  private static final AirlockDocument.ToolServer MINUTES_SERVER =
+      new AirlockDocument.ToolServer(
+          "minutes", MINUTES_URL, "minutes-api", "aisolate-minutes", MINUTES_SECRET);
+
+  // A second connector of hr-assistant, on a tool server of its own
+  private static final String ARCHIVE = "hr-assistant-archive";
+  private static final String ARCHIVE_POD = "hr-acme-hr-assistant-archive-airlock";
+  private static final String ARCHIVE_SECRET = "hr-acme-hr-assistant-ts-archive-k3x9pa";
+
+  /** A tool server's host the admin maps to a peer of its own, no model's or database's. */
+  private static final String MAPPED_TOOL_HOST = "tools.internal.example";
+
+  private static final String MAPPED_TOOL_PEER = "10.20.30.40/32:443";
+
+  /** The install with {@link #MAPPED_TOOL_HOST} mapped, the egress proxy on. */
+  private static final ControllerProperties MAPPED =
+      TestSettings.withEgressHost(
+          TestSettings.SETTINGS, MAPPED_TOOL_HOST, Map.of("cidr", "10.20.30.40/32", "port", 443));
+
+  /** The connector's pod variables, in their order, as Decision 3 names them. */
+  private static final List<String> CONNECTOR_ENV =
+      List.of(
+          "AISOLATE_CONNECTOR_TOOL_SERVER",
+          "AISOLATE_CONNECTOR_URL",
+          "AISOLATE_CONNECTOR_AUDIENCE",
+          "AISOLATE_CONNECTOR_CLIENT_ID",
+          "AISOLATE_CONNECTOR_CLIENT_SECRET",
+          "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES");
+
   // A lending between two teams' spaces: hr-contracts, in hr, lends to workforce-cost, in planning
   private static final String HR = "hr";
   private static final String PLANNING = "planning";
@@ -122,6 +158,7 @@ class RendererTest {
               "AirlockVersion/" + HR_V1, owner(HR_V1, "uid-v1"),
               "AirlockVersion/" + FF_V1, owner(FF_V1, "uid-v2"),
               "AirlockVersion/" + GW, owner(GW, "uid-gw"),
+              "AirlockVersion/" + MINUTES, owner(MINUTES, "uid-minutes"),
               "AirlockVersion/" + LENDER_V1, owner(LENDER_V1, "uid-lender-v1"),
               "AirlockVersion/" + LENDER_V2, owner(LENDER_V2, "uid-lender-v2"),
               "AirlockVersion/" + BORROWER_V1, owner(BORROWER_V1, "uid-borrower-v1")));
@@ -1295,7 +1332,12 @@ class RendererTest {
                             PLANNING, BORROWER, List.of("read_records"), SECRET_SHA256)),
                     List.of(
                         new LendingView.Borrowed(
-                            HR, LENDER, "v2", SECRET, List.of("read_headcount")))))));
+                            HR,
+                            LENDER,
+                            "v2",
+                            Borrowed.AIRLOCK,
+                            SECRET,
+                            List.of("read_headcount")))))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1400,8 +1442,18 @@ class RendererTest {
   @Test
   void givenABorrowing_whenItsBorrowedFileIsRendered_thenTheReaderHoldsTheSameEntries() {
     // Arrange: workforce-cost borrows two tools of hr-contracts' v2, in an order that is not their
-    // names'
-    LendingView view = borrows("v2", "read_vacancies", "read_headcount");
+    // names', and v2 is a connector, so that the kind read back is the view's and no default
+    LendingView view =
+        new LendingView(
+            List.of(),
+            List.of(
+                new LendingView.Borrowed(
+                    HR,
+                    LENDER,
+                    "v2",
+                    Borrowed.CONNECTOR,
+                    SECRET,
+                    List.of("read_vacancies", "read_headcount"))));
 
     // Act: the file under the name the borrowing version's airlock pod reads it by, read as it
     // reads it
@@ -1419,6 +1471,7 @@ class RendererTest {
             HR,
             LENDER,
             "v2",
+            Borrowed.CONNECTOR,
             "http://"
                 + Renderer.airlockPodName(HR, LENDER, "v2")
                 + ":"
@@ -1476,6 +1529,7 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json"))
         .isEqualTo(
             "{\"from\":[{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://hr-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[\"read_headcount\"]}]}");
@@ -1603,7 +1657,8 @@ class RendererTest {
   @Test
   void givenTwoLendings_whenRendered_thenTheFilesAndTheRulesAreSortedByAirlock() {
     // Arrange: hr-contracts' v2 lends to two airlocks and its airlock borrows from two, each pair
-    // given out of order; tools in an order of their own
+    // given out of order; tools in an order of their own; payroll lent by a connector, so that
+    // each entry's kind is seen to follow it
     String otherSecret = "Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7Ba6_-Yx";
     String otherSha256 = LendingSecrets.sha256Hex(otherSecret);
     LendingView view =
@@ -1614,9 +1669,19 @@ class RendererTest {
                     "finance", "budget", List.of("read_vacancies", "read_headcount"), otherSha256)),
             List.of(
                 new LendingView.Borrowed(
-                    "finance", "payroll", "v3", SECRET, List.of("read_payroll")),
+                    "finance",
+                    "payroll",
+                    "v3",
+                    Borrowed.CONNECTOR,
+                    SECRET,
+                    List.of("read_payroll")),
                 new LendingView.Borrowed(
-                    HR, "hr-contracts-eu", "v1", otherSecret, List.of("read_contracts"))));
+                    HR,
+                    "hr-contracts-eu",
+                    "v1",
+                    Borrowed.AIRLOCK,
+                    otherSecret,
+                    List.of("read_contracts"))));
 
     // Act
     List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
@@ -1638,10 +1703,12 @@ class RendererTest {
         .isEqualTo(
             "{\"from\":["
                 + "{\"space\":\"hr\",\"airlock\":\"hr-contracts-eu\",\"version\":\"v1\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://hr-hr-contracts-eu-v1-airlock:8082/lending/mcp\",\"secret\":\""
                 + otherSecret
                 + "\",\"tools\":[\"read_contracts\"]},"
                 + "{\"space\":\"finance\",\"airlock\":\"payroll\",\"version\":\"v3\","
+                + "\"kind\":\"connector\","
                 + "\"url\":\"http://finance-payroll-v3-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[\"read_payroll\"]}]}");
@@ -1667,7 +1734,9 @@ class RendererTest {
     LendingView view =
         new LendingView(
             List.of(new LendingView.Lent(PLANNING, BORROWER, List.of(), SECRET_SHA256)),
-            List.of(new LendingView.Borrowed("finance", "budget", "v1", SECRET, List.of())));
+            List.of(
+                new LendingView.Borrowed(
+                    "finance", "budget", "v1", Borrowed.AIRLOCK, SECRET, List.of())));
 
     // Act
     List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
@@ -1683,9 +1752,524 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json"))
         .isEqualTo(
             "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v1\","
+                + "\"kind\":\"airlock\","
                 + "\"url\":\"http://finance-budget-v1-airlock:8082/lending/mcp\",\"secret\":\""
                 + SECRET
                 + "\",\"tools\":[]}]}");
+  }
+
+  @Test
+  void
+      givenAConnector_whenRendered_thenItsObjectsAreTheConfigMapTheAuditAndLendingSecretsItsPolicyItsDeploymentAndItsService() {
+    // Arrange / Act: hr-assistant-minutes, a connector of hr-assistant's tool server minutes
+    List<HasMetadata> objects = renderer.render(RELEASE, MINUTES, OWNERS);
+
+    // Assert: the Java airlock's pod alone, as a gateway's, and what it lends with; no Ingress, as
+    // no person asks it, no MCP server and no code
+    assertThat(listKindNames(objects))
+        .containsExactly(
+            "ConfigMap/hr-acme-hr-assistant-minutes-config",
+            "Secret/hr-acme-hr-assistant-minutes-audit",
+            "Secret/" + MINUTES_LENDING,
+            "NetworkPolicy/" + MINUTES_POD,
+            "Deployment/" + MINUTES_POD,
+            "Service/" + MINUTES_POD);
+    assertThat(servedToolServers(objects)).containsExactly(MINUTES_SERVER);
+    Deployment pod = findDeployment(objects, MINUTES_POD);
+    assertThat(pod.getSpec().getTemplate().getMetadata().getLabels())
+        .containsEntry(Renderer.ROLE, "airlock")
+        .containsEntry(Renderer.AIRLOCK, "hr-assistant")
+        .containsEntry(Renderer.VERSION, "minutes");
+    assertThat(container(pod).getImage()).isEqualTo(TestSettings.SETTINGS.images().airlock());
+    assertThat(container(pod).getVolumeMounts())
+        .extracting(VolumeMount::getName)
+        .containsExactly("config", "tmp", "audit-token", "audit-buffer", "lending");
+    assertThat(pod.getSpec().getTemplate().getSpec().getVolumes())
+        .extracting(Volume::getName)
+        .containsExactly("config", "tmp", "audit-token", "audit-buffer", "lending");
+    assertThat(findVolume(pod, "audit-buffer").getEmptyDir().getSizeLimit())
+        .hasToString(Renderer.AUDIT_BUFFER_SIZE_LIMIT);
+    // 8080 still declared, where the process listens: nothing reaches it
+    assertThat(container(pod).getPorts())
+        .extracting(ContainerPort::getName, ContainerPort::getContainerPort)
+        .containsExactly(tuple("http", 8080), tuple("lending", 8082), tuple("management", 9464));
+  }
+
+  @Test
+  void givenAConnector_whenRendered_thenItsServiceNamesTheLendingPortAlone() {
+    // Arrange / Act
+    List<HasMetadata> objects = renderer.render(RELEASE, MINUTES, OWNERS);
+
+    // Assert: the borrowing airlocks' pods call it there by the Service's name; no Service port
+    // and no Ingress reach 8080
+    Service service = findService(objects, MINUTES_POD);
+    assertThat(service.getSpec().getPorts())
+        .extracting(ServicePort::getName, ServicePort::getPort, p -> p.getTargetPort().getIntVal())
+        .containsExactly(tuple("lending", 8082, 8082));
+    assertThat(service.getSpec().getSelector())
+        .isEqualTo(
+            Map.of(
+                Renderer.ROLE,
+                "airlock",
+                Renderer.AIRLOCK,
+                "hr-assistant",
+                Renderer.VERSION,
+                "minutes"));
+    assertThat(of(objects, Ingress.class)).isEmpty();
+  }
+
+  @Test
+  void
+      givenAConnectorThatLendsToTwoAirlocks_whenRendered_thenItsPolicyAdmitsTheirPodsOn8082AndTheScraperAndNothingElse() {
+    // Arrange: hr-assistant lends search_minutes from its connector to two airlocks, given out of
+    // order
+    String otherSha256 = LendingSecrets.sha256Hex("Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7Ba6_-Yx");
+    LendingView view =
+        new LendingView(
+            List.of(
+                new LendingView.Lent(PLANNING, BORROWER, List.of("search_minutes"), SECRET_SHA256),
+                new LendingView.Lent("finance", "budget", List.of("search_minutes"), otherSha256)),
+            List.of());
+
+    // Act
+    List<HasMetadata> objects = renderer.render(RELEASE, MINUTES, OWNERS, view);
+
+    // Assert: the scraper on the management port, then each borrowing airlock's pods on the
+    // lending port; the ingress controller reaches no port of it
+    assertThat(ingressPeers(findPolicy(objects, MINUTES_POD)))
+        .containsExactly(
+            "{}/{aisolate.dev/scraper=true}:" + Renderer.MANAGEMENT_PORT,
+            "{aisolate.dev/airlock=budget,aisolate.dev/role=airlock}:8082",
+            "{aisolate.dev/airlock=workforce-cost,aisolate.dev/role=airlock}:8082");
+    // What it lends is written as for any lending version
+    assertThat(Lent.parse(readFile(findSecret(objects, MINUTES_LENDING), Lent.FILE)).to())
+        .extracting(Lent.Entry::airlock, Lent.Entry::secretSha256)
+        .containsExactly(tuple("budget", otherSha256), tuple(BORROWER, SECRET_SHA256));
+  }
+
+  @Test
+  void
+      givenAConnectorWhoseGlobalSpaceAndAirlockDefineMappedModelsAndDataSources_whenRendered_thenItsEgressIsDnsTheToolServerTheCollectorTheIngestAndTheIdentityProviderAlone() {
+    // Arrange: the proxy off and every host mapped: the global and the space's models on the
+    // model server, the global and hr-assistant's nomic on the model host, every level's data
+    // source on the database, and minutes on a host of its own
+    Renderer direct =
+        new Renderer(
+            TestSettings.withEgressHost(
+                TestSettings.withProxy(MAPPED, false),
+                TestSettings.PROXIED_HOST,
+                Map.of("cidr", "10.20.30.50/32", "port", 443)));
+    Configuration release =
+        withToolServers(RELEASE, minutesAt("https://" + MAPPED_TOOL_HOST + "/mcp"));
+
+    // Act
+    List<HasMetadata> objects = direct.render(release, MINUTES, OWNERS);
+    List<HasMetadata> sibling = direct.render(release, HR_V1, OWNERS);
+
+    // Assert: the peers whole and in order; the chat version beside it reaches the model hosts
+    // and the database, and never the tool server's host
+    assertThat(egressPeers(findPolicy(objects, MINUTES_POD)))
+        .containsExactly(
+            "k8s-app=kube-dns:53",
+            MAPPED_TOOL_PEER,
+            "app=tempo:4318",
+            "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+            "app=keycloak:8080");
+    assertThat(egressPeers(findPolicy(sibling, HR_POD)))
+        .contains("10.20.30.50/32:443", "192.168.49.1/32:11434", "app=acme-db:5432")
+        .doesNotContain(MAPPED_TOOL_PEER);
+  }
+
+  @Test
+  void givenAConnectorOnAProxiedHost_whenRendered_thenNoPeerForTheHostAndTheProxysRule() {
+    // Arrange / Act: minutes on the host the egress proxy lets through
+    List<HasMetadata> objects = renderer.render(RELEASE, MINUTES, OWNERS);
+
+    // Assert: the proxy's rule stands for the host, and the JVM sends it there, the host being no
+    // direct one
+    assertThat(egressPeers(findPolicy(objects, MINUTES_POD)))
+        .containsExactly(
+            "k8s-app=kube-dns:53",
+            "app=tempo:4318",
+            "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+            "app=keycloak:8080",
+            "aisolate.dev/role=egress-proxy:3128");
+    assertThat(findEnv(findDeployment(objects, MINUTES_POD), "JDK_JAVA_OPTIONS"))
+        .startsWith("-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 ")
+        .doesNotContain(TestSettings.PROXIED_HOST);
+  }
+
+  static Stream<Arguments> connectorsBesideTheProxy() {
+    String mapped = "https://" + MAPPED_TOOL_HOST + "/mcp";
+    String proxy = "aisolate.dev/role=egress-proxy:3128";
+    List<String> common =
+        List.of("app=tempo:4318", "app=backend:" + Renderer.AUDIT_INGEST_PORT, "app=keycloak:8080");
+    return Stream.of(
+        arguments(
+            named("a mapped tool server, the identity provider reached directly", MAPPED),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common)
+                .flatMap(List::stream)
+                .toList()),
+        arguments(
+            named("a proxied tool server", MAPPED),
+            MINUTES_URL,
+            Stream.of(List.of("k8s-app=kube-dns:53"), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()),
+        arguments(
+            named(
+                "a mapped tool server, the identity provider proxied",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "keycloak.localtest.me"))),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()),
+        // The pod fetches its keys at the JWK set's host, which need not be the issuer's: that
+        // host alone proxied still sends the pod through the proxy
+        arguments(
+            named(
+                "a mapped tool server, the JWK set's host alone proxied, the issuer reached"
+                    + " directly",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "keycloak.aisolate-dev.svc"))),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()),
+        // A proxied host has no peer of its own, so the collector's goes with it
+        arguments(
+            named(
+                "a mapped tool server, the identity provider reached directly, the collector"
+                    + " proxied",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "tempo.aisolate-monitoring.svc"))),
+            mapped,
+            List.of(
+                "k8s-app=kube-dns:53",
+                MAPPED_TOOL_PEER,
+                "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+                "app=keycloak:8080",
+                proxy)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("connectorsBesideTheProxy")
+  void
+      givenTheProxyOn_whenAConnectorIsRendered_thenItsPolicyNamesTheProxyOnlyWhenItsToolServerTheIdentityProviderOrTheCollectorIsProxied(
+          ControllerProperties settings, String url, List<String> peers) {
+    // Arrange: the proxy lets every pod it admits through to every domain on its one list, the
+    // proxied model hosts among them
+    Renderer proxied = new Renderer(settings);
+    Configuration release = withToolServers(RELEASE, minutesAt(url));
+
+    // Act
+    List<HasMetadata> connector = proxied.render(release, MINUTES, OWNERS);
+    List<HasMetadata> chat = proxied.render(release, HR_V1, OWNERS);
+
+    // Assert: the connector's peers whole, so its pod reaches the proxy only for a host it needs
+    // through it; its JVM keeps its route; both policies of the chat version beside it keep the
+    // proxy's rule
+    assertThat(egressPeers(findPolicy(connector, MINUTES_POD))).containsExactlyElementsOf(peers);
+    assertThat(findEnv(findDeployment(connector, MINUTES_POD), "JDK_JAVA_OPTIONS"))
+        .startsWith("-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 ");
+    assertThat(of(chat, NetworkPolicy.class))
+        .hasSize(2)
+        .allSatisfy(policy ->
+            assertThat(egressPeers(policy)).contains("aisolate.dev/role=egress-proxy:3128"));
+  }
+
+  @Test
+  void
+      givenAConnector_whenRendered_thenItsEnvHoldsItsToolServerAndItsSecretByReferenceAndNoModelDataSourceOrMcpServer() {
+    // Arrange / Act
+    Deployment pod = findDeployment(renderer.render(RELEASE, MINUTES, OWNERS), MINUTES_POD);
+    Deployment chat = findDeployment(renderer.render(RELEASE, HR_V1, OWNERS), HR_POD);
+
+    // Assert: what lends and the person's call limit, what every airlock pod is told, then its
+    // tool server; no model, data source, MCP server, conversations, gateway limit or code
+    List<String> common =
+        List.of(
+            "AISOLATE_ISSUER_URI",
+            "SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI",
+            "AISOLATE_ROLES_CLAIM",
+            "JDK_JAVA_OPTIONS",
+            "MANAGEMENT_OTLP_TRACING_ENDPOINT",
+            "AISOLATE_AUDIT_URL",
+            AUDIT_TEXT,
+            "AISOLATE_AUDIT_TOKEN_FILE",
+            "AISOLATE_AUDIT_BUFFER_DIR",
+            "AISOLATE_AUDIT_FAIL_CLOSED",
+            "AISOLATE_AUDIT_STDOUT");
+    List<String> expected =
+        new ArrayList<>(
+            List.of(
+                "AISOLATE_AIRLOCK",
+                "AISOLATE_VERSION",
+                "AISOLATE_CONFIG_DIR",
+                "AISOLATE_CONFIG_REVISION",
+                "AISOLATE_LENDING_DIR",
+                "AISOLATE_TOOLS_CALLS_PER_MINUTE",
+                "AISOLATE_TOOLS_PODS",
+                "AISOLATE_PUBLIC_URL",
+                "AISOLATE_CORS_ALLOWED_ORIGINS"));
+    expected.addAll(common);
+    expected.addAll(CONNECTOR_ENV);
+    assertThat(listEnvNames(pod)).containsExactlyElementsOf(expected);
+    assertThat(common)
+        .allSatisfy(name -> assertThat(findEnv(pod, name)).isEqualTo(findEnv(chat, name)));
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_TOOL_SERVER")).isEqualTo("minutes");
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_URL")).isEqualTo(MINUTES_URL);
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_AUDIENCE")).isEqualTo("minutes-api");
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_CLIENT_ID")).isEqualTo("aisolate-minutes");
+    assertThat(findEnv(pod, "AISOLATE_CONNECTOR_MAX_ANSWER_BYTES")).isEqualTo("262144");
+    // The client's secret by reference alone: no object holds its value, and the pod does not
+    // start without the Secret
+    assertThat(Renderer.CLIENT_SECRET_KEY).isEqualTo("clientSecret");
+    assertThat(listEnv(pod))
+        .filteredOn(e -> e.getName().equals("AISOLATE_CONNECTOR_CLIENT_SECRET"))
+        .containsExactly(
+            new EnvVarBuilder()
+                .withName("AISOLATE_CONNECTOR_CLIENT_SECRET")
+                .withNewValueFrom()
+                .withNewSecretKeyRef("clientSecret", MINUTES_SECRET, false)
+                .endValueFrom()
+                .build());
+    assertThat(listSecretKeys(pod)).containsExactly(MINUTES_SECRET + "/clientSecret");
+  }
+
+  @Test
+  void givenAConnectorWithoutAClientId_whenRendered_thenNoClientIdVariable() {
+    // Arrange: minutes written without clientId, for AIsolate's own client
+    Configuration release =
+        withToolServers(
+            RELEASE,
+            new AirlockDocument.ToolServer(
+                "minutes", MINUTES_URL, "minutes-api", null, MINUTES_SECRET));
+
+    // Act
+    Deployment pod = findDeployment(renderer.render(release, MINUTES, OWNERS), MINUTES_POD);
+
+    // Assert: the pod then takes its own audience, which the controller does not know
+    assertThat(listEnvNames(pod))
+        .filteredOn(name -> name.startsWith("AISOLATE_CONNECTOR_"))
+        .containsExactlyElementsOf(
+            CONNECTOR_ENV.stream().filter(name -> !name.endsWith("_CLIENT_ID")).toList());
+  }
+
+  @Test
+  void
+      givenAConnectorWithAViewThatHoldsABorrowing_whenRendered_thenItsBorrowedFileIsEmptyAndItsPolicyHasNoLendingEgress() {
+    // Arrange: beside what the connector lends, a lending to hr-assistant, which its chat version
+    // borrows
+    LendingView lendsAlone =
+        new LendingView(
+            List.of(
+                new LendingView.Lent(PLANNING, BORROWER, List.of("search_minutes"), SECRET_SHA256)),
+            List.of());
+    LendingView view =
+        new LendingView(
+            lendsAlone.lent(),
+            List.of(
+                new LendingView.Borrowed(
+                    HR, LENDER, "v2", Borrowed.AIRLOCK, SECRET, List.of("read_headcount"))));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(RELEASE, MINUTES, OWNERS, view);
+
+    // Assert: a connector borrows nothing, so it holds no lending's secret and reaches no lending
+    // pod; every object is the one without the borrowing
+    Secret lending = findSecret(objects, MINUTES_LENDING);
+    assertThat(readFile(lending, Borrowed.FILE)).isEqualTo("{\"from\":[]}");
+    assertThat(lending.getData().keySet())
+        .allSatisfy(file -> assertThat(readFile(lending, file)).doesNotContain(SECRET));
+    assertThat(egressPeers(findPolicy(objects, MINUTES_POD)))
+        .noneMatch(peer -> peer.endsWith(":" + Renderer.LENDING_PORT));
+    assertThat(objects).isEqualTo(renderer.render(RELEASE, MINUTES, OWNERS, lendsAlone));
+  }
+
+  @Test
+  void
+      givenAnAirlockWithAChatVersionAndAConnector_whenTheChatVersionIsRendered_thenNoToolServerReachesIt() {
+    // Arrange: minutes on a host the admin maps, so that a rule to it would show
+    Renderer mapped = new Renderer(MAPPED);
+    Configuration release =
+        withToolServers(RELEASE, minutesAt("https://" + MAPPED_TOOL_HOST + "/mcp"));
+
+    // Act
+    List<HasMetadata> chat = mapped.render(release, HR_V1, OWNERS);
+    List<HasMetadata> connector = mapped.render(release, MINUTES, OWNERS);
+
+    // Assert: its Airlock served without the key, so its pods never learn the address; no object
+    // of it names a connector variable or the server's Secret; no policy of it reaches the host,
+    // which the connector's pod alone reaches
+    assertThat(of(chat, ConfigMap.class).getFirst().getData().get("Airlock-hr-assistant.yaml"))
+        .doesNotContain("toolServers");
+    assertThat(servedAirlock(chat).spec().toolServers()).isNull();
+    assertThat(renderYaml(mapped, release, HR_V1))
+        .doesNotContain("AISOLATE_CONNECTOR_")
+        .doesNotContain(MINUTES_SECRET)
+        .doesNotContain(MAPPED_TOOL_HOST + "/mcp")
+        .doesNotContain("minutes-api");
+    assertThat(of(chat, NetworkPolicy.class))
+        .hasSize(2)
+        .allSatisfy(policy -> assertThat(egressPeers(policy)).doesNotContain(MAPPED_TOOL_PEER));
+    assertThat(egressPeers(findPolicy(connector, MINUTES_POD))).contains(MAPPED_TOOL_PEER);
+  }
+
+  @Test
+  void givenTwoConnectorsOfOneAirlock_whenRendered_thenEachIsServedAndGivenItsOwnToolServerAlone() {
+    // Arrange: hr-assistant-archive, a second connector, of archive on the host the admin maps;
+    // minutes behind the proxy
+    AirlockDocument.ToolServer archive =
+        new AirlockDocument.ToolServer(
+            "archive",
+            "https://" + MAPPED_TOOL_HOST + "/archive",
+            "archive-api",
+            null,
+            ARCHIVE_SECRET);
+    AirlockDocument.ToolServer moved =
+        new AirlockDocument.ToolServer(
+            "archive", archive.url() + "/v2", "archive-api", null, ARCHIVE_SECRET);
+    Configuration release =
+        withConnector(withToolServers(RELEASE, MINUTES_SERVER, archive), ARCHIVE, "archive");
+    Configuration changed = withToolServers(release, MINUTES_SERVER, moved);
+    Renderer mapped = new Renderer(MAPPED);
+
+    // Act
+    List<HasMetadata> minutes = mapped.render(release, MINUTES, OWNERS);
+    List<HasMetadata> other = mapped.render(release, ARCHIVE, OWNERS);
+
+    // Assert: each is served its own tool server alone, told of it alone, reads its own Secret
+    // alone and reaches its own host alone
+    assertThat(servedToolServers(minutes)).containsExactly(MINUTES_SERVER);
+    assertThat(servedToolServers(other)).containsExactly(archive);
+    Deployment minutesPod = findDeployment(minutes, MINUTES_POD);
+    Deployment otherPod = findDeployment(other, ARCHIVE_POD);
+    assertThat(findEnv(minutesPod, "AISOLATE_CONNECTOR_TOOL_SERVER")).isEqualTo("minutes");
+    assertThat(findEnv(otherPod, "AISOLATE_CONNECTOR_TOOL_SERVER")).isEqualTo("archive");
+    assertThat(findEnv(otherPod, "AISOLATE_CONNECTOR_URL")).isEqualTo(archive.url());
+    assertThat(listSecretKeys(minutesPod)).containsExactly(MINUTES_SECRET + "/clientSecret");
+    assertThat(listSecretKeys(otherPod)).containsExactly(ARCHIVE_SECRET + "/clientSecret");
+    assertThat(egressPeers(findPolicy(minutes, MINUTES_POD))).doesNotContain(MAPPED_TOOL_PEER);
+    assertThat(egressPeers(findPolicy(other, ARCHIVE_POD))).contains(MAPPED_TOOL_PEER);
+    // A change to one server restarts its connector alone
+    assertThat(Renderer.selectServedDocuments(changed, ARCHIVE).revision())
+        .isNotEqualTo(Renderer.selectServedDocuments(release, ARCHIVE).revision());
+    assertThat(List.of(MINUTES, HR_V1))
+        .allSatisfy(version ->
+            assertThat(Renderer.selectServedDocuments(changed, version).revision())
+                .isEqualTo(Renderer.selectServedDocuments(release, version).revision()));
+  }
+
+  @Test
+  void
+      givenALendingFromAConnectorAndOneFromAnAirlock_whenTheirBorrowerIsRendered_thenItsFileNamesEachKindAndBorrowedReadsIt() {
+    // Arrange: workforce-cost borrows read_headcount of hr-contracts' v2, a chat version, and
+    // search_minutes of hr-assistant's connector
+    String otherSecret = "Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7Ba6_-Yx";
+    LendingView view =
+        new LendingView(
+            List.of(),
+            List.of(
+                new LendingView.Borrowed(
+                    HR, LENDER, "v2", Borrowed.AIRLOCK, otherSecret, List.of("read_headcount")),
+                new LendingView.Borrowed(
+                    "hr-acme",
+                    "hr-assistant",
+                    "minutes",
+                    Borrowed.CONNECTOR,
+                    SECRET,
+                    List.of("search_minutes"))));
+
+    // Act: the file as the borrowing version's airlock pod reads it
+    String file =
+        readFile(
+            findSecret(
+                renderer.render(BORROWER_RELEASE, BORROWER_V1, OWNERS, view),
+                "planning-workforce-cost-v1-lending"),
+            Borrowed.FILE);
+    Borrowed borrowed = Borrowed.parse(file);
+
+    // Assert: each entry's kind, written from the lending version's document, read back by the
+    // pod's reader, which takes it from this file alone
+    assertThat(file)
+        .contains("\"version\":\"minutes\",\"kind\":\"connector\"")
+        .contains("\"version\":\"v2\",\"kind\":\"airlock\"");
+    assertThat(borrowed.lendings())
+        .extracting(Borrowed.Entry::airlock, Borrowed.Entry::kind, Borrowed.Entry::connector)
+        .containsExactly(
+            tuple("hr-assistant", Borrowed.CONNECTOR, true),
+            tuple(LENDER, Borrowed.AIRLOCK, false));
+  }
+
+  /** The Airlock a version's ConfigMap serves its pods. */
+  private static AirlockDocument servedAirlock(List<HasMetadata> objects) {
+    return ConfigurationLoader.parse(of(objects, ConfigMap.class).getFirst().getData())
+        .airlocks()
+        .get("hr-assistant");
+  }
+
+  /** The tool servers of the Airlock a version's ConfigMap serves its pods. */
+  private static List<AirlockDocument.ToolServer> servedToolServers(List<HasMetadata> objects) {
+    return servedAirlock(objects).toolServers();
+  }
+
+  /** minutes at {@code url}, its other fields the fixture's. */
+  private static AirlockDocument.ToolServer minutesAt(String url) {
+    return new AirlockDocument.ToolServer(
+        "minutes",
+        url,
+        MINUTES_SERVER.audience(),
+        MINUTES_SERVER.clientId(),
+        MINUTES_SERVER.secretRef());
+  }
+
+  /** The release with hr-assistant defining {@code toolServers} in place of its own. */
+  private static Configuration withToolServers(
+      Configuration release, AirlockDocument.ToolServer... toolServers) {
+    AirlockDocument hr = release.airlocks().get("hr-assistant");
+    Map<String, AirlockDocument> airlocks = new LinkedHashMap<>(release.airlocks());
+    airlocks.put(
+        hr.name(),
+        new AirlockDocument(
+            hr.metadata(), TestResources.withToolServers(hr.spec(), List.of(toolServers))));
+    return new Configuration(
+        release.revision(),
+        release.global(),
+        release.spaces(),
+        airlocks,
+        release.airlockVersions());
+  }
+
+  /**
+   * The release with {@code name}, a connector of hr-assistant labelled {@code toolServer}, listing
+   * that tool server's {@code search_<toolServer>}.
+   */
+  private static Configuration withConnector(
+      Configuration release, String name, String toolServer) {
+    Map<String, AirlockVersionDocument> versions = new LinkedHashMap<>(release.airlockVersions());
+    versions.put(
+        name,
+        new AirlockVersionDocument(
+            new Metadata(name),
+            TestResources.connector(
+                "hr-assistant", toolServer, toolServer, List.of("search_" + toolServer))));
+    return new Configuration(
+        release.revision(), release.global(), release.spaces(), release.airlocks(), versions);
   }
 
   /** hr-contracts' v2 lends {@code tools} to workforce-cost. */
@@ -1698,7 +2282,10 @@ class RendererTest {
   /** workforce-cost borrows {@code tools} of hr-contracts, lent by its version {@code version}. */
   private static LendingView borrows(String version, String... tools) {
     return new LendingView(
-        List.of(), List.of(new LendingView.Borrowed(HR, LENDER, version, SECRET, List.of(tools))));
+        List.of(),
+        List.of(
+            new LendingView.Borrowed(
+                HR, LENDER, version, Borrowed.AIRLOCK, SECRET, List.of(tools))));
   }
 
   /** hr's release: hr-contracts with {@code lending}, or none, and its v1 and v2. */
@@ -1811,28 +2398,33 @@ class RendererTest {
             "another airlock's description",
             "airlocks.yaml",
             (UnaryOperator<String>) y -> y.replace("Founders finance", "Founders"),
+            false,
             false),
         Arguments.of(
             "another version's prompt",
             "airlock-versions.yaml",
             (UnaryOperator<String>) y -> y.replace("founders only", "founders, only"),
+            false,
             false),
         Arguments.of(
             "the airlock's roles",
             "airlocks.yaml",
             (UnaryOperator<String>) y -> y.replace(", hr]", "]"),
+            true,
             true),
         Arguments.of(
             "the version's jar digest",
             "airlock-versions.yaml",
             (UnaryOperator<String>) y -> y.replace("sha256:784c", "sha256:884c"),
-            true),
+            true,
+            false),
         // Its pods read the list at start: without a new revision they would keep the old one
         Arguments.of(
             "the version's testers",
             "airlock-versions.yaml",
             (UnaryOperator<String>) y -> addDraft(y, "[eric@example.com]"),
-            true),
+            true,
+            false),
         // One team's lending never restarts its own pods: they are served the Airlock without it
         Arguments.of(
             "its Airlock gains a lending",
@@ -1844,13 +2436,42 @@ class RendererTest {
                         "callers: [\"*\"]\n  lending:\n    version: v1\n    to:\n"
                             + "      - {space: planning, airlock: workforce-cost,"
                             + " tools: [read_records]}\n  llms:"),
-            false));
+            false,
+            false),
+        // A version is served no tool server but the one its connector block names: a server
+        // added beside restarts no pod, since no connector names it yet
+        Arguments.of(
+            "its Airlock gains a tool server",
+            "airlocks.yaml",
+            (UnaryOperator<String>)
+                y ->
+                    y.replace(
+                        "  toolServers:\n",
+                        "  toolServers:\n"
+                            + "    - {id: archive, url: https://archive.internal.example/mcp,"
+                            + " audience: archive-api, secretRef:"
+                            + " hr-acme-hr-assistant-ts-archive-k3x9pa}\n"),
+            false,
+            false),
+        // The connector's pod reads the address at start, so it restarts; the chat version never
+        // learnt the address, so it does not
+        Arguments.of(
+            "its tool server's address changes",
+            "airlocks.yaml",
+            (UnaryOperator<String>) y -> y.replace(MINUTES_URL, MINUTES_URL + "/v2"),
+            false,
+            true));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("changes")
   void givenOneDocumentChanged_whenRendered_thenOnlyAVersionServingItGetsANewRevision(
-      String change, String file, UnaryOperator<String> edit, boolean restarts) throws IOException {
+      String change,
+      String file,
+      UnaryOperator<String> edit,
+      boolean restartsTheChatVersion,
+      boolean restartsTheConnector)
+      throws IOException {
     // Arrange: a fixture string that drifted would leave the release as it is
     Configuration changed = parse(file, edit);
     assertThat(changed.revision()).isNotEqualTo(RELEASE.revision());
@@ -1858,9 +2479,12 @@ class RendererTest {
     // Act
     String before = Renderer.selectServedDocuments(RELEASE, HR_V1).revision();
     String after = Renderer.selectServedDocuments(changed, HR_V1).revision();
+    String connectorBefore = Renderer.selectServedDocuments(RELEASE, MINUTES).revision();
+    String connectorAfter = Renderer.selectServedDocuments(changed, MINUTES).revision();
 
     // Assert: a pod restarts when what it serves changes, never for a sibling's change
-    assertThat(after.equals(before)).isEqualTo(!restarts);
+    assertThat(after.equals(before)).isEqualTo(!restartsTheChatVersion);
+    assertThat(connectorAfter.equals(connectorBefore)).isEqualTo(!restartsTheConnector);
   }
 
   // Survives beside the golden as a regeneration guard: discovery leaks no e-mail or secret.

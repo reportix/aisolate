@@ -18,6 +18,7 @@ import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import io.javaoperatorsdk.operator.processing.event.source.EventSource;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,22 +36,43 @@ import lombok.RequiredArgsConstructor;
  * <p>A chat version's lending Secret holds what it lends and what its airlock is lent, resolved
  * again from the resources each pass ({@link Releases#lendingOf}); a lending Secret gives it a
  * value and nothing else, and this pass never writes one. A borrowed tool it lists and is not given
- * is left out and told in its status, and the version keeps running.
+ * is left out and told in its status, and the version keeps running. A connector's holds what it
+ * lends alone.
+ *
+ * <p>On an install without a backend, a connector whose tool server's Secret is absent or holds no
+ * client secret runs nothing either ({@link Releases#toolServerSecretProblem}), and its pass comes
+ * back after {@link #SECRET_RECHECK}: no event tells it of that Secret.
  */
 @RequiredArgsConstructor
 public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
 
   private static final String KIND = "AirlockVersion";
 
+  /**
+   * How soon a connector held back for its tool server's Secret is looked at again. The Secret is
+   * read by name and not watched, so a pipeline that applies it after the version is seen within
+   * this, with nothing else changed.
+   */
+  static final Duration SECRET_RECHECK = Duration.ofSeconds(30);
+
   private final Releases releases;
+
+  /** One pass's status, and whether to come back without an event. */
+  private record Pass(ResourceStatus status, boolean recheck) {
+    Pass(ResourceStatus status) {
+      this(status, false);
+    }
+  }
 
   @Override
   public UpdateControl<AirlockVersion> reconcile(
       AirlockVersion version, Context<AirlockVersion> context) {
-    return Releases.patchIfChanged(version, serve(version));
+    Pass pass = serve(version);
+    UpdateControl<AirlockVersion> control = Releases.patchIfChanged(version, pass.status());
+    return pass.recheck() ? control.rescheduleAfter(SECRET_RECHECK) : control;
   }
 
-  private ResourceStatus serve(AirlockVersion version) {
+  private Pass serve(AirlockVersion version) {
     String name = version.getMetadata().getName();
     Long generation = version.getMetadata().getGeneration();
     Releases.Snapshot snapshot = releases.read();
@@ -59,21 +81,30 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
     Optional<String> space = airlock.flatMap(snapshot::findSpaceOf);
     if (space.isEmpty()) {
       releases.deleteOwnedExcept(KIND, name, airlock.orElse(named), List.of());
-      return ResourceStatus.orphaned(
-          generation,
-          airlock
-              .map(a -> "the Space of its Airlock " + a + " does not exist")
-              .orElse(
-                  named == null
-                      ? "spec.airlock is required"
-                      : "its Airlock " + named + " does not exist"));
+      return new Pass(
+          ResourceStatus.orphaned(
+              generation,
+              airlock
+                  .map(a -> "the Space of its Airlock " + a + " does not exist")
+                  .orElse(
+                      named == null
+                          ? "spec.airlock is required"
+                          : "its Airlock " + named + " does not exist")));
     }
     Release release = releases.load(snapshot, space.get());
     if (!release.serves(KIND, name)) {
       releases.deleteOwnedExcept(KIND, name, airlock.get(), List.of());
       List<String> problems = new ArrayList<>(release.problemsOf(KIND, name));
       problems.add(Releases.HELD_BACK);
-      return ResourceStatus.invalid(generation, problems);
+      return new Pass(ResourceStatus.invalid(generation, problems));
+    }
+    // A pod whose env names a Secret that is not there waits unstarted and tells nobody why: held
+    // back as a broken version is, it says why in its status instead
+    Optional<String> noSecret = releases.toolServerSecretProblem(release, name);
+    if (noSecret.isPresent()) {
+      releases.deleteOwnedExcept(KIND, name, airlock.get(), List.of());
+      return new Pass(
+          ResourceStatus.invalid(generation, List.of(noSecret.get(), Releases.HELD_BACK)), true);
     }
     Releases.VersionLending lending = releases.lendingOf(snapshot, release, name);
     List<HasMetadata> objects =
@@ -94,9 +125,10 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
       }
     }
     // A borrowed tool it is not given is left out and told: it never holds the version back
-    return complete
-        ? ResourceStatus.ready(revision, generation, ready, lending.problems())
-        : ResourceStatus.pending(revision, generation, ready, lending.problems());
+    return new Pass(
+        complete
+            ? ResourceStatus.ready(revision, generation, ready, lending.problems())
+            : ResourceStatus.pending(revision, generation, ready, lending.problems()));
   }
 
   @Override

@@ -60,6 +60,10 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
         # The gateway's endpoint is built once, in the Java airlock; mapped here it would be a chat version without a
         # model, and the start would fail without saying why
         raise ValueError("AISOLATE_VERSION names a gateway, which runs on the Java airlock's image")
+    if v.connector is not None:
+        # A connector's pod is the Java airlock's image alone, as a gateway's: mapped here it would be a chat version
+        # without a model, and the start would fail without saying why
+        raise ValueError("AISOLATE_VERSION names a connector, which runs on the Java airlock's image")
     # Its own tools alone: a borrowed name is the lending airlock's tool, never one this pod serves, which its
     # exchanges offer apart, once its lending airlock lists it
     return Airlock(space=v.space, id=v.airlock, version=v.label, revision=configuration.revision,

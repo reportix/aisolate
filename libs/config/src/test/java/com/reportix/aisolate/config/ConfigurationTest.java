@@ -20,6 +20,21 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class ConfigurationTest {
 
+  private static final AirlockDocument.ToolServer ARCHIVE =
+      new AirlockDocument.ToolServer(
+          "archive",
+          "https://archive.internal.example/mcp",
+          "archive-api",
+          null,
+          "hr-acme-hr-assistant-ts-archive-k3x9pa");
+  private static final AirlockDocument.ToolServer LEDGER =
+      new AirlockDocument.ToolServer(
+          "ledger",
+          "http://ledger.hr-acme.svc:8080/mcp",
+          "ledger-api",
+          "aisolate-ledger",
+          "hr-acme-hr-assistant-ts-ledger-p2m7qd");
+
   @Test
   void givenVersionsOfTwoAirlocks_whenLookedUp_thenEachAirlockHasItsOwnInDocumentOrder() {
     // Arrange
@@ -197,6 +212,86 @@ class ConfigurationTest {
 
     // Assert: the entries llmsOf resolves, whole
     assertThat(llms).containsExactlyElementsOf(expected.stream().map(id -> llm(id, id)).toList());
+  }
+
+  static Stream<Arguments> versionsAskedForTheirToolServer() {
+    return Stream.of(
+        // Looked up by id, not by place: ledger is the second entry
+        arguments(
+            named("a connector of ledger", new AirlockVersionDocument.Connector("ledger")),
+            null,
+            LEDGER),
+        arguments(
+            named("a connector of archive", new AirlockVersionDocument.Connector("archive")),
+            null,
+            ARCHIVE),
+        // The loader refuses a tool server its airlock does not define; past it, nothing is
+        // invented
+        arguments(
+            named(
+                "a connector of a tool server the airlock lacks",
+                new AirlockVersionDocument.Connector("minutes")),
+            null,
+            null),
+        arguments(named("a chat version", null), null, null),
+        arguments(
+            named("a gateway", null),
+            new AirlockVersionDocument.Gateway(List.of("granite"), null),
+            null));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("versionsAskedForTheirToolServer")
+  void givenAConnector_whenItsToolServerIsAsked_thenItsAirlocksEntryOfThatId(
+      AirlockVersionDocument.Connector connector,
+      AirlockVersionDocument.Gateway gateway,
+      AirlockDocument.ToolServer expected) {
+    // Arrange: the airlock defines two tool servers; a version with neither block is a chat version
+    Configuration catalogue = buildConfiguration(level -> List.of(), level -> List.of());
+    AirlockDocument.Spec airlock = catalogue.airlocks().get("hr-assistant").spec();
+    Configuration configuration =
+        new Configuration(
+            "rev",
+            catalogue.global(),
+            catalogue.spaces(),
+            Map.of(
+                "hr-assistant",
+                new AirlockDocument(
+                    new Metadata("hr-assistant"),
+                    new AirlockDocument.Spec(
+                        airlock.space(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of(ARCHIVE, LEDGER)))),
+            Map.of(
+                "hr-assistant-v1",
+                new AirlockVersionDocument(
+                    new Metadata("hr-assistant-v1"),
+                    new AirlockVersionDocument.Spec(
+                        "hr-assistant",
+                        "v1",
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of("search_minutes"),
+                        null,
+                        null,
+                        null,
+                        null,
+                        gateway,
+                        connector))));
+
+    // Act
+    AirlockDocument.ToolServer toolServer = configuration.toolServerOf("hr-assistant-v1");
+
+    // Assert: the entry whole, as its airlock defines it
+    assertThat(toolServer).isEqualTo(expected);
   }
 
   static Stream<Arguments> lookupsOfUnknownNames() {

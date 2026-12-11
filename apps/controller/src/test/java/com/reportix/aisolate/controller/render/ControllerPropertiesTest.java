@@ -484,6 +484,55 @@ class ControllerPropertiesTest {
         .hasMessage("platform.lending.maxAirlocks is at least 1, not " + written);
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "'connectors: {maxAnswerBytes: 1024}', 1024",
+        "'connectors: {}', 262144",
+        "null, 262144"
+      },
+      nullValues = "null")
+  void givenSettingsYaml_whenBound_thenTheConnectorsAnswerLimitBindsAndDefaultsTo256KiB(
+      String connectors, long bound) throws IOException {
+    // Arrange: the chart's platform.connectors.maxAnswerBytes, a block without it, or a
+    // settings.yaml from a chart that predates connectors
+    String yaml =
+        """
+        aisolate:
+          controller:
+            %s
+        """
+            .formatted(connectors == null ? "namespace: aisolate" : connectors);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.connectors().maxAnswerBytes()).isEqualTo(bound);
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, -1})
+  void givenAConnectorsAnswerLimitBelowOne_whenBound_thenTheBindingFails(long written) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            connectors: {maxAnswerBytes: %d}
+        """
+            .formatted(written);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start rather than render connectors that fail every call
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage("platform.connectors.maxAnswerBytes is at least 1, not " + written);
+  }
+
   @Test
   void givenAToolCallLimitBelowTheReplicas_whenBound_thenTheBindingFailsNamingBoth() {
     // Arrange: 3 pods would each admit one call, 3 a minute together where the install says 2

@@ -16,10 +16,12 @@ import tools.jackson.databind.JsonNode;
  * <p>The controller writes the file into the version's lending Secret beside {@code lent.json}, and
  * the kubelet swaps it under the running pod when a lending to the airlock is made, moved or
  * withdrawn: so it is read at each exchange and never cached. It holds each lending's secret, which
- * the pod sends to the lending pod's address alone. The file is the controller's or it lends
- * nothing: no entry of a text the controller did not write is believed, whatever the other entries
- * hold. Above all an entry whose url is not the address its own fields give is no entry the
- * controller wrote, and the person's token would go wherever it named.
+ * the pod sends to the lending pod's address alone, and each lending version's kind, an airlock or
+ * a connector, which the pod takes from this file and never from what a lender answers. The file is
+ * the controller's or it lends nothing: no entry of a text the controller did not write is
+ * believed, whatever the other entries hold. Above all an entry whose url is not the address its
+ * own fields give is no entry the controller wrote, and the person's token would go wherever it
+ * named.
  *
  * @param lendings the lendings to this airlock, in the file's order
  */
@@ -31,6 +33,15 @@ public record Borrowed(List<Entry> lendings) {
   /** What an airlock borrows that borrows nothing, or whose file is not the controller's. */
   public static final Borrowed NOTHING = new Borrowed(List.of());
 
+  /** The kind of a lending version that is a chat version's airlock. */
+  public static final String AIRLOCK = "airlock";
+
+  /** The kind of a lending version that is a connector, which relays to an outside tool server. */
+  public static final String CONNECTOR = "connector";
+
+  /** Every kind the controller writes, and so the only ones read. */
+  private static final Set<String> KINDS = Set.of(AIRLOCK, CONNECTOR);
+
   /**
    * The port of every chat version's airlock pod that serves its lending entry, and nothing else.
    */
@@ -41,24 +52,40 @@ public record Borrowed(List<Entry> lendings) {
   }
 
   /**
-   * One lending to this airlock: the lending version, its entry's address, the secret, the tools.
+   * One lending to this airlock: the lending version, its kind, its entry's address, the secret,
+   * the tools.
    *
    * @param space the lending airlock's space
    * @param airlock the lending airlock's id
    * @param version the label of the lending version, whose airlock pod answers
-   * @param url {@link #address} of the three above
+   * @param kind {@link #AIRLOCK} or {@link #CONNECTOR}: what the lending version is, as the
+   *     controller wrote it from that version's document. The pod takes it from here alone, never
+   *     from what the lender answers
+   * @param url {@link #address} of the space, the airlock and the version
    * @param secret the text the pod sends in {@code AIsolate-Lending}
    * @param tools those lent, in the file's order; empty lends no tool
    */
   public record Entry(
-      String space, String airlock, String version, String url, String secret, List<String> tools) {
+      String space,
+      String airlock,
+      String version,
+      String kind,
+      String url,
+      String secret,
+      List<String> tools) {
     public Entry {
       Objects.requireNonNull(space, "space");
       Objects.requireNonNull(airlock, "airlock");
       Objects.requireNonNull(version, "version");
+      Objects.requireNonNull(kind, "kind");
       Objects.requireNonNull(url, "url");
       Objects.requireNonNull(secret, "secret");
       tools = List.copyOf(tools);
+    }
+
+    /** Whether the lending version is a connector. */
+    public boolean connector() {
+      return CONNECTOR.equals(kind);
     }
 
     /** Without the secret: an entry logged or in an exception's message must not carry it. */
@@ -70,6 +97,8 @@ public record Borrowed(List<Entry> lendings) {
           + airlock
           + ", version="
           + version
+          + ", kind="
+          + kind
           + ", url="
           + url
           + ", tools="
@@ -91,11 +120,12 @@ public record Borrowed(List<Entry> lendings) {
   /**
    * The file's text; {@link #NOTHING} unless it is the controller's: one JSON object whose {@code
    * from} is an array of entries, each with {@code space} and {@code airlock} ids ({@link
-   * Names#SLUG}), {@code version} a version's label ({@link Names#VERSION_LABEL}), {@code url}
-   * exactly the {@link #address} of those three, {@code secret} a secret ({@link Lent#isSecret})
-   * and {@code tools} an array of strings that are not empty, no airlock in two entries. It is read
-   * as {@link Lent#parse} reads lent.json. A member it does not know is ignored, so a newer
-   * controller's file still reads. Never throws, never logs.
+   * Names#SLUG}), {@code version} a version's label ({@link Names#VERSION_LABEL}), {@code kind}
+   * exactly {@link #AIRLOCK} or {@link #CONNECTOR}, {@code url} exactly the {@link #address} of the
+   * space, the airlock and the version, {@code secret} a secret ({@link Lent#isSecret}) and {@code
+   * tools} an array of strings that are not empty, no airlock in two entries. It is read as {@link
+   * Lent#parse} reads lent.json. A member it does not know is ignored, so a newer controller's file
+   * still reads. Never throws, never logs.
    */
   public static Borrowed parse(String json) {
     if (json == null) {
@@ -158,6 +188,7 @@ public record Borrowed(List<Entry> lendings) {
     JsonNode space = item.path("space");
     JsonNode airlock = item.path("airlock");
     JsonNode version = item.path("version");
+    JsonNode kind = item.path("kind");
     JsonNode url = item.path("url");
     JsonNode secret = item.path("secret");
     JsonNode tools = item.path("tools");
@@ -169,8 +200,12 @@ public record Borrowed(List<Entry> lendings) {
       return null;
     }
     String address = address(space.stringValue(), airlock.stringValue(), version.stringValue());
-    // JSON strings alone: Jackson's asString would read a number of 43 digits as a secret
-    if (!url.isString()
+    // JSON strings alone: Jackson's asString would read a number of 43 digits as a secret. The
+    // kind exactly, in its case: it is the controller's word on what lends, and a file without it,
+    // written before it was, tells nothing of the lender
+    if (!kind.isString()
+        || !KINDS.contains(kind.stringValue())
+        || !url.isString()
         || !url.stringValue().equals(address)
         || !secret.isString()
         || !Lent.isSecret(secret.stringValue())
@@ -189,6 +224,7 @@ public record Borrowed(List<Entry> lendings) {
         space.stringValue(),
         airlock.stringValue(),
         version.stringValue(),
+        kind.stringValue(),
         url.stringValue(),
         secret.stringValue(),
         names);

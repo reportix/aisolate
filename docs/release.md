@@ -24,11 +24,27 @@ kubectl create secret generic <secretRef> --namespace aisolate \
   --from-literal=username=<user> --from-literal=password=<password>
 ```
 
+The `secretRef` of an airlock's tool server ([Documents](documents.md#an-airlocks-tool-servers)) names a Secret with the
+one key `clientSecret`, the secret of that tool server's client. Only a connector that names
+the tool server needs it, and only the pods of a connector that names it are given it:
+
+```bash
+kubectl create secret generic <secretRef> --namespace aisolate \
+  --from-literal=clientSecret=<client secret>
+```
+
+Apply it before the connector, or in the same pipeline: a connector whose Secret is absent, or holds no `clientSecret`,
+is held back ([What the controller checks](#what-the-controller-checks)).
+
 ## Map the hosts
 
 The host of every LLM URL and data source URL the `Global`, a space or an airlock names is in
 `platform.egress.hosts` with its NetworkPolicy peer, or on `platform.egress.proxy.domains`. See the
-[chart README](https://github.com/reportix/aisolate-chart/blob/main/chart/README.md).
+[chart README](https://github.com/reportix/aisolate-chart/blob/main/chart/README.md). So is the host of a tool server's
+`url` that a connector names. Map it in `platform.egress.hosts` rather than proxy it: a tool server is one of the
+organisation's own servers, inside its network, and the egress proxy's one domain list serves every pod that reaches it,
+so a connector whose tool server's host is proxied reaches every proxied domain, the model hosts included ([Security,
+Residual risks](security.md#residual-risks)).
 
 ## Validate the documents
 
@@ -65,6 +81,10 @@ lists:
 
 - A version with code fetches it from the backend by `jar.digest` and refuses to start on any other bytes or a
   failed fetch; without a backend (headless) it does not start. A version without code fetches nothing.
+- A connector ([Documents](documents.md#a-connectors-document)) is its airlock pod alone, with the Service on the
+  lending port and no Ingress, given its tool server's address, audience and client and the client's secret from the
+  Secret `secretRef` names ([Configuration](configuration.md#a-connector-pod)). It starts and lends nothing yet,
+  answering 404 to every request on its lending port.
 - A version gets an MCP server only when it has code and lists a tool of its own in `tools`; a borrowed tool
   (`<airlock>/<tool>`) is not its own.
 - Once per namespace, owned by every `Space` so they go with the last one: discovery, `aisolate-discovery`.
@@ -85,6 +105,21 @@ even while another is broken. The problems:
 - a gateway in an install without the backend (`a gateway needs AIsolate's backend, which keeps its audit lines whole;
   this install has none`): a gateway's lines are kept whole by the backend alone, its stdout copy holding digests;
 - a data source a version resolves without its URL or its `secretRef`;
+- a connector whose tool server's host is neither mapped nor proxied
+  (`AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is not allowed: the admin
+  maps it in platform.egress.hosts or proxies it in platform.egress.proxy.domains`), or whose tool server has no
+  `secretRef` (`AirlockVersion archive-v1: toolServers[archive].secretRef is required`); only the tool server it names
+  is checked, never its airlock's others;
+- a connector, on an install without a backend, whose tool server's Secret is absent or holds no non-empty
+  `clientSecret` (`AirlockVersion archive-v1: toolServers[archive].secretRef: no Secret <name> with a clientSecret in
+  the namespace`). The version is `Invalid`, nothing of it runs, and the controller looks again every 30 seconds, so a
+  Secret that a pipeline applies after the version is seen is picked up within 30 seconds without anything else
+  changing. The version stays its airlock's lending version: each borrower keeps its entry and its egress rule toward a
+  pod that does not run, and the borrower's calls fail as a lender that does not answer (`lender_unreachable`) until the
+  Secret exists. On an install with a backend the Secret is not checked today, and a pod whose Secret is absent waits
+  unstarted: the version stays `Pending` and its status does not say why, while the pod's own status
+  (`CreateContainerConfigError`) and its events name the missing Secret. The backend will write the Secret in a later
+  release;
 - a host, of an LLM URL or of a data source URL a version, its airlock or its space defines, neither mapped in
   `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status
   instead, and that entry is left out of every version's catalog, so one global typo stops no space; a version

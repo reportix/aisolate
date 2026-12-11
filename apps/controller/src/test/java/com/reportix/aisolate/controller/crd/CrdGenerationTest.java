@@ -57,13 +57,16 @@ class CrdGenerationTest {
                 "message: \"spec.lending.version is required\"",
                 "jsonPath: \".spec.space\""),
             // its roles may be none: the space's roles may ask it; what runs is its versions'; a
-            // credential never sits in a resource
+            // credential never sits in a resource, a tool server's secret included; no rule walks
+            // the tool servers, whose checks stay the loader's
             List.of(
                 "access.users",
                 "size(self.spec.llm) > 0",
                 "size(self.spec.prompt) > 0",
                 "jsonPath: \".status.readyReplicas\"",
-                "password"),
+                "password",
+                "clientSecret",
+                "self.spec.toolServers"),
             concat(
                 List.of(
                     "space",
@@ -82,7 +85,13 @@ class CrdGenerationTest {
                     "lending.to",
                     "lending.to.space",
                     "lending.to.airlock",
-                    "lending.to.tools"),
+                    "lending.to.tools",
+                    "toolServers",
+                    "toolServers.id",
+                    "toolServers.url",
+                    "toolServers.audience",
+                    "toolServers.clientId",
+                    "toolServers.secretRef"),
                 llms,
                 dataSources)),
         Arguments.of(
@@ -92,13 +101,26 @@ class CrdGenerationTest {
                 "plural: \"airlockversions\"",
                 "self.metadata.name == self.spec.airlock + '-' + self.spec.version",
                 "self.spec.version.matches('^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$')",
-                "has(self.spec.gateway) || (has(self.spec.llm) && size(self.spec.llm) > 0)",
-                "has(self.spec.gateway) || (has(self.spec.prompt) && size(self.spec.prompt) > 0)",
+                "has(self.spec.gateway) || has(self.spec.connector) || (has(self.spec.llm) &&"
+                    + " size(self.spec.llm) > 0)",
+                "message: \"spec.llm is required\"",
+                "has(self.spec.gateway) || has(self.spec.connector) || (has(self.spec.prompt) &&"
+                    + " size(self.spec.prompt) > 0)",
+                "message: \"spec.prompt is required\"",
                 "!has(self.spec.gateway) || (has(self.spec.gateway.models) &&"
                     + " size(self.spec.gateway.models) > 0)",
                 "!has(self.spec.gateway) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
                     + " !has(self.spec.jar) && !has(self.spec.draft))",
                 "!has(self.spec.draft) || has(self.spec.draft.testers)",
+                "!has(self.spec.connector) || (has(self.spec.connector.toolServer) &&"
+                    + " size(self.spec.connector.toolServer) > 0)",
+                "message: \"spec.connector.toolServer is required\"",
+                "!has(self.spec.connector) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
+                    + " !has(self.spec.jar) && !has(self.spec.draft) && !has(self.spec.gateway))",
+                "message: \"a connector names no llm, prompt, code, draft or gateway\"",
+                "!has(self.spec.connector) || (has(self.spec.tools) && size(self.spec.tools) >"
+                    + " 0)",
+                "message: \"spec.tools: a connector lists at least one tool\"",
                 "jsonPath: \".spec.airlock\"",
                 "jsonPath: \".spec.version\"",
                 "jsonPath: \".status.readyReplicas\""),
@@ -128,7 +150,9 @@ class CrdGenerationTest {
                     "draft.testers",
                     "gateway",
                     "gateway.models",
-                    "gateway.onBehalfOf"),
+                    "gateway.onBehalfOf",
+                    "connector",
+                    "connector.toolServer"),
                 llms)));
   }
 

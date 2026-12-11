@@ -45,7 +45,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * the airlock pod has no client for included; a main LLM that resolves to nothing is refused as the
  * AIsolate UI's form refuses it. Only the stored rows reach the pods: the project's documents
  * become rows, never files of their own. A deploy brings code, so its AirlockVersion is never a
- * gateway: one is created in the AIsolate UI or through the API.
+ * gateway nor a connector: each is created in the AIsolate UI or through the API. Nor does its
+ * Airlock write tool servers, which the form does not store.
  */
 public final class DocumentForms {
 
@@ -110,7 +111,8 @@ public final class DocumentForms {
    * @param documentsYaml the project file as one YAML stream; null or blank for none
    * @throws InvalidFormException an unset variable, a key written twice, a document of another kind
    *     or API group, not exactly one AirlockVersion, more than one Airlock or one of another
-   *     airlock, no airlock, a field that is not the developer's to set, or a gateway block
+   *     airlock, no airlock, a field that is not the developer's to set, a gateway or a connector
+   *     block, or an Airlock's tool servers
    */
   public static Project scan(String documentsYaml, Map<String, String> variables) {
     ProjectDocuments.Split split;
@@ -173,6 +175,13 @@ public final class DocumentForms {
               + "spec.gateway: a gateway takes no code; create it in the AIsolate UI or through the"
               + " API");
     }
+    // A connector has no code either, and its key alone makes one, as the loader reads it.
+    if (spec.has("connector")) {
+      refused.add(
+          where
+              + "spec.connector: a connector takes no code; create it in the AIsolate UI or"
+              + " through the API");
+    }
     ObjectNode airlockDocument = airlocks.isEmpty() ? null : airlocks.getFirst();
     if (airlockDocument != null) {
       String named = airlockDocument.path("metadata").path("name").asString("");
@@ -188,6 +197,11 @@ public final class DocumentForms {
       JsonNode itsSpec = airlockDocument.path("spec");
       if (itsSpec.has("space")) {
         refused.add(at + "spec.space is AISOLATE_SPACE's to set; leave it out");
+      }
+      // The form stores no tool server, so the loader would read them and the save drop them
+      // unsaid. The key alone, as for a gateway: an empty list would withdraw every one.
+      if (itsSpec.has("toolServers")) {
+        refused.add(at + "spec.toolServers: a deploy does not write an airlock's tool servers");
       }
       refuseSecretRefs(itsSpec, at, refused);
     }
@@ -386,7 +400,7 @@ public final class DocumentForms {
 
   /**
    * The version as the form saves it: its models keyless, as a project never holds a key. A chat
-   * version: the scan refuses a gateway.
+   * version: the scan refuses a gateway and a connector.
    */
   public static VersionFormDTO toForm(AirlockVersionDocument version) {
     AirlockVersionDocument.Spec spec = version.spec();

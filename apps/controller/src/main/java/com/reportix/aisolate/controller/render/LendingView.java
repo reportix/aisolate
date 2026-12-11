@@ -1,5 +1,8 @@
 package com.reportix.aisolate.controller.render;
 
+import static com.reportix.aisolate.config.Borrowed.AIRLOCK;
+import static com.reportix.aisolate.config.Borrowed.CONNECTOR;
+
 import java.util.List;
 
 /**
@@ -38,12 +41,26 @@ public record LendingView(List<Lent> lent, List<Borrowed> borrowed) {
    *
    * @param version the label of the lending version, for example {@code v2}, whose airlock pod
    *     answers it
+   * @param kind what the lending version is, {@link com.reportix.aisolate.config.Borrowed#AIRLOCK}
+   *     or {@link com.reportix.aisolate.config.Borrowed#CONNECTOR}, from its document: the
+   *     borrowing pod takes it from its file alone. Any other text, null included, is refused
    * @param secret the text the borrowing pod sends
    * @param tools those this version lists and may borrow, in the order given
    */
   public record Borrowed(
-      String space, String airlock, String version, String secret, List<String> tools) {
+      String space,
+      String airlock,
+      String version,
+      String kind,
+      String secret,
+      List<String> tools) {
     public Borrowed {
+      // Every reader refuses a borrowed.json with another word in it, whole: refused here, a
+      // regression in what feeds the view fails at render time instead. The value is never
+      // echoed: with two text arguments swapped, it is the secret.
+      if (!AIRLOCK.equals(kind) && !CONNECTOR.equals(kind)) {
+        throw new IllegalArgumentException("kind must be " + AIRLOCK + " or " + CONNECTOR);
+      }
       tools = tools == null ? List.of() : List.copyOf(tools);
     }
 
@@ -56,6 +73,8 @@ public record LendingView(List<Lent> lent, List<Borrowed> borrowed) {
           + airlock
           + ", version="
           + version
+          + ", kind="
+          + kind
           + ", tools="
           + tools
           + "]";

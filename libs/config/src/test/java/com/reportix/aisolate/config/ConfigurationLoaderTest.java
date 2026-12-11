@@ -726,6 +726,96 @@ class ConfigurationLoaderTest {
     assertThat(json).doesNotContain("knime").doesNotContain("granite4.1");
   }
 
+  /** The tool server archive, as one line of flow YAML under an Airlock's spec. */
+  private static final String ARCHIVE_TOOL_SERVER =
+      "toolServers: [{id: archive, url: 'https://archive.internal.example/mcp',"
+          + " audience: archive-api, secretRef: hr-acme-archive-ts-archive-k3x9pa}]";
+
+  /** A connector of {@code airlock}'s tool server archive, labelled {@code version}. */
+  private static String connector(String airlock, String version) {
+    return "{apiVersion: aisolate.dev/v1, kind: AirlockVersion, metadata: {name: "
+        + airlock
+        + "-"
+        + version
+        + "}, spec: {airlock: "
+        + airlock
+        + ", version: "
+        + version
+        + ", connector: {toolServer: archive}, tools: [search_minutes]}}";
+  }
+
+  /** An Airlock of hr-acme any caller may reach, with {@code more} after its access. */
+  private static String airlockOfHrAcme(String name, String more) {
+    return "{apiVersion: aisolate.dev/v1, kind: Airlock, metadata: {name: "
+        + name
+        + "}, spec: {space: hr-acme, displayName: "
+        + name
+        + ", access: {callers: ['*']}"
+        + more
+        + "}}";
+  }
+
+  @Test
+  void givenAnAirlockWithAChatVersionAndAConnector_whenDiscovered_thenTheChatVersionAloneIsListed()
+      throws IOException {
+    // Arrange: hr-assistant's v1 is a chat version, its archive a connector of its tool server
+    Map<String, String> files =
+        edited(
+            "displayName: Acme HR assistant",
+            "displayName: Acme HR assistant\n  " + ARCHIVE_TOOL_SERVER);
+    files.put("connector.yaml", connector("hr-assistant", "archive"));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert: discovery lists the endpoints a client may use, and a connector has none
+    assertThat(discovered.get(0).id()).isEqualTo("hr-assistant");
+    assertThat(discovered.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::version)
+        .containsExactly("v1");
+    assertThat(DiscoveredAirlock.toJson(discovered)).doesNotContain("search_minutes");
+  }
+
+  @Test
+  void givenAnAirlockWhoseOnlyVersionIsAConnector_whenDiscovered_thenTheAirlockIsNotListed()
+      throws IOException {
+    // Arrange: archive of hr-acme, its one version a connector
+    Map<String, String> files = read(FIXTURES);
+    files.put(
+        "archive.yaml",
+        airlockOfHrAcme("archive", ", " + ARCHIVE_TOOL_SERVER)
+            + "\n---\n"
+            + connector("archive", "v1"));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert: listed with none it would read as an airlock before its first deploy
+    assertThat(configuration.versionsOf("archive")).hasSize(1);
+    assertThat(discovered)
+        .extracting(DiscoveredAirlock::id)
+        .containsExactlyInAnyOrder("hr-assistant", "founders-finance");
+  }
+
+  @Test
+  void givenAnAirlockWithoutAVersion_whenDiscovered_thenItIsListedWithNone() throws IOException {
+    // Arrange: travel-desk of hr-acme, before its first deploy
+    Map<String, String> files = read(FIXTURES);
+    files.put("travel-desk.yaml", airlockOfHrAcme("travel-desk", ""));
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert
+    assertThat(discovered)
+        .filteredOn(airlock -> airlock.id().equals("travel-desk"))
+        .singleElement()
+        .satisfies(airlock -> assertThat(airlock.versions()).isEmpty());
+  }
+
   @Test
   void givenGateway_whenCanonicalAndLoadedBack_thenTheSameGatewayAndRevision() throws IOException {
     // Arrange: the controller serves a version's pods the canonical form, never the file
@@ -1042,6 +1132,180 @@ class ConfigurationLoaderTest {
     assertThat(ConfigurationLoader.canonical(without))
         .isEqualTo(ConfigurationLoader.canonical(plain.airlocks().get("hr-assistant")));
     assertThat(revision).isEqualTo(plain.revision());
+  }
+
+  @Test
+  void givenAnAirlockWithoutToolServers_whenWritten_thenItsCanonicalFormIsAsBeforeTheField() {
+    // Arrange: the fixture's Airlock, and the same one built as every caller built it before the
+    // field, with the eight-argument constructor
+    AirlockDocument airlock = ConfigurationLoader.load(FIXTURES).airlocks().get("hr-assistant");
+    AirlockDocument.Spec spec = airlock.spec();
+    AirlockDocument before =
+        new AirlockDocument(
+            airlock.metadata(),
+            new AirlockDocument.Spec(
+                spec.space(),
+                spec.displayName(),
+                spec.description(),
+                spec.access(),
+                spec.llms(),
+                spec.dataSources(),
+                spec.conversations(),
+                spec.lending()));
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(airlock);
+
+    // Assert: absent is null, never an empty list, which would be written and give every airlock
+    // already deployed another revision
+    assertThat(spec.toolServers()).isNull();
+    assertThat(airlock.toolServers()).isEmpty();
+    assertThat(airlock).isEqualTo(before);
+    assertThat(canonical)
+        .doesNotContain("toolServers")
+        .isEqualTo(ConfigurationLoader.canonical(before));
+  }
+
+  @Test
+  void givenAVersionWithoutAConnector_whenWritten_thenItsCanonicalFormIsAsBeforeTheField() {
+    // Arrange: the fixture's version, and the same one built as every caller built it before the
+    // field, with the twelve-argument constructor
+    AirlockVersionDocument version =
+        ConfigurationLoader.load(FIXTURES).airlockVersions().get("hr-assistant-v1");
+    AirlockVersionDocument.Spec spec = version.spec();
+    AirlockVersionDocument before =
+        new AirlockVersionDocument(
+            version.metadata(),
+            new AirlockVersionDocument.Spec(
+                spec.airlock(),
+                spec.version(),
+                spec.description(),
+                spec.preLLM(),
+                spec.llm(),
+                spec.prompt(),
+                spec.tools(),
+                spec.postLLM(),
+                spec.llms(),
+                spec.jar(),
+                spec.draft(),
+                spec.gateway()));
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(version);
+
+    // Assert: byte for byte, so no running version restarts for a field it does not use
+    assertThat(spec.connector()).isNull();
+    assertThat(version.isConnector()).isFalse();
+    assertThat(version.isChat()).isTrue();
+    assertThat(version).isEqualTo(before);
+    assertThat(canonical)
+        .doesNotContain("connector")
+        .isEqualTo(ConfigurationLoader.canonical(before));
+  }
+
+  @Test
+  void givenAnAirlockWithToolServersAndALending_whenWithoutLending_thenItKeepsItsToolServers()
+      throws IOException {
+    // Arrange: hr-assistant defines a tool server and lends a tool of its version
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n"
+                    + "  toolServers:\n"
+                    + "  - {id: archive, url: 'https://archive.internal.example/mcp',"
+                    + " audience: archive-api, secretRef: hr-acme-hr-assistant-ts-archive-k3x9pa}\n"
+                    + "  lending:\n"
+                    + "    version: v1\n"
+                    + "    to:\n"
+                    + "    - {space: planning, airlock: workforce-cost, tools: [read_records]}"));
+    AirlockDocument lender = configuration.airlocks().get("hr-assistant");
+
+    // Act
+    AirlockDocument without = lender.withoutLending();
+
+    // Assert: a connector's pod is served its airlock without the lending, and still finds the
+    // tool server its block names
+    assertThat(without.lends()).isFalse();
+    assertThat(without.spec().lending()).isNull();
+    assertThat(without.spec().toolServers())
+        .containsExactly(
+            new AirlockDocument.ToolServer(
+                "archive",
+                "https://archive.internal.example/mcp",
+                "archive-api",
+                null,
+                "hr-acme-hr-assistant-ts-archive-k3x9pa"));
+    assertThat(without.toolServer("archive")).isEqualTo(lender.toolServer("archive"));
+    assertThat(without.toolServer("ledger")).isNull();
+    assertThat(ConfigurationLoader.canonical(without))
+        .contains("toolServers")
+        .doesNotContain("lending");
+  }
+
+  @Test
+  void
+      givenAnAirlockWithTwoToolServersAndALending_whenServedToEachVersion_thenAConnectorGetsItsOwnServerAloneAndAnyOtherVersionNone()
+          throws IOException {
+    // Arrange: hr-assistant defines archive and ledger and lends a tool of its chat version; a
+    // connector of it names ledger
+    AirlockDocument plain = ConfigurationLoader.load(FIXTURES).airlocks().get("hr-assistant");
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n"
+                    + "  toolServers:\n"
+                    + "  - {id: archive, url: 'https://archive.internal.example/mcp',"
+                    + " audience: archive-api, secretRef: hr-acme-hr-assistant-ts-archive-k3x9pa}\n"
+                    + "  - {id: ledger, url: 'https://ledger.internal.example/mcp',"
+                    + " audience: ledger-api, secretRef: hr-acme-hr-assistant-ts-ledger-p4q5r6}\n"
+                    + "  lending:\n"
+                    + "    version: v1\n"
+                    + "    to:\n"
+                    + "    - {space: planning, airlock: workforce-cost, tools: [read_records]}"));
+    AirlockDocument airlock = configuration.airlocks().get("hr-assistant");
+    AirlockVersionDocument connector =
+        new AirlockVersionDocument(
+            new Metadata("hr-assistant-ledger"),
+            new AirlockVersionDocument.Spec(
+                "hr-assistant",
+                "ledger",
+                null,
+                null,
+                null,
+                null,
+                List.of("search_ledger"),
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                new AirlockVersionDocument.Connector("ledger")));
+
+    // Act
+    AirlockDocument toChat =
+        airlock.servedTo(configuration.airlockVersions().get("hr-assistant-v1"));
+    AirlockDocument toConnector = airlock.servedTo(connector);
+
+    // Assert: a version's revision hashes what it is served, so the chat version's is that of the
+    // airlock without either block, and the connector's moves with its own server alone
+    assertThat(toChat).isEqualTo(plain);
+    assertThat(ConfigurationLoader.canonical(toChat)).doesNotContain("toolServers");
+    assertThat(toConnector)
+        .isEqualTo(
+            new AirlockDocument(
+                plain.metadata(),
+                new AirlockDocument.Spec(
+                    plain.spec().space(),
+                    plain.spec().displayName(),
+                    plain.spec().description(),
+                    plain.spec().access(),
+                    plain.spec().llms(),
+                    plain.spec().dataSources(),
+                    plain.spec().conversations(),
+                    null,
+                    List.of(airlock.toolServer("ledger")))));
   }
 
   @ParameterizedTest

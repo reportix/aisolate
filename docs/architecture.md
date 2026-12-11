@@ -14,7 +14,7 @@ libraries only, never on another app; every library depends only on other librar
 
 | Module | Framework | Listens on | Does |
 |---|---|---|---|
-| `apps/airlock` | Spring Boot, Spring AI, the MCP Java SDK as client | 8080, management 9464, and 8082, the lending entry, on a chat version's pod | One airlock's endpoint: token, admission, the handlers of its code, the agent loop, grounding, the audit line, the SSE stream. No database of its own. Also the `validate` command, the discovery pods and, built once here in the Java airlock, a gateway's endpoint: OpenAI's chat completions API over the catalogue's models, relayed to Ollama and OpenAI-compatible servers and translated for Bedrock ([Gateways](concepts.md#gateways)). |
+| `apps/airlock` | Spring Boot, Spring AI, the MCP Java SDK as client | 8080, management 9464, and 8082, the lending entry, on a chat version's or a connector's pod (a connector's answers 404 for now) | One airlock's endpoint: token, admission, the handlers of its code, the agent loop, grounding, the audit line, the SSE stream. No database of its own. Also the `validate` command, the discovery pods and, built once here in the Java airlock, a gateway's endpoint: OpenAI's chat completions API over the catalogue's models, relayed to Ollama and OpenAI-compatible servers and translated for Bedrock ([Gateways](concepts.md#gateways)). |
 | `apps/tool-server` | Spring Boot, the MCP Java SDK as server | 8081, management 9464 | The MCP server of one airlock: its tool plugins, the gates, the rules compiled into one SELECT per call on the plugin's data source. |
 | `apps/controller` | Spring Boot, Java Operator SDK, fabric8 | 8082 | Watches `Global`, `Space` and `Airlock`, validates, renders the pod pair and everything around it, reports status. Generates the CRDs into `crds/` (`syncCrds`). |
 | `apps/backend` | Spring Boot, JDBC, Flyway, fabric8 | 8080 for the API, 8085 for the ingest | The AIsolate UI's API and the CLI's deploy endpoint; owns the schema; applies every save to the cluster; keeps the audit trail, and serves the people's public keys and the code to the pods. Only with `headless=false`. |
@@ -47,7 +47,8 @@ pass; a case that fails for one runtime is a divergence to fix, never a case to 
 The one exception is a gateway's endpoint, built once in the Java airlock: the Python loader takes the `gateway` block
 under
 the same rules and the Python seal knows the `request` part (both pinned by shared cases), but a Python pod refuses to
-start for a gateway.
+start for a gateway. The same holds for a connector, which the Python loader takes under the same rules
+(`conformance/cases/documents/connector.json`) and a Python pod refuses to start for.
 
 ## In the cluster
 
@@ -55,7 +56,7 @@ start for a gateway.
   reconciler each. For a valid `AirlockVersion` it renders the airlock pod and, when the version has code and lists a
   tool of its own, its MCP server; the documents' ConfigMap; the code token Secret, the audit token Secret and the
   lending Secret; the Services,
-  the Ingress rule for the version's path and one NetworkPolicy per pod.
+  the Ingress rule for the version's path (none for a connector) and one NetworkPolicy per pod.
 - **A gateway's pod** is the one pod of a version with a `gateway` block, on the Java airlock's image: no MCP server, no
   code, no data source and no conversation. The controller gives it the catalogue entries its block names and no other
   model's credentials, a NetworkPolicy that reaches those models' hosts, an Ingress rule for the version's path (whose
@@ -64,6 +65,13 @@ start for a gateway.
   `platform.gateway.auditBufferBytes`. It needs the backend: it seals each request and answer with the person's key and
   hands the two lines to the ingest ([A gateway pod](configuration.md#a-gateway-pod), [Audit, Gateway
   lines](audit.md#gateway-lines)).
+- **A connector's pod** is the one pod of a version with a `connector` block, on the Java airlock's image: no MCP
+  server, no code, no model, no data source and no conversation. The controller gives it its one tool server and,
+  by reference to the Secret that holds it, that server's client secret; a Service on the lending port alone, no
+  Ingress rule, and a NetworkPolicy that reaches kube-dns, that server's host, the identity provider, the trace
+  collector, the backend's ingest port when the install has one, and the egress proxy only when the host of its tool
+  server, of the identity provider or of the collector is proxied. It starts and lends nothing yet, answering 404 to
+  every request on its lending port ([A connector pod](configuration.md#a-connector-pod)).
 - **The pod pair** runs under the restricted Pod Security Standard.
   The airlock pod reaches
   its own MCP server, the hosts of its LLMs and data sources, the identity provider, the backend's ingest port and

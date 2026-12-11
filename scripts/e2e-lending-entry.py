@@ -29,7 +29,7 @@
 # (Renderer.buildLendingSecret): a file of the version's Secret <space>-<airlock>-<version>-lending, mounted at
 # /var/run/aisolate/lending (AISOLATE_LENDING_DIR), with one entry per lending to the borrowing airlock, by lending
 # airlock id:
-#     {"from": [{"space", "airlock", "version", "url", "secret", "tools"}]}
+#     {"from": [{"space", "airlock", "version", "kind", "url", "secret", "tools"}]}
 # version the lending version's label; url http://<space>-<airlock>-<version>-airlock:8082/lending/mcp, the lending
 # version's airlock pod; secret 43 characters of the base64url alphabet; tools those of the lending airlock's that the
 # borrowing version lists. The client finds the lending airlock's entry, sends the secret as read, with no space around

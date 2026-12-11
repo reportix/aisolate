@@ -89,6 +89,7 @@ class HttpLendersTest {
           "hr-acme",
           "hr-contracts",
           "v2",
+          Borrowed.AIRLOCK,
           Borrowed.address("hr-acme", "hr-contracts", "v2"),
           HR_SECRET,
           List.of("read_headcount", "read_salaries"));
@@ -98,6 +99,7 @@ class HttpLendersTest {
           "finance",
           "budget",
           "v3",
+          Borrowed.AIRLOCK,
           Borrowed.address("finance", "budget", "v3"),
           BUDGET_SECRET,
           List.of("read_budget"));
@@ -111,6 +113,7 @@ class HttpLendersTest {
           "hr-acme",
           "hr-contracts",
           "v2",
+          Borrowed.AIRLOCK,
           "http://hr-acme-hr-contracts-v2-airlock.invalid:8082/lending/mcp",
           HR_SECRET,
           List.of("read_headcount"));
@@ -733,6 +736,7 @@ class HttpLendersTest {
             "hr-acme",
             "hr-contracts",
             "v2",
+            Borrowed.AIRLOCK,
             HR_CONTRACTS.url(),
             HR_SECRET + "\r\nX-Injected: 1",
             HR_CONTRACTS.tools());
@@ -892,6 +896,7 @@ class HttpLendersTest {
                     "space", lending.space(),
                     "airlock", lending.airlock(),
                     "version", lending.version(),
+                    "kind", lending.kind(),
                     "url", lending.url(),
                     "secret", lending.secret(),
                     "tools", lending.tools()))

@@ -47,7 +47,8 @@ public class AirlockAdmissionService {
    * token's roles and client, then a draft's testers (403). The key is asked once the version is
    * known, since a 404 writes no line, and before the roles, since a refusal's line is sealed for
    * its asker too. A gateway is no version of the chat path: it answers on its OpenAI paths alone,
-   * so here it is 404 as an unknown version is, before anything is admitted, refused or written.
+   * so here it is 404 as an unknown version is, before anything is admitted, refused or written; so
+   * is a connector, which is never asked.
    *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
@@ -60,7 +61,8 @@ public class AirlockAdmissionService {
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
    *     nothing is admitted, a refusal included. Its buffer is full, or it seals and cannot have
    *     the asker's key
-   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, a gateway or a
+   *     connector (404)
    * @throws ForbiddenException the airlock admits none of the token's roles or not the calling
    *     client, or the version is a draft and the token not one of its testers (403); one {@code
    *     refusal} line is written to the audit trail first
@@ -125,7 +127,8 @@ public class AirlockAdmissionService {
    * @param request the request as the door read it, for the line of a refusal; never read otherwise
    * @throws AuditUnavailableException as {@link #admit}
    * @throws AirlockNotFoundException no such airlock version in this space, its airlock names no
-   *     tool caller, or the version is a gateway, which runs no tool (404)
+   *     tool caller, or the version is a gateway, which runs no tool, or a connector, which is
+   *     never asked (404)
    * @throws ForbiddenException the door does not admit the token (403), after its line
    */
   public Admitted admitToTools(
@@ -156,12 +159,13 @@ public class AirlockAdmissionService {
 
   /**
    * The chat version this pod lends from: the one version it serves, as a cluster's pod serves one.
-   * Empty when it serves none, several or a gateway, which runs no tool: such a pod lends nothing,
-   * whatever its lending directory holds.
+   * Empty when it serves none, several, a gateway, which runs no tool, or a connector, which has no
+   * MCP server for the lending entry to relay to until it has an entry of its own: such a pod lends
+   * nothing, whatever its lending directory holds.
    */
   public Optional<AirlockDefinition> lender() {
     List<AirlockDefinition> served = airlocks.served();
-    return served.size() == 1 && served.getFirst().gateway() == null
+    return served.size() == 1 && served.getFirst().chat()
         ? Optional.of(served.getFirst())
         : Optional.empty();
   }
@@ -246,11 +250,11 @@ public class AirlockAdmissionService {
   /** The chat and the door, the one sequence: which versions open, whom they let in. */
   private enum Entrance {
     CHAT {
-      // A gateway answers on its OpenAI paths alone: neither a question nor a history read
-      // reaches it
+      // A gateway answers on its OpenAI paths alone, and a connector is never asked: neither a
+      // question nor a history read reaches either
       @Override
       boolean opens(AirlockDefinition airlock) {
-        return airlock.gateway() == null;
+        return airlock.chat();
       }
 
       @Override
@@ -265,11 +269,11 @@ public class AirlockAdmissionService {
       }
     },
     DOOR {
-      // A gateway runs no tool and no MCP server, so its version has no door whatever its airlock
-      // names
+      // A gateway runs no tool and no MCP server, and a connector's tools are its tool server's,
+      // there to be lent and never asked here: neither has a door, whatever its airlock names
       @Override
       boolean opens(AirlockDefinition airlock) {
-        return airlock.gateway() == null && !airlock.access().toolCallers().isEmpty();
+        return airlock.chat() && !airlock.access().toolCallers().isEmpty();
       }
 
       @Override
@@ -360,12 +364,13 @@ public class AirlockAdmissionService {
    * chat's entrance, never the door's, since a call at the door belongs to no conversation. No
    * audit key is asked, no line written and the audit buffer not looked at (decision 2): the audit
    * trail records exchanges, and reading one's own history is none, so a trail that cannot keep a
-   * line does not keep a person from their history. A gateway keeps no conversations: it is 404
-   * here as an unknown version is, before anything is admitted.
+   * line does not keep a person from their history. A gateway and a connector keep no
+   * conversations: each is 404 here as an unknown version is, before anything is admitted.
    *
    * @param userToken the validated bearer token of the person, as Spring Security decoded it
    * @return the version asked, its airlock's settings with it
-   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, a gateway or a
+   *     connector (404)
    * @throws ForbiddenException the airlock does not admit the token, or the version is a draft and
    *     the token not one of its testers (403)
    */
@@ -382,7 +387,8 @@ public class AirlockAdmissionService {
 
   /**
    * The version this pod serves under that label, in that space, with that entrance, else 404: a
-   * version without the entrance is unknown here, a gateway at the chat and at the door among them.
+   * version without the entrance is unknown here, a gateway and a connector at the chat and at the
+   * door among them.
    */
   private AirlockDefinition served(
       String spaceId, String airlockId, String version, Entrance entrance) {

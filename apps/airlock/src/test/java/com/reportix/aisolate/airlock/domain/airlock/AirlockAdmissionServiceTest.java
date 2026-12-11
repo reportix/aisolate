@@ -1304,6 +1304,122 @@ class AirlockAdmissionServiceTest {
         .containsExactly("hr-assistant", "v1");
   }
 
+  /**
+   * An airlock of hr-acme listing employee, asked through the Acme chat, whose tools agents reaches
+   * through the door, lending v1 to workforce-cost: its v1 a connector of its tool server, its chat
+   * a chat version beside it.
+   */
+  private static final String ARCHIVE =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: Airlock
+      metadata: {name: archive}
+      spec:
+        space: hr-acme
+        displayName: Archive
+        access: {roles: [employee], callers: [acme-chat], toolCallers: [agents]}
+        toolServers:
+          - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: hr-acme-archive-ts-archive-k3x9pa}
+        lending:
+          version: v1
+          to:
+            - {space: planning, airlock: workforce-cost, tools: [search_minutes]}
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: archive-v1}
+      spec:
+        airlock: archive
+        version: v1
+        connector: {toolServer: archive}
+        tools: [search_minutes]
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: archive-chat}
+      spec:
+        airlock: archive
+        version: chat
+        llm: qwen
+        prompt: You answer from the archive.
+      """;
+
+  /** One request at one entrance of archive's {@code version}, as eric makes it. */
+  @FunctionalInterface
+  interface Entering {
+    Object enter(AirlockAdmissionService service, String version);
+  }
+
+  static Stream<Arguments> entrancesOfAConnector() {
+    Entering chat =
+        (service, version) ->
+            service.admit(
+                "hr-acme",
+                "archive",
+                version,
+                through("acme-chat", "eric@example.com", "employee"),
+                "What do the minutes say?",
+                null);
+    Entering history =
+        (service, version) ->
+            service.admitToHistory(
+                "hr-acme",
+                "archive",
+                version,
+                through("acme-chat", "eric@example.com", "employee"));
+    Entering door =
+        (service, version) ->
+            service.admitToTools(
+                "hr-acme",
+                "archive",
+                version,
+                through("agents", "eric@example.com", "employee"),
+                TOOLS_LIST);
+    return Stream.of(
+        arguments(named("its chat", chat)),
+        arguments(named("its history", history)),
+        arguments(named("its door", door)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("entrancesOfAConnector")
+  void givenAConnector_whenItsChatItsHistoryOrItsDoorIsAsked_then404(Entering entering)
+      throws Exception {
+    // Arrange: eric holds archive's role through the client each entrance lists, so its chat
+    // version admits him there
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), ARCHIVE);
+    AirlockAdmissionService plain = service(ARCHIVE);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> entering.enter(service, "v1"));
+    Throwable beside = catchThrowable(() -> entering.enter(plain, "chat"));
+
+    // Assert: a connector is asked by none of them, whatever its airlock names: unknown here, as
+    // a version without the entrance is, so no key is asked, nothing refused and nothing written
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/archive/v1");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(beside).isNull();
+  }
+
+  @Test
+  void givenAPodServingAConnector_whenItsLenderIsAsked_thenNone() {
+    // Arrange: the connector's pod, pinned to it, its airlock lending it to workforce-cost
+    AirlockAdmissionService admission =
+        service(new DocumentsAirlockCatalog(Documents.parseWith(ARCHIVE), "archive", "v1"));
+
+    // Act
+    Optional<AirlockDefinition> lender = admission.lender();
+
+    // Assert: the airlock's lending entry relays to an MCP server, which a connector has none of,
+    // so its pod lends nothing until a connector has an entry of its own
+    assertThat(lender).isEmpty();
+  }
+
   /** Where a chat client posts to tools-desk's {@code version}. */
   private static String chatOfToolsDesk(String version) {
     return "https://aisolate.example/v1/spaces/hr-acme/airlocks/tools-desk/versions/"

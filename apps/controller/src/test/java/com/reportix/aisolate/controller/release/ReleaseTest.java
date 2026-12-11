@@ -2,7 +2,10 @@ package com.reportix.aisolate.controller.release;
 
 import static com.reportix.aisolate.controller.support.TestResources.FIXTURES;
 import static com.reportix.aisolate.controller.support.TestResources.airlock;
+import static com.reportix.aisolate.controller.support.TestResources.airlockIn;
 import static com.reportix.aisolate.controller.support.TestResources.airlocks;
+import static com.reportix.aisolate.controller.support.TestResources.chatVersion;
+import static com.reportix.aisolate.controller.support.TestResources.connector;
 import static com.reportix.aisolate.controller.support.TestResources.gateway;
 import static com.reportix.aisolate.controller.support.TestResources.space;
 import static com.reportix.aisolate.controller.support.TestResources.spaces;
@@ -11,10 +14,13 @@ import static com.reportix.aisolate.controller.support.TestResources.versions;
 import static com.reportix.aisolate.controller.support.TestResources.withDataSources;
 import static com.reportix.aisolate.controller.support.TestResources.withJar;
 import static com.reportix.aisolate.controller.support.TestResources.withLlms;
+import static com.reportix.aisolate.controller.support.TestResources.withToolServers;
 import static com.reportix.aisolate.controller.support.TestResources.withVersionLlms;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.AirlockDocument.ToolServer;
+import com.reportix.aisolate.config.AirlockVersionDocument.Gateway;
 import com.reportix.aisolate.config.AirlockVersionDocument.Jar;
 import com.reportix.aisolate.config.AirlockVersionDocument.Spec;
 import com.reportix.aisolate.config.BedrockModels.CrossRegion;
@@ -36,6 +42,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What the release refuses beyond the loader: what the cluster needs to run a version. */
@@ -51,6 +58,13 @@ class ReleaseTest {
   private static final String FF = "founders-finance";
   private static final String FF_V1 = "founders-finance-v1";
   private static final String GW = "hr-assistant-gw";
+  private static final String HR_MINUTES = "hr-assistant-minutes";
+  private static final String ARCHIVE = "archive";
+  private static final String ARCHIVE_CONNECTOR = "archive-v1";
+  private static final String ARCHIVE_CHAT = "archive-v2";
+  private static final String PROXIED_TOOL_SERVER_URL =
+      "https://" + TestSettings.PROXIED_HOST + "/mcp";
+  private static final String ARCHIVE_SECRET = "hr-acme-archive-ts-archive-k3x9pa";
   private static final GlobalDocument GLOBAL = FIXTURES.global();
   private static final String BEDROCK_URL = "https://" + TestSettings.BEDROCK_HOST;
   private static final String UNMAPPED_BEDROCK_URL =
@@ -597,7 +611,7 @@ class ReleaseTest {
     // Assert: each space is its own release; a version of no airlock is not an error
     assertThat(mine.valid()).isTrue();
     assertThat(mine.configuration().airlocks()).containsOnlyKeys(HR, FF);
-    assertThat(mine.configuration().airlockVersions()).containsOnlyKeys(HR_V1, FF_V1);
+    assertThat(mine.configuration().airlockVersions()).containsOnlyKeys(HR_V1, FF_V1, HR_MINUTES);
     assertThat(broken.problemsOf("Space", "broken"))
         .singleElement()
         .satisfies(p -> assertThat(p).contains("spec.access.roles"));
@@ -731,6 +745,343 @@ class ReleaseTest {
     assertThat(release.problemsOf("AirlockVersion", HR_V1))
         .singleElement()
         .satisfies(p -> assertThat(p).startsWith("AirlockVersion hr-assistant-v1: " + chatProblem));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "a mapped host|http://acme-db.aisolate.svc:5432/mcp|''",
+        "a proxied host|" + PROXIED_TOOL_SERVER_URL + "|''",
+        "an unmapped host|https://archive.internal.example:8443/mcp"
+            + "|AirlockVersion archive-v1: toolServers[archive].url: the host"
+            + " archive.internal.example is not allowed: the admin maps it in platform.egress.hosts"
+            + " or proxies it in platform.egress.proxy.domains"
+      })
+  void givenAConnectorsToolServerHost_whenReleased_thenServedOrHeldBack(
+      String host, String url, String problem) {
+    // Arrange: archive's connector names the tool server, which its chat version never reaches
+    List<Airlock> airlocks = withArchive(archiveServer(url, ARCHIVE_SECRET));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            withArchiveVersions("archive"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: the connector's pod would reach the host, so the admin's map decides; the sentence
+    // names the host and never the URL; the airlock and its other version serve
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isEqualTo(problem.isEmpty());
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR)).isEqualTo(lines(problem));
+    assertThat(release.serves("Airlock", ARCHIVE)).isTrue();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CHAT)).isTrue();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CHAT)).isEmpty();
+  }
+
+  @Test
+  void givenAConnectorNamingAnUnknownToolServer_whenReleased_thenHeldBackWithTheLoadersSentence() {
+    // Arrange: archive defines the tool server archive alone; its connector names ledger
+    List<Airlock> airlocks = withArchive(archiveServer(PROXIED_TOOL_SERVER_URL, ARCHIVE_SECRET));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            withArchiveVersions("ledger"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: the loader's sentence, attributed to the version; its airlock and sibling serve
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isFalse();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR))
+        .containsExactly(
+            "AirlockVersion-archive-v1.yaml: AirlockVersion archive-v1: spec.connector.toolServer"
+                + " ledger is no tool server of this airlock");
+    assertThat(release.serves("Airlock", ARCHIVE)).isTrue();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CHAT)).isTrue();
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " "})
+  void givenAConnectorsToolServerWithoutASecretRef_whenReleased_thenHeldBack(String secretRef) {
+    // Arrange: the airlock's form sets the name, so the loader takes a tool server without one
+    List<Airlock> airlocks = withArchive(archiveServer(PROXIED_TOOL_SERVER_URL, secretRef));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            withArchiveVersions("archive"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: the connector's pod reads the client's secret from that Secret, so it cannot start
+    // without its name; the airlock and its other version serve
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isFalse();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR))
+        .containsExactly("AirlockVersion archive-v1: toolServers[archive].secretRef is required");
+    assertThat(release.serves("Airlock", ARCHIVE)).isTrue();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CHAT)).isTrue();
+  }
+
+  @Test
+  void givenAToolServerNoConnectorNames_whenItsHostIsUnmapped_thenNothingIsTold() {
+    // Arrange: archive's connector names the proxied archive; ledger, beside it, is on a host the
+    // admin did not map and names no Secret
+    List<Airlock> airlocks =
+        withArchive(
+            archiveServer(PROXIED_TOOL_SERVER_URL, ARCHIVE_SECRET),
+            new ToolServer("ledger", "https://ledger.internal.example/mcp", "ledger", null, null));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            withArchiveVersions("archive"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: no pod would reach ledger, so neither its airlock nor any version is told of it
+    assertThat(release.serves("Airlock", ARCHIVE)).isTrue();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isTrue();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CHAT)).isTrue();
+    assertThat(release.problems()).isEmpty();
+  }
+
+  @Test
+  void givenAConnectorOnAnInstallWithoutABackend_whenReleased_thenServed() {
+    // Arrange
+    List<Airlock> airlocks = withArchive(archiveServer(PROXIED_TOOL_SERVER_URL, ARCHIVE_SECRET));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            withArchiveVersions("archive"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            false);
+
+    // Assert: a gateway's need of the backend is for its audit lines' whole copy, which a
+    // connector does not write
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isTrue();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"llm", "gateway"})
+  void givenAConnectorWritingAModelTheGlobalLeftOut_whenReleased_thenHeldBackWithTheLoadersSentence(
+      String field) {
+    // Arrange: the global granite on a host the admin did not map; archive's connector names it
+    // as a chat version's main model, or in a gateway's block
+    GlobalDocument global =
+        withGlobalLlms(
+            List.of(
+                new Llm("granite", "ollama", "http://ollama.elsewhere.example:11434", "g"),
+                GLOBAL.spec().llms().getLast()));
+    Spec connector = connector(ARCHIVE, "v1", "archive", List.of("search_minutes"));
+    Spec written =
+        new Spec(
+            connector.airlock(),
+            connector.version(),
+            null,
+            null,
+            field.equals("llm") ? "granite" : null,
+            null,
+            connector.tools(),
+            null,
+            List.of(),
+            null,
+            null,
+            field.equals("gateway") ? new Gateway(List.of("granite"), List.of()) : null,
+            connector.connector());
+    List<AirlockVersion> versions =
+        Stream.concat(versions().stream(), Stream.of(version(ARCHIVE_CONNECTOR, written))).toList();
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            global,
+            spaces(),
+            withArchive(archiveServer(PROXIED_TOOL_SERVER_URL, ARCHIVE_SECRET)),
+            versions,
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: a connector names no model, so it is told what the loader refuses, never of a host
+    // its pod would not reach
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isFalse();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR))
+        .containsExactly(
+            "AirlockVersion-archive-v1.yaml: AirlockVersion archive-v1: spec.connector: a"
+                + " connector has no "
+                + field);
+  }
+
+  static Stream<Arguments> unmappedConnectionsBesideAConnector() {
+    Llm mistral = new Llm("mistral", "ollama", "http://ollama.elsewhere.example:11434", "mistral");
+    DataSource minutes =
+        new DataSource(
+            "minutes-db",
+            "jdbc:postgresql://db.elsewhere.example:5432/minutes",
+            "hr-acme-ds-minutes-db-q7r8s9");
+    AirlockDocument.Spec archive =
+        withToolServers(
+            airlockIn("hr-acme"), List.of(archiveServer(PROXIED_TOOL_SERVER_URL, ARCHIVE_SECRET)));
+    String model =
+        "AirlockVersion archive-v2: llms[mistral].url: " + notAllowed("ollama.elsewhere.example");
+    String dataSource =
+        "AirlockVersion archive-v2: dataSources[minutes-db].url: "
+            + notAllowed("db.elsewhere.example");
+    return Stream.of(
+        Arguments.of(
+            "an airlock model",
+            GLOBAL,
+            spaces(),
+            withArchive(withLlms(archive, List.of(mistral))),
+            model),
+        Arguments.of(
+            "an airlock data source",
+            GLOBAL,
+            spaces(),
+            withArchive(withDataSources(archive, List.of(minutes))),
+            dataSource),
+        Arguments.of(
+            "a space model",
+            GLOBAL,
+            replaceSpace(s -> withSpaceLlms(s, append(s.llms(), mistral))),
+            withArchive(archive),
+            model),
+        Arguments.of(
+            "a space data source",
+            GLOBAL,
+            replaceSpace(s -> withSpaceDataSources(s, append(s.dataSources(), minutes))),
+            withArchive(archive),
+            dataSource),
+        // A global entry on such a host leaves every catalogue, so no version is told of it
+        Arguments.of(
+            "a global model",
+            withGlobalLlms(append(GLOBAL.spec().llms(), mistral)),
+            spaces(),
+            withArchive(archive),
+            ""),
+        Arguments.of(
+            "a global data source",
+            new GlobalDocument(
+                GLOBAL.metadata(),
+                new GlobalDocument.Spec(
+                    GLOBAL.spec().llms(), append(GLOBAL.spec().dataSources(), minutes))),
+            spaces(),
+            withArchive(archive),
+            ""));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unmappedConnectionsBesideAConnector")
+  void
+      givenAConnectorWhoseAirlockSpaceOrGlobalDefineUnmappedModelsOrDataSources_whenReleased_thenServed(
+          String change,
+          GlobalDocument global,
+          List<Space> spaces,
+          List<Airlock> airlocks,
+          String chatProblem) {
+    // Arrange: archive-v1, a connector of the proxied archive, and archive-v2, a chat version that
+    // sees and reads what archive, its space or AIsolate defines
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            global,
+            spaces,
+            airlocks,
+            withArchiveVersions("archive"),
+            EGRESS,
+            CROSS_REGION,
+            OTLP,
+            BACKEND);
+
+    // Assert: the connector's pod is given no model and no data source and reaches neither's host,
+    // so it is told of none; the chat version beside it, whose pods are given them, is held back
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CONNECTOR)).isTrue();
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CONNECTOR)).isEmpty();
+    assertThat(release.serves("AirlockVersion", ARCHIVE_CHAT)).isEqualTo(chatProblem.isEmpty());
+    assertThat(release.problemsOf("AirlockVersion", ARCHIVE_CHAT)).isEqualTo(lines(chatProblem));
+  }
+
+  /** The release's sentence for a host the admin neither maps nor proxies. */
+  private static String notAllowed(String host) {
+    return "the host "
+        + host
+        + " is not allowed: the admin maps it in platform.egress.hosts or proxies it in"
+        + " platform.egress.proxy.domains";
+  }
+
+  private static <T> List<T> append(List<T> list, T last) {
+    return Stream.concat(list.stream(), Stream.of(last)).toList();
+  }
+
+  /** The fixture airlocks and archive, an airlock of hr-acme as {@code spec} defines it. */
+  private static List<Airlock> withArchive(AirlockDocument.Spec spec) {
+    return Stream.concat(airlocks().stream(), Stream.of(airlock(ARCHIVE, spec))).toList();
+  }
+
+  /**
+   * The fixture airlocks and archive, an airlock of hr-acme defining {@code toolServers}, which any
+   * calling client may ask.
+   */
+  private static List<Airlock> withArchive(ToolServer... toolServers) {
+    return withArchive(withToolServers(airlockIn("hr-acme"), List.of(toolServers)));
+  }
+
+  /**
+   * The fixture versions and archive's two: archive-v1, a connector of the tool server {@code
+   * toolServer}, and archive-v2, a chat version.
+   */
+  private static List<AirlockVersion> withArchiveVersions(String toolServer) {
+    return Stream.concat(
+            versions().stream(),
+            Stream.of(
+                version(
+                    ARCHIVE_CONNECTOR,
+                    connector(ARCHIVE, "v1", toolServer, List.of("search_minutes"))),
+                version(ARCHIVE_CHAT, chatVersion(ARCHIVE, "v2", List.of("read_minutes")))))
+        .toList();
+  }
+
+  /** archive's tool server at {@code url}, its client's secret in {@code secretRef}. */
+  private static ToolServer archiveServer(String url, String secretRef) {
+    return new ToolServer("archive", url, "archive-api", null, secretRef);
   }
 
   /** The fixture versions and hr-assistant-gw, a gateway of hr-assistant serving {@code models}. */

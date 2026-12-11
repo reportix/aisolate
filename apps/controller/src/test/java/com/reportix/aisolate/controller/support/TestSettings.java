@@ -3,6 +3,7 @@ package com.reportix.aisolate.controller.support;
 import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.BedrockModels;
 import com.reportix.aisolate.controller.render.ControllerProperties;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -10,8 +11,8 @@ import java.util.Map;
  * An installation's settings as the chart writes them, for every controller test: the model on the
  * model host, the HR database and the trace collector mapped to peers, a hosted model and Bedrock
  * in one Region behind the egress proxy, Bedrock held to model ids and geography profiles, and the
- * chart's default tool call limit and lending limit. No {@code platform.gateway}, as the chart
- * writes none yet: its defaults apply.
+ * chart's default tool call, lending and connector answer limits. No {@code platform.gateway}, as
+ * the chart writes none yet: its defaults apply.
  */
 public final class TestSettings {
 
@@ -84,7 +85,8 @@ public final class TestSettings {
               new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)),
           null,
           new ControllerProperties.Tools(30),
-          new ControllerProperties.Lending(8));
+          new ControllerProperties.Lending(8),
+          new ControllerProperties.Connectors(262144));
 
   /** The same installation with the egress proxy on or off. */
   public static ControllerProperties withProxy(ControllerProperties s, boolean enabled) {
@@ -110,7 +112,64 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
+  }
+
+  /** The same installation with its egress proxy letting {@code domains} through, and no other. */
+  public static ControllerProperties withProxyDomains(
+      ControllerProperties s, List<String> domains) {
+    ControllerProperties.Proxy proxy = s.egress().proxy();
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        new ControllerProperties.Egress(
+            s.egress().dns(),
+            s.egress().ingressFrom(),
+            s.egress().hosts(),
+            new ControllerProperties.Proxy(proxy.enabled(), proxy.host(), proxy.port(), domains)),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        s.lending(),
+        s.connectors());
+  }
+
+  /** The same installation with {@code host} mapped to {@code peer}, beside its other hosts. */
+  public static ControllerProperties withEgressHost(
+      ControllerProperties s, String host, Map<String, Object> peer) {
+    Map<String, Map<String, Object>> hosts = new HashMap<>(s.egress().hosts());
+    hosts.put(host, peer);
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        new ControllerProperties.Egress(
+            s.egress().dns(), s.egress().ingressFrom(), hosts, s.egress().proxy()),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        s.lending(),
+        s.connectors());
   }
 
   /** The same installation sending its traces to {@code endpoint}; blank for nowhere. */
@@ -132,7 +191,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /** The same installation with every pod the controller renders under {@code runtimeClass}. */
@@ -154,7 +214,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /**
@@ -179,7 +240,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /** The same installation with {@code text} as its {@code platform.audit.text}. */
@@ -203,7 +265,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /**
@@ -229,7 +292,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /**
@@ -254,7 +318,8 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /** The same installation with {@code gateway} as its {@code platform.gateway}. */
@@ -277,7 +342,8 @@ public final class TestSettings {
         s.llms(),
         gateway,
         s.tools(),
-        s.lending());
+        s.lending(),
+        s.connectors());
   }
 
   /**
@@ -303,7 +369,32 @@ public final class TestSettings {
         s.llms(),
         s.gateway(),
         new ControllerProperties.Tools(callsPerMinute),
-        s.lending());
+        s.lending(),
+        s.connectors());
+  }
+
+  /** The same installation letting a version borrow from {@code maxAirlocks} airlocks at most. */
+  public static ControllerProperties withMaxLendingAirlocks(
+      ControllerProperties s, int maxAirlocks) {
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        new ControllerProperties.Lending(maxAirlocks),
+        s.connectors());
   }
 
   private TestSettings() {}

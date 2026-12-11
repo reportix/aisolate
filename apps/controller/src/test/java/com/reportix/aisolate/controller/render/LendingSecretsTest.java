@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.controller.release.Lendings.Live;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
@@ -38,6 +39,7 @@ class LendingSecretsTest {
           "hr",
           "hr-contracts",
           "v2",
+          Borrowed.AIRLOCK,
           "planning",
           "workforce-cost",
           List.of("read_vacancies", "read_headcount"));
@@ -141,9 +143,38 @@ class LendingSecretsTest {
     assertThat(decode(secret.getData().get("secret"))).isEqualTo(VALUE);
     assertThat(decode(secret.getData().get("lending")))
         .isEqualTo(
-            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"},"
+            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"airlock\"},"
                 + "\"borrower\":{\"space\":\"planning\",\"airlock\":\"workforce-cost\"},"
                 + "\"tools\":[\"read_vacancies\",\"read_headcount\"]}");
+  }
+
+  @Test
+  void givenALendingFromAConnector_whenBuilt_thenItsJsonNamesTheKind() {
+    // Arrange: the same lending, its version now a connector
+    Live fromAConnector =
+        new Live(
+            LENDING.lenderSpace(),
+            LENDING.lender(),
+            LENDING.version(),
+            Borrowed.CONNECTOR,
+            LENDING.borrowerSpace(),
+            LENDING.borrower(),
+            LENDING.tools());
+
+    // Act
+    Secret secret = LendingSecrets.build(fromAConnector, VALUE, LENDER, NS);
+
+    // Assert: a version that changes kind changes the Secret's data, so the lending Airlock's pass
+    // rewrites it, and that write's event brings every borrower's pass back
+    assertThat(decode(secret.getData().get("lending")))
+        .isEqualTo(
+            "{\"lender\":{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"kind\":\"connector\"},"
+                + "\"borrower\":{\"space\":\"planning\",\"airlock\":\"workforce-cost\"},"
+                + "\"tools\":[\"read_vacancies\",\"read_headcount\"]}");
+    assertThat(secret.getData())
+        .isNotEqualTo(LendingSecrets.build(LENDING, VALUE, LENDER, NS).getData());
   }
 
   @Test
