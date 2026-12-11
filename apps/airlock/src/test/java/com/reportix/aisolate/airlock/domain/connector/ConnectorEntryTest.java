@@ -535,6 +535,36 @@ class ConnectorEntryTest {
         .isFalse();
   }
 
+  @Test
+  void
+      givenACallThatThrowsAsItIsSent_whenCalled_thenAFailedCallServerFailedWithItsArgumentsAndTheLimitTaken(
+          CapturedOutput output) {
+    // Arrange: the server's client breaks as it sends, its message quoting the server's text, as a
+    // client the entry trusts could
+    server.broken = new IllegalStateException(SERVER_ERROR_TEXT + ": the client broke");
+
+    // Act
+    Answer answer = call(ERIC, "search_minutes", "{\"query\":\"budget\"}");
+
+    // Assert: no 500 and no call without its record. The call may have gone out, so its line keeps
+    // what was sent, and it took the limit as a sent call does
+    JsonNode result = result(answer);
+    assertThat(result.path("isError").asBoolean()).isTrue();
+    assertTheSentence(result, ConnectorError.SERVER_FAILED);
+    JsonNode call = failedCall(ConnectorError.SERVER_FAILED);
+    assertThat(call.path("args")).isEqualTo(JSON.readTree("{\"query\":\"budget\"}"));
+    assertThat(call.path("description_hash").asString()).isEqualTo(hashOf(LISTED.getFirst()));
+    assertThat(journal)
+        .containsExactly("buffer", "key", "person", "exchange", "list", "limit", "call");
+    assertThat(outcomeOf("tool search_minutes")).isEqualTo(ConnectorError.SERVER_FAILED.json());
+    assertThat(output.getAll().contains("IllegalStateException"))
+        .as("what broke, by its type, in the log")
+        .isTrue();
+    assertThat(output.getAll().contains(SERVER_ERROR_TEXT))
+        .as("the server's text in the log")
+        .isFalse();
+  }
+
   static Stream<Arguments> answers() {
     return Stream.of(
         arguments(named("records", ROWS), "rows", 2),
@@ -607,6 +637,9 @@ class ConnectorEntryTest {
 
     Called called = new Answered(JSON.readTree(ROWS));
 
+    /** What the call throws, as it is sent, when a test sets it; null: it answers. */
+    RuntimeException broken;
+
     Map<String, Object> sent;
 
     @Override
@@ -619,6 +652,9 @@ class ConnectorEntryTest {
     public Called call(Grant grant, String tool, Map<String, Object> arguments) {
       journal.add("call");
       sent = arguments;
+      if (broken != null) {
+        throw broken;
+      }
       return called;
     }
   }

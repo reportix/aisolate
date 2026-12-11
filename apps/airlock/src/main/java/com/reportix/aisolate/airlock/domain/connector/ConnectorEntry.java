@@ -69,7 +69,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>The person's token goes to the identity provider alone, as the exchange's subject; the
  * exchanged one to the tool server alone. Neither, nor anything the identity provider or the server
  * wrote, reaches an answer, a line, a span or the log: this entry logs nothing but the type of what
- * broke the reading of an answer, and never the person.
+ * broke a call or the reading of its answer, and never the person.
  */
 @Slf4j
 public final class ConnectorEntry {
@@ -290,28 +290,13 @@ public final class ConnectorEntry {
 
   /**
    * Check 9: the call, then the conversion of what the server answered, and the call's span told
-   * what its line says. What the conversion or the line's building throws is an answer that could
-   * not be read: the call keeps its record, as a door's call does, and what broke is logged by its
-   * type alone, since its message may quote the server's text.
+   * what its line says. Whatever throws keeps the call's record, as a door's call does, with what
+   * was sent, since the call may have gone out: what the call throws is {@code server_failed}, what
+   * the conversion or the line's building throws an answer that could not be read. What broke is
+   * logged by its type alone, since its message may quote the server's text.
    */
   private Done sent(Grant grant, Offered tool, Map<String, Object> arguments, Observation span) {
-    String name = tool.name();
-    Called called = server.call(grant, name, arguments);
-    Done done;
-    try {
-      done = converted(called, tool, arguments);
-    } catch (RuntimeException broken) {
-      log.warn(
-          "the answer of tool {} of tool server {} could not be read: {}",
-          name,
-          toolServer,
-          broken.getClass().getSimpleName());
-      done =
-          new Done(
-              failure(ConnectorError.UNREADABLE),
-              ConnectorCallLine.Tool.failed(
-                  name, arguments, toolServer, tool.descriptionHash(), ConnectorError.UNREADABLE));
-    }
+    Done done = called(grant, tool, arguments);
     // Told once the entry is built, so a span never counts rows of a call its line records failed
     ConnectorCallLine.Tool entry = done.entry();
     if (entry.error() != null) {
@@ -326,6 +311,37 @@ public final class ConnectorEntry {
       ExchangeTracing.outcome(span, AuditEvent.Outcome.ANSWERED.json());
     }
     return done;
+  }
+
+  /** The call and the conversion of its answer; a failed call's entry for what either throws. */
+  private Done called(Grant grant, Offered tool, Map<String, Object> arguments) {
+    String name = tool.name();
+    Called called;
+    try {
+      called = server.call(grant, name, arguments);
+    } catch (RuntimeException broken) {
+      logBroken("the call of tool {} of tool server {} broke: {}", name, broken);
+      return sentButFailed(tool, arguments, ConnectorError.SERVER_FAILED);
+    }
+    try {
+      return converted(called, tool, arguments);
+    } catch (RuntimeException broken) {
+      logBroken("the answer of tool {} of tool server {} could not be read: {}", name, broken);
+      return sentButFailed(tool, arguments, ConnectorError.UNREADABLE);
+    }
+  }
+
+  /** A call that may have gone out and failed: what was sent and the tool as listed are kept. */
+  private Done sentButFailed(Offered tool, Map<String, Object> arguments, ConnectorError error) {
+    return new Done(
+        failure(error),
+        ConnectorCallLine.Tool.failed(
+            tool.name(), arguments, toolServer, tool.descriptionHash(), error));
+  }
+
+  /** What broke, by its type alone: its message may quote the server's text. */
+  private void logBroken(String message, String tool, RuntimeException broken) {
+    log.warn(message, tool, toolServer, broken.getClass().getSimpleName());
   }
 
   /** What the server answered, converted: the borrower's result and the call's entry. */
