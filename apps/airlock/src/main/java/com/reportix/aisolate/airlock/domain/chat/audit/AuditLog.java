@@ -48,13 +48,13 @@ import tools.jackson.databind.node.ObjectNode;
  * unavailable in {@value #BORROWING_UNAVAILABLE} alone, by airlock, version, lender, tool and
  * reason; a call the door relayed counts in {@code aisolate.door.calls} alone, by airlock, version,
  * tool and outcome; a call the lending entry relayed counts in {@value #LENDING_CALLS} alone, by
- * airlock, version, borrower (the borrowing airlock's id), tool and outcome, and one it refused
- * once more in {@value #LENDING_REFUSALS}, by airlock, version, borrower and reason; {@value
- * #GATEWAY_REQUESTS} by airlock, version, the gateway's model id and outcome, from each answer
- * line. Every label comes from a closed set: the served version's names, its tools (a borrowed
- * one's name among them, and so the airlock it names), its models, the airlocks it lends to, the
- * enums; a refused call's tool is the caller's text, so it labels nothing. {@code
- * aisolate.audit.dropped} counts the lines not kept.
+ * airlock, version, borrower (the borrowing airlock's id), tool and outcome, and so does a call a
+ * connector served, and one either refused once more in {@value #LENDING_REFUSALS}, by airlock,
+ * version, borrower and reason; {@value #GATEWAY_REQUESTS} by airlock, version, the gateway's model
+ * id and outcome, from each answer line. Every label comes from a closed set: the served version's
+ * names, its tools (a borrowed one's name among them, and so the airlock it names), its models, the
+ * airlocks it lends to, the enums; a refused call's tool is the caller's text, so it labels
+ * nothing. {@code aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -71,8 +71,8 @@ public class AuditLog {
   public static final String DOOR_CALLS = "aisolate.door.calls";
 
   /**
-   * The calls the lending entry relayed to the version's tools, one per {@code tool_call} line that
-   * names a borrower.
+   * The calls the lending entry relayed to the version's tools, or a connector to its tool server,
+   * one per {@code tool_call} line that names a borrower.
    */
   public static final String LENDING_CALLS = "aisolate.lending.calls";
 
@@ -211,10 +211,26 @@ public class AuditLog {
   }
 
   /**
-   * The one writer of every kind of an airlock's line, an exchange's, a refusal's and a door's
-   * call, so no kind is sealed, written or dropped otherwise: each is sealed or clear by {@link
-   * #seals} alone, so a door's line is clear exactly where an exchange's is, and never on a sealing
-   * pod. A gateway's two lines have their own writer, below, for their digested stdout copy.
+   * A call a connector served: sealed or clear, written or dropped and counted, exactly as a lent
+   * call's line is ({@link #record(ToolCallLine, SealingKey)}), and counted as one in {@value
+   * #LENDING_CALLS}: its borrower sees a lent tool, whoever answers it. Never throws.
+   */
+  public void record(ConnectorCallLine line, SealingKey key) {
+    write(line, line.space(), line.airlock(), key);
+    countLent(
+        line.airlock(),
+        line.version(),
+        line.borrower(),
+        line.tools().getFirst().name(),
+        line.outcome());
+  }
+
+  /**
+   * The one writer of every kind of an airlock's line, an exchange's, a refusal's, a door's call
+   * and a connector's, so no kind is sealed, written or dropped otherwise: each is sealed or clear
+   * by {@link #seals} alone, so a door's line is clear exactly where an exchange's is, and never on
+   * a sealing pod. A gateway's two lines have their own writer, below, for their digested stdout
+   * copy.
    */
   private void write(Record line, String space, String airlock, SealingKey key) {
     try {
@@ -314,6 +330,28 @@ public class AuditLog {
           "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
       return false;
     }
+  }
+
+  /**
+   * By the borrowing airlock, each of the lending's own, and the lent tool, of the version's tools
+   * or of those its connector lends.
+   */
+  private void countLent(
+      String airlock, String version, Borrower borrower, String tool, AuditEvent.Outcome outcome) {
+    meters
+        .counter(
+            LENDING_CALLS,
+            "airlock",
+            airlock,
+            "version",
+            version,
+            "borrower",
+            borrower.airlock(),
+            "tool",
+            tool,
+            "outcome",
+            outcome.json())
+        .increment();
   }
 
   /** The pod's own log, not the trail: names the request, never what was said. */
@@ -440,20 +478,7 @@ public class AuditLog {
   private void count(ToolCallLine line) {
     String tool = line.tools().getFirst().name();
     if (line.borrower() != null) {
-      meters
-          .counter(
-              LENDING_CALLS,
-              "airlock",
-              line.airlock(),
-              "version",
-              line.version(),
-              "borrower",
-              line.borrower().airlock(),
-              "tool",
-              tool,
-              "outcome",
-              line.outcome().json())
-          .increment();
+      countLent(line.airlock(), line.version(), line.borrower(), tool, line.outcome());
       return;
     }
     meters

@@ -854,6 +854,7 @@ class AuditSealTest {
             null,
             null,
             null,
+            null,
             QUESTION,
             answer,
             answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,
