@@ -45,7 +45,8 @@ or with `false`, is left out**, whatever else the server says of it. The mark is
 the server's own statement, and AIsolate cannot verify it ([What AIsolate does not
 enforce](#what-aisolate-does-not-enforce)).
 
-A listed tool is also left out when it is outside the protocol's shape: a name that is no tool name, an input schema
+A listed tool is also left out when it is outside the protocol's shape: a name that is no tool name, a name the server
+lists more than once (whatever the marks of each listing, since which one it means cannot be told), an input schema
 that is not an object of `type` `object` (its `properties` an object of objects, its `required` a list of text), a
 description past 4,000 characters, or a number in the schema that cannot be written back as it came. The model is given
 the tool's name, description and input schema as the server listed them, under `<airlock>__<tool>`

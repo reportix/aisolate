@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,19 +57,23 @@ public final class OfferedTools {
    *
    * @param connector the version the pod serves
    * @param lent the tools the lending lends to the borrower, in its order
-   * @param listed the server's list for the person, in its order: of a name listed twice, the first
+   * @param listed the server's list for the person, in its order: a name listed more than once is
+   *     left out, invalid, whatever its marks
    */
   public Offer offer(AirlockDefinition connector, List<String> lent, List<ListedTool> listed) {
     Map<String, ListedTool> byName = new HashMap<>();
+    Set<String> repeated = new HashSet<>();
     for (ListedTool tool : listed) {
-      if (tool.name() != null) {
-        byName.putIfAbsent(tool.name(), tool);
+      if (tool.name() != null && byName.putIfAbsent(tool.name(), tool) != null) {
+        repeated.add(tool.name());
       }
     }
     List<Offered> offered = new ArrayList<>();
     for (String name : lent.stream().filter(connector.tools()::contains).distinct().toList()) {
       ListedTool tool = byName.get(name);
-      Reason reason = leftOutFor(tool);
+      // Which of its listings the server means cannot be told, so none is taken, a marked one
+      // included: a name is a tool's in the protocol, and the borrower calls it by its name alone
+      Reason reason = repeated.contains(name) ? Reason.INVALID : leftOutFor(tool);
       if (reason != null) {
         leaveOut(connector, name, reason);
         continue;
@@ -212,10 +217,11 @@ public final class OfferedTools {
         case INVALID ->
             "its tool server lists tool "
                 + tool
-                + " outside MCP's shape (a tool name, an input schema of type object, a"
+                + " outside MCP's shape (a tool name listed once, an input schema of type object"
+                + " with its properties an object of objects and its required a list of text, a"
                 + " description of at most "
                 + MAX_DESCRIPTION
-                + " characters)";
+                + " characters, numbers that can be written back as they came)";
       };
     }
   }

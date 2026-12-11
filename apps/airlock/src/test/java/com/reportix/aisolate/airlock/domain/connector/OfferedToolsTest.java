@@ -318,27 +318,53 @@ class OfferedToolsTest {
   }
 
   @Test
-  void givenANameListedTwice_whenOffered_thenTheFirst() {
-    // Arrange: search_minutes listed twice, both marked; read_minutes first unmarked, then marked
-    AirlockDefinition connector = connector("search_minutes", "read_minutes");
+  void givenANameListedMoreThanOnce_whenOffered_thenLeftOutInvalidWhateverItsMarks(
+      CapturedOutput output) {
+    // Arrange: search_minutes listed twice, both marked; read_minutes first unmarked, then marked;
+    // list_meetings once
+    AirlockDefinition connector = connector("search_minutes", "read_minutes", "list_meetings");
     List<ListedTool> listed =
         List.of(
             listed("search_minutes", "\"The first.\"", SCHEMA, MARKED),
             listed("read_minutes", "\"Reads the minutes.\"", SCHEMA, null),
+            listed("list_meetings", "\"Lists the meetings.\"", SCHEMA, MARKED),
             listed("search_minutes", "\"The second.\"", SCHEMA, MARKED),
             listed("read_minutes", "\"Reads the minutes.\"", SCHEMA, MARKED));
 
     // Act
-    Offer offer = offered.offer(connector, List.of("search_minutes", "read_minutes"), listed);
+    Offer offer =
+        offered.offer(
+            connector, List.of("search_minutes", "read_minutes", "list_meetings"), listed);
+
+    // Assert: which listing the server means cannot be told, so neither is offered
+    assertThat(offer.tools()).extracting(Offered::name).containsExactly("list_meetings");
+    assertThat(offer.find("search_minutes")).isEmpty();
+    assertThat(leftOut("search_minutes", "invalid")).isEqualTo(1);
+    assertThat(leftOut("read_minutes", "invalid")).isEqualTo(1);
+    assertThat(meters.find(OfferedTools.LEFT_OUT).counters()).hasSize(2);
+    assertThat(lines(output.getAll(), "outside MCP's shape")).hasSize(2);
+  }
+
+  @Test
+  void givenAToolLeftOutInvalid_whenWarned_thenTheWarningNamesEveryConditionOfTheShape(
+      CapturedOutput output) {
+    // Arrange: the conditions Connectors lists, so an admin reading the line knows them all
+    AirlockDefinition connector = connector("search_minutes");
+    ListedTool tool = listed("search_minutes", "\"Searches.\"", "{\"type\":\"array\"}", MARKED);
+
+    // Act
+    offered.offer(connector, List.of("search_minutes"), List.of(tool));
 
     // Assert
-    assertThat(offer.tools())
+    assertThat(lines(output.getAll(), "outside MCP's shape"))
         .singleElement()
-        .satisfies(tool -> {
-          assertThat(tool.name()).isEqualTo("search_minutes");
-          assertThat(tool.description()).isEqualTo("The first.");
-        });
-    assertThat(leftOut("read_minutes", "unmarked")).isEqualTo(1);
+        .asString()
+        .contains("a tool name listed once")
+        .contains("an input schema of type object")
+        .contains("properties an object of objects")
+        .contains("required a list of text")
+        .contains("a description of at most 4000 characters")
+        .contains("numbers that can be written back as they came");
   }
 
   @Test
