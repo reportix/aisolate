@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
@@ -165,6 +166,75 @@ class ConnectorResultsTest {
                           + "\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}");
               assertThat(rows.rows()).isZero();
             });
+  }
+
+  static Stream<Arguments> textsBesideAnEmptyStructuredContent() {
+    return Stream.of(
+        arguments(named("records", new String[] {"[{\"meeting\":\"Budget review\"}]"})),
+        arguments(named("a text", new String[] {MINUTE})),
+        arguments(named("two texts", new String[] {MINUTE, "The hiring plan was held over."})),
+        arguments(named("its own copy", new String[] {"{}"})));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("textsBesideAnEmptyStructuredContent")
+  void givenAStructuredContentWithNoKeys_whenConverted_thenTheTextsAreReadAsWithoutIt(
+      String[] texts) {
+    // Arrange: a record with no keys is no value
+    JsonNode result = withStructured(parse("{}"), texts);
+
+    // Act
+    Converted converted = ConnectorResults.convert("search_minutes", ARCHIVE, result);
+
+    // Assert
+    assertThat(converted)
+        .isEqualTo(ConnectorResults.convert("search_minutes", ARCHIVE, texts(texts)));
+  }
+
+  @Test
+  void givenRecordsAmongWhichSomeHaveNoKeys_whenConverted_thenThoseAreSkipped() {
+    // Arrange
+    JsonNode result = texts("[{},{\"meeting\":\"Budget review\"},{}]");
+
+    // Act
+    Converted converted = ConnectorResults.convert("list_minutes", ARCHIVE, result);
+
+    // Assert
+    assertThat(converted)
+        .isInstanceOfSatisfying(
+            Rows.class,
+            rows -> {
+              assertThat(rows.text())
+                  .isEqualTo(
+                      "{\"entity\":\"list_minutes\",\"row_count\":1,\"columns\":[\"meeting\"],"
+                          + "\"rows\":[{\"meeting\":\"Budget review\"}],"
+                          + "\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}");
+              assertThat(rows.rows()).isEqualTo(1);
+            });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"[{},{}]", "{\"minutes\":[{},{}]}", "{}"})
+  void givenOnlyRecordsWithNoKeys_whenConverted_thenTheEmptyResult(String value) {
+    // Arrange: as the one text block, and as the structured content when it is an object
+    List<JsonNode> results =
+        value.startsWith("{")
+            ? List.of(texts(value), withStructured(parse(value)))
+            : List.of(texts(value));
+
+    for (JsonNode result : results) {
+      // Act
+      Converted converted = ConnectorResults.convert("list_minutes", ARCHIVE, result);
+
+      // Assert
+      assertThat(converted)
+          .isInstanceOfSatisfying(
+              Rows.class,
+              rows -> {
+                assertThat(rows.text()).isEqualTo(ConnectorResults.empty("list_minutes", ARCHIVE));
+                assertThat(rows.rows()).isZero();
+              });
+    }
   }
 
   @Test

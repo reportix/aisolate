@@ -123,13 +123,15 @@ The connector turns the server's answer into the result a borrowing pod already 
 airlock's arrive in one form.
 
 **The value.** The result's `structuredContent` when it has one; else, when its content is exactly one text block that
-parses as a JSON object or array, that value.
+parses as a JSON object or array, that value. A `structuredContent` with no keys, `{}`, counts as absent, so the text
+blocks are read as they would be without it.
 
 **Rows,** when the value is an array of flat records, one flat record, or an object with exactly one member whose value
 is an array of flat records. A record is flat when every value is text, a number, `true`, `false` or `null`, its keys
 are text of 1 to 64 characters (counted in code points), and no key is `self`, the one key AIsolate reads inside a row.
 Flatness, key length and the reserved key are judged over every record received, so one nested value anywhere makes
-the whole result passages.
+the whole result passages. A record with no keys is no value: it is skipped, so records that all have none, or one
+record with none, are the empty result.
 
 | Member | Holds |
 |---|---|

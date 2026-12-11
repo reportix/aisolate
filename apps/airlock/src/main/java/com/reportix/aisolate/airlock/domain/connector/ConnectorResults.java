@@ -176,7 +176,11 @@ public final class ConnectorResults {
   }
 
   private static Converted read(String tool, String toolServer, JsonNode result) {
+    // An object, the protocol says; one with no keys is no value, so the texts are read without it
     JsonNode structured = result.get("structuredContent");
+    if (structured != null && structured.isEmpty()) {
+      structured = null;
+    }
     List<String> texts = texts(result.get("content"));
     JsonNode value =
         structured != null
@@ -234,14 +238,15 @@ public final class ConnectorResults {
   /**
    * The records of a value that is one of the three forms of rows, every one of them flat; else
    * null. Every record is judged, those past the hundredth too, so one nested value anywhere keeps
-   * the whole result as text the model can quote, rather than losing it unseen.
+   * the whole result as text the model can quote, rather than losing it unseen. A record with no
+   * keys is no value: it is skipped, so rows of none are the empty result.
    */
   private static List<JsonNode> records(JsonNode value) {
     if (value.isArray()) {
       return allFlat(value);
     }
     if (flat(value)) {
-      return List.of(value);
+      return value.isEmpty() ? List.of() : List.of(value);
     }
     if (value.size() == 1) {
       JsonNode member = value.iterator().next();
@@ -256,7 +261,9 @@ public final class ConnectorResults {
       if (!flat(record)) {
         return null;
       }
-      records.add(record);
+      if (!record.isEmpty()) {
+        records.add(record);
+      }
     }
     return records;
   }
