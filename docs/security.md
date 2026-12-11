@@ -1357,7 +1357,7 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   connector's pod. Whoever holds it and a person's valid token can obtain that person's token for the tool servers the
   client may ask for; a client per connector narrows this. Those audiences include AIsolate's own: with the default
   client, `aisolate` itself, an exchange that asks for `aisolate` is answered with a token for the person that names
-  `aisolate` (`aud` and `azp`, measured against the chart's Keycloak), which every airlock takes. So the secret and a
+  `aisolate` (`aud` and `azp`, measured against Keycloak 26.8.2), which every airlock takes. So the secret and a
   person's token also reach that person's airlocks; the connector itself never asks for it and refuses such a token. The
   pod holds people's exchanged tokens in memory, for their lifetime, and a compromised connector pod can use them at its
   one server and nowhere else its network reaches.

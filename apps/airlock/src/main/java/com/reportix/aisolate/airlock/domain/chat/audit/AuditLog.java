@@ -173,7 +173,13 @@ public class AuditLog {
       jsonMapper.writeValueAsString(AuditSeal.clear(jsonMapper.valueToTree(line)));
       return true;
     } catch (RuntimeException unwritable) {
-      // Never logged: its message could quote what the line holds
+      // The type alone, so an operator sees why calls are refused: its message could quote what
+      // the line holds
+      log.warn(
+          "a call's line for {}/{} cannot be written ({}): the call is refused",
+          line.space(),
+          line.airlock(),
+          unwritable.getClass().getSimpleName());
       return false;
     }
   }

@@ -81,7 +81,8 @@ The body is the tool's name and the arguments as the model wrote them.
   level deeper than the request, and its JSON nests at most 500 levels) are refused first, as the lending entry
   refuses a body it cannot read: 400 and `-32602` `Invalid params`, with no line, nothing asked of the identity
   provider or the server and nothing taken of the person's limit. The bound is the line's in clear, whether the pod
-  seals or not, since a sealed line opens to its clear form.
+  seals or not, since a sealed line opens to its clear form. The pod logs a warning for each such refusal, naming the
+  type of what kept the line from being written and nothing of the call.
 
 ## The identity provider
 

@@ -573,7 +573,8 @@ class ConnectorEntryTest {
   }
 
   @Test
-  void givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_thenRefusedBeforeAnythingAndNoLine() {
+  void givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_thenRefusedBeforeAnythingAndNoLine(
+      CapturedOutput output) {
     // Arrange: the deepest the lending entry's reading takes, one more being no JSON it reads
     assertThat(catchThrowable(() -> DoorRequest.parse(callBody(nested(DEEPEST + 1)))))
         .isInstanceOf(DoorRequest.Malformed.class);
@@ -587,6 +588,17 @@ class ConnectorEntryTest {
     assertThat(server.sent).isNull();
     assertThat(audit.lines()).isEmpty();
     assertThat(answer).isEqualTo(new Answer.Malformed(DoorErrors.INVALID_PARAMS));
+    // The refusal is seen, by what broke the line's writing alone, never its message
+    assertThat(
+            output
+                .getAll()
+                .lines()
+                .anyMatch(logged ->
+                    logged.contains("a call's line for records/archive cannot be written")
+                        && logged.contains("(StreamConstraintsException)")))
+        .as("the refusal's warning, naming what broke by its type")
+        .isTrue();
+    assertThat(output.getAll().contains("{\"a\":{\"a\":")).as("the arguments in the log").isFalse();
   }
 
   @Test
