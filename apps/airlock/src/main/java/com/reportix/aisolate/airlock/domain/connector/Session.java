@@ -9,4 +9,10 @@ package com.reportix.aisolate.airlock.domain.connector;
 public record Session(String id) {
 
   public static final Session NONE = new Session(null);
+
+  /** Whether one was given, never its id: the id lets its holder go on as the person. */
+  @Override
+  public String toString() {
+    return id == null ? "Session[none]" : "Session[given]";
+  }
 }
