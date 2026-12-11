@@ -332,7 +332,11 @@ class BorrowingConformanceTest {
                 .forEach(call -> {
                   if (call.getValue().has("server_result")) {
                     String named = where + ": " + lender.getKey() + "/" + call.getKey();
-                    answers.add(arguments(named(named, named), call.getValue()));
+                    // The tool as its connector names it, and the tool server by the connector's
+                    // name, which this file gives both: the result's entity and data_source
+                    answers.add(
+                        arguments(
+                            named(named, named), call.getKey(), lender.getKey(), call.getValue()));
                   }
                 }));
   }
@@ -340,13 +344,12 @@ class BorrowingConformanceTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("connectorAnswers")
   void givenAConnectorsAnswerInTheCases_whenItsServersResultIsConverted_thenItIsThatAnswer(
-      String where, JsonNode answer) {
+      String where, String tool, String toolServer, JsonNode answer) {
     // Arrange: the server's result, its numbers as written, as the connector's client reads it
     JsonNode server = numbersAsWritten(answer.path("server_result"));
 
     // Act
-    ConnectorResults.Converted converted =
-        ConnectorResults.convert("search_minutes", "archive", server);
+    ConnectorResults.Converted converted = ConnectorResults.convert(tool, toolServer, server);
 
     // Assert: the text and the structured content the case answers are the connector's own
     String text =
@@ -371,12 +374,29 @@ class BorrowingConformanceTest {
 
   /**
    * Each text the case names absent is in no event of any exchange, no line and nothing the pod
-   * printed: a lender's text the pod refused goes nowhere.
+   * printed: a lender's text the pod refused goes nowhere. Each is looked for as sent, so a text
+   * that JSON escapes would be found nowhere whatever the pod did.
    */
   private static void assertAbsent(
       String step, JsonNode absent, List<Asked> asked, List<String> lines, CapturedOutput output) {
+    if (absent.isMissingNode()) {
+      return;
+    }
+    // A case that names its texts otherwise checks nothing: refused, not skipped
+    assertThat(absent.isArray() && !absent.isEmpty())
+        .as("%s: absent is an array of texts, %s", step, absent)
+        .isTrue();
+    // The output holds what the pod printed, its lines among them, so an absence there is one
+    assertThat(lines).as("%s: a line, which the pod prints", step).isNotEmpty();
+    lines.forEach(
+        line -> assertThat(output.getAll()).as("%s: the line printed", step).contains(line));
     for (JsonNode text : absent) {
+      assertThat(text.isString()).as("%s: absent holds texts, %s", step, text).isTrue();
       String marker = text.asString();
+      // The events and the lines are JSON: a text JSON escapes would be in neither as written
+      assertThat(JSON.writeValueAsString(marker))
+          .as("%s: %s is written as it is in JSON", step, marker)
+          .isEqualTo('"' + marker + '"');
       assertThat(asked)
           .as("%s: %s in an event", step, marker)
           .noneMatch(exchange -> exchange.response().body().contains(marker));

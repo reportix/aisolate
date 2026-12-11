@@ -49,7 +49,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
 | `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending version's kind, an airlock or a connector, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Borrowed.AIRLOCK`, `Borrowed.CONNECTOR`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
 | `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
-| `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable` | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
+| `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable`, and a connector's rows, read by its lender's kind | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `OutsideRows`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
 | `cases/lending/outside-rows.json` | A connector's result as the asking pod reads it: the one form a connector writes rows (design section 5.6), `more` its `truncated`, anything else unreadable | `OutsideRows.read` | `apps/airlock` `OutsideRowsConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_rows.py` (`evidence.outside_rows`) |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
@@ -1825,9 +1825,9 @@ answer say, and the audit line. Shared inputs: `token`, `door/door.json`'s; `ver
 `callers` `acme-chat`, `toolCallers` `agents`, no testers, `tools` its own `estimate_cost`, then
 `hr-contracts/read_headcount`, `hr-contracts/read_salaries` and `budget/read_budget`, which other airlocks lend it);
 `tool_server`, its MCP server, which lists and answers `estimate_cost` as in `door/door.json`; `borrowed`, the text of
-the pod's `borrowed.json`: `lending/borrowed-file.json`'s `file`, where `hr-contracts` of `hr-acme` lends
-`read_headcount` and `read_salaries` by its `v2` and `budget` of `finance` lends `read_budget` by its `v3`, each of kind
-`airlock`, then a third lending, `archive` of `records`, kind `connector`, the connector of `search_minutes` by its
+the pod's `borrowed.json`: the two lendings of `lending/borrowed-file.json`'s `file`, where `hr-contracts` of `hr-acme`
+lends `read_headcount` and `read_salaries` by its `v2` and `budget` of `finance` lends `read_budget` by its `v3`, each
+of kind `airlock`, plus a third: `archive` of `records`, kind `connector`, the connector of `search_minutes` by its
 `v1`, which the shared version does not list, so no case lists or calls it but one whose `tools` names it (a case's own
 `borrowed` text likewise); `lenders`, by lending airlock,
 what its lending entry answers: `list`, its answer to every `tools/list`, and `calls`, by tool, its answer to that
@@ -1884,7 +1884,8 @@ question to its chat.
   order; when `unavailable` is not given the line holds none. `null`: the request left no line.
 - `borrowed_reads`: how many times the pod read `borrowed.json` over the case's exchanges.
 - `absent`: texts that no event of any exchange and no line holds; the Java runner also finds them in nothing the pod
-  printed.
+  printed, which holds the line. An array of strings, each one JSON writes as it is (no quote, backslash or control
+  character), since the events and the line are looked in as sent: a runner refuses the case otherwise.
 - `asked_to_answer`: the model's last call offered no tool and ended with `prompts/airlock.json`'s `ANSWER_NOW`.
 - `opened_within_ms`: the model was first asked within that many milliseconds of the question.
 - `door_tools`: the names the door's `tools/list` answered, in order.
@@ -1991,14 +1992,14 @@ What is pinned:
   with `"more": true` after `row_count`, before the rows, when the connector cut them (`a-connectors-cut-rows`), and
   never otherwise. Its evidence event says `outside` `true`, names the tool server as its `data_source` and holds no
   rule version, rules or query hash; every other evidence says `outside` `false`: a handler's passages, an own tool's
-  rows and an airlock lender's (`outside-is-false-for-the-rest`). A figure on its rows cites a cell, and a claim of
-  whom (`self` or a name), when or what unit on them is neither confirmed nor refused, while the same claim on an
-  airlock's rows is judged as before, labels or none: `self` on `budget`'s row, which no `self` marks, is a mismatch
-  (`the-same-claim-on-an-airlocks-rows`). Its call is on the line with the lender's `kind` `connector`, the tool server
-  as `data_source`, `rule_version`, `rules`, `obligations_hash` and `sql_hash` `null`, and its rows by their
-  `rows_hash`; a failed call keeps its connector lender and names no data source (`a-connectors-failed-call`: the
-  connector's fixed sentence with `isError`, which the model is told). Its empty result is an evidence of 0 rows, and
-  the answer `I don't know` (`a-connectors-empty-result`).
+  rows and an airlock lender's (`outside-is-false-for-the-rest`). A figure on its rows cites a cell, and its claim of
+  `self`, of a period and of a unit is neither confirmed nor refused (`a-connectors-rows`; a name, and each claim on its
+  own, in `grounding/connector-rows.json`), while the same claim of `self` on an airlock's rows is judged as before,
+  labels or none: on `budget`'s row, which no `self` marks, it is a mismatch (`the-same-claim-on-an-airlocks-rows`). Its
+  call is on the line with the lender's `kind` `connector`, the tool server as `data_source`, `rule_version`, `rules`,
+  `obligations_hash` and `sql_hash` `null`, and its rows by their `rows_hash`; a failed call keeps its connector lender
+  and names no data source (`a-connectors-failed-call`: the connector's fixed sentence with `isError`, which the model
+  is told). Its empty result is an evidence of 0 rows, and the answer `I don't know` (`a-connectors-empty-result`).
 
 What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach
 of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
@@ -2015,7 +2016,7 @@ A connector's result as the asking pod reads it, from a lender whose `borrowed.j
 design section 5.6), or not at all. A case: `id`, `text`, the result text as the lending entry answers it, and
 `expect`: `{"readable": false}`, or `{"readable": true}` with, when given, `more`, the result's `truncated`, and
 `row_count`, the rows read (the evidence's `row_count` and its number of rows alike). The runner reads the text,
-compares, and checks that no row read holds a member `self`.
+compares, and checks that no row read holds a member `self` or `row`.
 
 The form, member by member:
 
@@ -2034,10 +2035,14 @@ The form, member by member:
   (`an-exponent-whose-last-digit-is-dropped-…`).
 - `entity` and `data_source`: strings.
 - `columns`: an array of strings.
-- `rows`: an array of objects, none with a member named `self`, whatever its value (`true`, `false`, `null`): `self`
-  marks the asking person's own row, which no outside server may claim. Only `self`, in its case, is AIsolate's: a
-  member `Self` is a member like any other (`a-row-with-a-member-Self`). A row's values are not judged: a nested
-  object is taken, and a `self` inside it is no row's member (`a-nested-value-holding-self`).
+- `rows`: an array of objects, none with a member named `self` or `row`, whatever its value (`true`, `false`,
+  `null`). These are the members AIsolate reserves inside a row: `self` marks the asking person's own row, which no
+  outside server may claim; `row` is the handle the asking pod shows the model each row under, which a row's own
+  member would replace, so the model would cite a handle naming another row (`a-row-with-a-member-row`).
+  `ConnectorResults` reserves the same two, so a record holding either is not flat and a connector writes it as
+  passages. Only `self` and `row`, in their case, are AIsolate's: a member `Self` or `Row` is a member like any other
+  (`a-row-with-a-member-Self`, `a-row-with-a-member-Row`). A row's values are not judged: a nested object is taken,
+  and a `self` inside it is no row's member (`a-nested-value-holding-self`).
 - `row_count`: an integer equal to the number of rows; `3` beside two rows, `"2"`, `2.0`, `true` beside one row and
   `false` beside none are refused (`row-count-true-with-one-row`, `row-count-false-on-the-empty-result`: in Python
   `True == 1` and `False == 0`, so a check of the value alone would take them).

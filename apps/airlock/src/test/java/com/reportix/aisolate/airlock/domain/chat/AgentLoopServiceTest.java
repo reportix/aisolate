@@ -3065,7 +3065,46 @@ class AgentLoopServiceTest {
     assertThat(answerText()).isEqualTo(ChatExchange.I_DONT_KNOW);
     assertThat(events.toString()).doesNotContain(marker);
     assertThat(audit.lines()).singleElement().asString().doesNotContain(marker);
-    assertThat(output.getAll()).doesNotContain(marker);
+    // The output holds what the exchange printed, its line, so the marker's absence there is one
+    assertThat(output.getAll()).contains(audit.lines().getFirst()).doesNotContain(marker);
+  }
+
+  @Test
+  void givenACutConnectorResult_whenTheAnswerIsAskedForInTheFormat_thenTheAskSaysMore() {
+    // Arrange: a lending of kind connector answering a cut result; the model's first answer is
+    // not in the answer format, so it is asked for it with the tool results as it was shown them
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "archive/search_minutes");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    String cut = cutMinutes();
+    lenders
+        .lending(FakeLenders.ARCHIVE)
+        .tool("archive", "search_minutes", QUERY_SCHEMA, args -> cut);
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer("The first minute is minute 1.")
+        .answerCiting("The first minute is minute {f1}.", "ev-1", "r1", "minute");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "Which minutes mention travel?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: the ask repeats the result as the model first saw it, more before the rows; the
+    // message that asks for an answer once the calls are spent reads the same results
+    String ask = model.prompts().get(2).getUserMessage().getText();
+    assertThat(ask)
+        .startsWith(AnswerFormat.ANSWER_IN_FORMAT)
+        .contains(
+            "[ev-1] {\"evidence_id\":\"ev-1\",\"row_count\":100,\"more\":true,"
+                + "\"rows\":[{\"row\":\"r1\",\"minute\":1}");
+    assertThat(answerText()).isEqualTo("The first minute is minute 1.");
   }
 
   @Test

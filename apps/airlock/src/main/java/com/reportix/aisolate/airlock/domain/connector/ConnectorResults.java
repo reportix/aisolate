@@ -22,9 +22,9 @@ import tools.jackson.databind.node.ObjectNode;
  * What a connector's tool server answered, as the result an asking airlock already reads (design
  * section 5.6, Decision 15), so that a connector's result and an airlock's arrive in one form: rows
  * when the value is a list of flat records, passages for the rest of its text, each within fixed
- * bounds. Nothing the server sends sets one of AIsolate's own marks: a row's {@code self}, labels,
- * a rule version, the data source; its {@code _meta} is never read. Its error text goes nowhere: a
- * failure is its kind alone.
+ * bounds. Nothing the server sends sets one of AIsolate's own marks: a row's {@code self} or {@code
+ * row}, labels, a rule version, the data source; its {@code _meta} is never read. Its error text
+ * goes nowhere: a failure is its kind alone.
  *
  * <p>Logs nothing: everything it reads is the server's text.
  */
@@ -46,10 +46,12 @@ public final class ConnectorResults {
   public static final int MAX_CHARACTERS = 32_000;
 
   /**
-   * The keys AIsolate reads inside a row: {@code self} marks the asking person's own ({@code
-   * Grounding}), which no outside server may claim.
+   * The keys AIsolate reads or writes inside a row: {@code self} marks the asking person's own
+   * ({@code Grounding}), which no outside server may claim; {@code row} is the handle the asking
+   * pod shows the model each row under, which a server's own {@code row} would replace, so the
+   * model would cite a handle that names another row.
    */
-  public static final Set<String> RESERVED = Set.of("self");
+  public static final Set<String> RESERVED = Set.of("self", "row");
 
   private static final String TEXT = "text";
 

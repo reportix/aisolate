@@ -402,6 +402,8 @@ class ConnectorResultsTest {
             named("a nested value in record 120 alone", texts(JSON.writeValueAsString(records))),
             1),
         arguments(named("a key self", texts("[{\"name\":\"Ada Lovelace\",\"self\":true}]")), 1),
+        // the handle the asking pod shows the model each row under, which this one would replace
+        arguments(named("a key row", texts("[{\"name\":\"Ada Lovelace\",\"row\":\"r2\"}]")), 1),
         arguments(
             named(
                 "a key of 65 code points",
@@ -693,12 +695,16 @@ class ConnectorResultsTest {
                             + "\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}"));
   }
 
-  @Test
-  void givenRows_whenConverted_thenNoRowHasTheKeySelf() {
-    // Arrange: the one member's name is no column, so it marks no row
+  @ParameterizedTest
+  @ValueSource(strings = {"self", "row"})
+  void givenRowsUnderAMemberNamedAsAReservedKey_whenConverted_thenNoRowHasThatKey(String reserved) {
+    // Arrange: the one member's name is no column, so it is in no row
     JsonNode result =
         withStructured(
-            parse("{\"self\":[{\"name\":\"Ada Lovelace\"},{\"name\":\"Grace Hopper\"}]}"));
+            parse(
+                "{\""
+                    + reserved
+                    + "\":[{\"name\":\"Ada Lovelace\"},{\"name\":\"Grace Hopper\"}]}"));
 
     // Act
     Converted converted = ConnectorResults.convert("list_people", ARCHIVE, result);
@@ -711,7 +717,7 @@ class ConnectorResultsTest {
               assertThat(rows.structured().get("columns")).isEqualTo(List.of("name"));
               assertThat(rowsOf(rows.structured()))
                   .hasSize(2)
-                  .noneMatch(row -> row.containsKey("self"));
+                  .noneMatch(row -> row.containsKey(reserved));
             });
   }
 
