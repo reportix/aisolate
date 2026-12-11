@@ -90,6 +90,12 @@ class HttpToolServerTest {
   /** A small bound, which {@code huge_search} passes. */
   private static final long SMALL_BOUND = 65_536;
 
+  /**
+   * Far less than all an endless answer writes: what a client reads to its bound, plus what
+   * loopback's socket buffers hold, which is a few MiB.
+   */
+  private static final long FAR_LESS_THAN_ALL = OutsideToolServer.ENDLESS / 4;
+
   /** What a loaded CI runner may take past a limit before the test calls it late. */
   private static final Duration MARGIN = Duration.ofSeconds(1);
 
@@ -509,10 +515,15 @@ class HttpToolServerTest {
     Called called = tools.call(grant, "huge_search", Map.of("query", "budget"));
     Duration took = since(started);
 
-    // Assert: at once, so the reading stopped at the bound; a reader that went on would wait for
-    // an answer without end until the limit, and then find no response in it
+    // Assert: an answer without end shows how much was read. A client that stopped at the bound
+    // left the server with what the sockets between them hold; one that read the whole answer
+    // before judging its size took all the server would write, which loopback carries at once
     assertThat(called).isEqualTo(new CallFailed(ConnectorError.TOO_LARGE));
     assertThat(took).isLessThan(AT_ONCE);
+    if (answer.endless()) {
+      await().atMost(AT_ONCE).until(() -> !server.endlessWritten().isEmpty());
+      assertThat(server.endlessWritten().getFirst()).isLessThan(FAR_LESS_THAN_ALL);
+    }
   }
 
   @Test

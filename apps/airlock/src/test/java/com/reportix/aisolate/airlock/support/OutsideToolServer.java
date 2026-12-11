@@ -85,8 +85,12 @@ public final class OutsideToolServer implements AutoCloseable {
    */
   private static final Duration SLOW = Duration.ofSeconds(20);
 
-  /** Where an endless answer stops all the same: 64 MiB, far past any bound a test sets. */
-  private static final long ENDLESS = 64L * 1024 * 1024;
+  /**
+   * Where an endless answer stops all the same: 64 MiB, far past any bound a test sets and what
+   * loopback's socket buffers hold, so that a client that read it all shows in {@link
+   * #endlessWritten()}.
+   */
+  public static final long ENDLESS = 64L * 1024 * 1024;
 
   private static final String PATH = "/mcp";
 
@@ -257,6 +261,10 @@ public final class OutsideToolServer implements AutoCloseable {
   private final List<Received> received = new CopyOnWriteArrayList<>();
   private final Set<String> accepted = Collections.synchronizedSet(new LinkedHashSet<>());
   private final List<String> given = new CopyOnWriteArrayList<>();
+
+  /** The bytes each endless answer wrote, once it ended. */
+  private final List<Long> endlessWritten = new CopyOnWriteArrayList<>();
+
   private final Set<String> live = ConcurrentHashMap.newKeySet();
 
   /** The sessions whose {@code notifications/initialized} came. */
@@ -327,6 +335,16 @@ public final class OutsideToolServer implements AutoCloseable {
     }
   }
 
+  /**
+   * The bytes each endless answer ({@link #endless}) wrote before its client left, or before {@link
+   * #ENDLESS} stopped it, in the order they ended; an answer still being written is not there yet.
+   * A client that stops reading at its bound leaves one far below {@link #ENDLESS}: what it read,
+   * and what the sockets between them held.
+   */
+  public List<Long> endlessWritten() {
+    return List.copyOf(endlessWritten);
+  }
+
   /** Every {@code Mcp-Session-Id} it gave, in order, forgotten or not: never printed. */
   public List<String> sessionIds() {
     return List.copyOf(given);
@@ -341,6 +359,7 @@ public final class OutsideToolServer implements AutoCloseable {
   public void reset() {
     received.clear();
     accepted.clear();
+    endlessWritten.clear();
     defaults();
   }
 
@@ -824,31 +843,39 @@ public final class OutsideToolServer implements AutoCloseable {
   /**
    * {@code huge_search}'s answer without end, until the client leaves: a write then fails, which
    * ends the exchange. It stops at {@link #ENDLESS} all the same, so that a client that reads on
-   * cannot keep the fake writing past the test.
+   * cannot keep the fake writing past the test. What it wrote is recorded either way.
    */
   private void endless(HttpExchange exchange, JsonNode id) throws IOException {
     OutputStream out = exchange.getResponseBody();
-    byte[] each;
-    if (eventStream) {
-      exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
-      exchange.sendResponseHeaders(200, 0);
-      ObjectNode progress = JSON.createObjectNode();
-      progress.put("jsonrpc", "2.0");
-      progress.put("method", "notifications/message");
-      progress.putObject("params").put("level", "info").put("data", HUGE_LINE);
-      each = event(progress);
-    } else {
-      exchange.getResponseHeaders().add("Content-Type", "application/json");
-      exchange.sendResponseHeaders(200, 0);
-      out.write(
-          ("{\"jsonrpc\":\"2.0\",\"id\":"
-                  + JSON.writeValueAsString(id)
-                  + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"")
-              .getBytes(UTF_8));
-      each = HUGE_LINE.getBytes(UTF_8);
-    }
-    for (long written = 0; written < ENDLESS; written += each.length) {
-      out.write(each);
+    long written = 0;
+    try {
+      byte[] each;
+      if (eventStream) {
+        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+        exchange.sendResponseHeaders(200, 0);
+        ObjectNode progress = JSON.createObjectNode();
+        progress.put("jsonrpc", "2.0");
+        progress.put("method", "notifications/message");
+        progress.putObject("params").put("level", "info").put("data", HUGE_LINE);
+        each = event(progress);
+      } else {
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, 0);
+        byte[] opening =
+            ("{\"jsonrpc\":\"2.0\",\"id\":"
+                    + JSON.writeValueAsString(id)
+                    + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"")
+                .getBytes(UTF_8);
+        out.write(opening);
+        written = opening.length;
+        each = HUGE_LINE.getBytes(UTF_8);
+      }
+      while (written < ENDLESS) {
+        out.write(each);
+        written += each.length;
+      }
+    } finally {
+      endlessWritten.add(written);
     }
   }
 

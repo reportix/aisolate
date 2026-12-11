@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.support;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -953,10 +954,16 @@ class OutsideToolServerTest {
       client.shutdownNow();
     }
 
-    // Assert: a stream holds no response among its events, however far it is read
+    // Assert: a stream holds no response among its events, however far it is read; the writer
+    // stopped when the client left, and says how far it got
     assertThat(response.headers().firstValue("Content-Type"))
         .hasValue(eventStream ? "text/event-stream" : "application/json");
     assertThat(read).hasSize(far);
+    await().atMost(Duration.ofSeconds(5)).until(() -> !server.endlessWritten().isEmpty());
+    assertThat(server.endlessWritten())
+        .singleElement()
+        .satisfies(
+            written -> assertThat(written).isBetween((long) far, OutsideToolServer.ENDLESS - 1));
     String text = new String(read, UTF_8);
     if (eventStream) {
       assertThat(text).doesNotContain("\"result\"").contains("notifications/message");
