@@ -34,6 +34,8 @@ give.
 | Lending | An airlock's `lending` block: the version whose tools are lent and, for each borrowing airlock with its space, the tools lent to it. The lending team writes it, nothing is lent by default, and a lending is never onward. See [Lending](lending.md). |
 | Borrowed tool | A tool another airlock lends this one, listed in a version's `spec.tools` as `<airlock>/<tool>` and offered to the model as `<airlock>__<tool>`. Its rows are an evidence of the borrowing airlock's exchange, read under the lending airlock's rules for the person asking. |
 | Gateway | A version with a `gateway` block instead of a prompt and tools: it answers OpenAI's chat completions API for systems that are no airlock, for the models its block names, with the person's token as the API key. It runs no tool and no handler, keeps no conversation and tells the model nothing; a request that reaches a model leaves two sealed audit lines (in clear on a development install), one that is refused leaves a `refusal` line. Its endpoint is the version's base URL `…/versions/<version>/openai/v1`. See [Gateways](#gateways) and [Integrate](integrate.md#point-an-openai-client-at-a-gateway). |
+| Tool server | An outside server of the Model Context Protocol, defined on an airlock in `spec.toolServers` with its address, the audience its tokens name and the Secret that holds AIsolate's client secret for it. It is not the version's own MCP server (the `aisolate/tool-server` pod that publishes a chat version's code's tools). See [Documents](documents.md#an-airlocks-tool-servers). |
+| Connector | The third kind of version, beside a chat version and a gateway: a version with a `connector` block that names one tool server of its airlock and lists the tools it offers from it. It has no model, prompt, stage or code, and no person asks it. It lends as any lending version does. See [Connectors](#connectors) and [Documents](documents.md#a-connectors-document). |
 | Code | One version's tools, handlers and rule sets, built from one project and brought only by `aisolate deploy`, pinned by its digest. Every class of the project belongs to that version. The AIsolate UI shows the code's tools and handlers read-only. |
 | Roles | The role names a space lists in `access.roles` and those an airlock lists in its own `access.roles`, either list maybe empty. A space's roles may ask every airlock of the space; an airlock's own roles may ask that airlock only. The token's roles claim must hold one of the two lists' roles, exactly; the identity provider decides who holds them. |
 | Developers | The e-mails a space lists as its members: they edit the space and its airlocks in the AIsolate UI. A developer is no asker: to ask an airlock, they need one of its roles like anyone. |
@@ -137,8 +139,8 @@ developer's side.
 
 ## Gateways
 
-An airlock answers a question in AIsolate's own answer format, over the data the person may see. A **gateway** is the
-other kind of version: a system that already speaks OpenAI's chat completions API (a script, an agent framework, a
+An airlock answers a question in AIsolate's own answer format, over the data the person may see. A **gateway** is another
+kind of version: a system that already speaks OpenAI's chat completions API (a script, an agent framework, a
 product with a "custom model" setting) reaches the models of the catalogue through it, with OpenAI's own client, and
 AIsolate records who asked which model. It is an `AirlockVersion` with a `gateway` block, listing the models it offers
 by their catalogue ids ([Documents](documents.md#a-gateways-document)). Who may call it is its airlock's `access`, as
@@ -178,6 +180,27 @@ Gateways](security.md#gateways).
 
 The residual risks are in [Security, Residual risks](security.md#residual-risks).
 
+## Connectors
+
+A **connector** is the third kind of version, beside a chat version and a gateway. A team that owns an outside server of
+the Model Context Protocol defines it as a tool server on an airlock of its own and makes a connector version that lists
+the tools it offers from that server ([Documents](documents.md#a-connectors-document)). Other airlocks borrow those tools
+as they borrow any lent tool ([Lending](lending.md)).
+
+| | A chat version | A gateway | A connector |
+|---|---|---|---|
+| Who asks it | people, through the chat endpoint, and the door | a system, through OpenAI's API | nobody: it has no chat endpoint, no door and no Ingress |
+| What it holds | a model, a prompt, tools, code | a list of models | one tool server of its airlock, and the tools it lists |
+| Lends | its tools | nothing | the tools it lists, as a lending version |
+| Borrows | other airlocks' tools | nothing | nothing |
+| Code and MCP server | the version's, when it has code | none | none |
+
+A version is one of the three: a `connector` block beside a model, a prompt, handlers, code, a draft or a gateway is
+refused. A connector needs no backend, but its tool server's client secret lives in a Secret that reaches its pod alone.
+
+**A connector's pod starts and lends nothing yet, answering 404 to every request on its lending port.** The controller
+renders it and a lending that names it holds, but what the pod does at its lending entry is not built yet.
+
 ## Components
 
 | Component | Runs as | Does |
@@ -185,6 +208,7 @@ The residual risks are in [Security, Residual risks](security.md#residual-risks)
 | Customer's chat | The organisation's app; `apps/chat` is the sample | Signs the user in with PKCE, discovers the airlocks, posts questions with the user's token, renders the answer and its evidence. |
 | Airlock pod | `aisolate/airlock`, one per version | The version's endpoint. Validates the token, admits the user who holds a role the space or the airlock lists and the client the airlock lists, or a machine client the airlock lists, runs the version's handlers and the agent loop, streams the answer. Serves its version only. A chat version's pod also serves the lending port, 8082, where a lending version's pod relays the tools it lends to a borrowing airlock's pod, and calls the lending airlocks of the borrowed tools it lists. |
 | Gateway pod | `aisolate/airlock`, one per gateway version | The version's OpenAI base URL: validates the token, admits as an airlock does, is given only the models its block names (its NetworkPolicy names only their hosts), relays the answer as it arrives (a Bedrock answer is translated) and writes the audit lines. No MCP server, no data source, no conversation. |
+| Connector pod | `aisolate/airlock`, one per connector version | The version's one tool server, whose client secret only this pod is given; it reaches that server and the identity provider outside the cluster and nothing else. No model, data source, MCP server or conversation; no chat endpoint, no door and no Ingress. Its lending port, 8082, answers 404 to every request for now. |
 | MCP server | `aisolate/tool-server`, one per version | Publishes the version's tools. Validates the token again, evaluates the rules, compiles them into one SELECT on the tool's data source, returns evidence. Reachable from its own airlock pod only. |
 | Controller | `aisolate/controller`, one per install | Watches `Space`, `Airlock` and `AirlockVersion` and renders the pod pair, Services, routes, policies, the documents' ConfigMap and the token Secrets of every valid version. For each lending it makes the lending's Secret, an ingress rule at the lending version's airlock pod and an egress rule at each chat version of the borrowing airlock, and each chat version's lending files. Reports status. |
 | Backend | `aisolate/backend`, with the AIsolate UI only | The UI's API and the CLI's endpoint. Keeps spaces, airlocks, versions and their code in its own PostgreSQL, applies them to the cluster after every write, keeps credentials in Secrets. Refuses a lending or a borrowed tool that does not hold, and keeps the record of lending. |

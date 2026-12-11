@@ -14,7 +14,7 @@ libraries only, never on another app; every library depends only on other librar
 
 | Module | Framework | Listens on | Does |
 |---|---|---|---|
-| `apps/airlock` | Spring Boot, Spring AI, the MCP Java SDK as client | 8080, management 9464, and 8082, the lending entry, on a chat version's pod | One airlock's endpoint: token, admission, the handlers of its code, the agent loop, grounding, the audit line, the SSE stream. No database of its own. Also the `validate` command, the discovery pods and, built once here in the Java airlock, a gateway's endpoint: OpenAI's chat completions API over the catalogue's models, relayed to Ollama and OpenAI-compatible servers and translated for Bedrock ([Gateways](concepts.md#gateways)). |
+| `apps/airlock` | Spring Boot, Spring AI, the MCP Java SDK as client | 8080, management 9464, and 8082, the lending entry, on a chat version's or a connector's pod (a connector's answers 404 for now) | One airlock's endpoint: token, admission, the handlers of its code, the agent loop, grounding, the audit line, the SSE stream. No database of its own. Also the `validate` command, the discovery pods and, built once here in the Java airlock, a gateway's endpoint: OpenAI's chat completions API over the catalogue's models, relayed to Ollama and OpenAI-compatible servers and translated for Bedrock ([Gateways](concepts.md#gateways)). |
 | `apps/tool-server` | Spring Boot, the MCP Java SDK as server | 8081, management 9464 | The MCP server of one airlock: its tool plugins, the gates, the rules compiled into one SELECT per call on the plugin's data source. |
 | `apps/controller` | Spring Boot, Java Operator SDK, fabric8 | 8082 | Watches `Global`, `Space` and `Airlock`, validates, renders the pod pair and everything around it, reports status. Generates the CRDs into `crds/` (`syncCrds`). |
 | `apps/backend` | Spring Boot, JDBC, Flyway, fabric8 | 8080 for the API, 8085 for the ingest | The AIsolate UI's API and the CLI's deploy endpoint; owns the schema; applies every save to the cluster; keeps the audit trail, and serves the people's public keys and the code to the pods. Only with `headless=false`. |
@@ -47,7 +47,8 @@ pass; a case that fails for one runtime is a divergence to fix, never a case to 
 The one exception is a gateway's endpoint, built once in the Java airlock: the Python loader takes the `gateway` block
 under
 the same rules and the Python seal knows the `request` part (both pinned by shared cases), but a Python pod refuses to
-start for a gateway.
+start for a gateway. The same holds for a connector, which the Python loader takes under the same rules
+(`conformance/cases/documents/connector.json`) and a Python pod refuses to start for.
 
 ## In the cluster
 
