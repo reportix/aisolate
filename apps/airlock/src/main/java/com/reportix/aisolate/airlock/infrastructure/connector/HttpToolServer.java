@@ -32,10 +32,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -409,8 +405,9 @@ public final class HttpToolServer implements ToolServer {
   }
 
   /**
-   * Sends one request and waits for its answer until the deadline and no longer: its headers, and
-   * its whole body when the handler reads one whole.
+   * Sends one request and waits for its answer until the deadline and no longer, as the pod waits
+   * for every answer ({@link ConnectorHttp}): its headers, and its whole body when the handler
+   * reads one whole.
    */
   private HttpResponse<Body> send(
       Asking asking,
@@ -424,27 +421,14 @@ public final class HttpToolServer implements ToolServer {
       throw new Failure(method, ConnectorError.SERVER_UNREACHABLE);
     }
     HttpRequest request = request(asking, method, session, json.writeValueAsString(message), left);
-    CompletableFuture<HttpResponse<Body>> pending;
-    try {
-      pending = http.sendAsync(request, handler);
-    } catch (IllegalArgumentException | IllegalStateException unsent) {
-      // A client already shut down with the pod
+    HttpResponse<Body> response =
+        ConnectorHttp.answered(http, request, handler, asking.left(), HttpToolServer::discard);
+    if (response == null) {
+      // None in time, no connection, the request's own timeout, a body that broke off, a client
+      // already shut down with the pod
       throw new Failure(method, ConnectorError.SERVER_UNREACHABLE);
     }
-    try {
-      return pending.get(Math.max(0, asking.left().toNanos()), TimeUnit.NANOSECONDS);
-    } catch (TimeoutException late) {
-      abandon(pending);
-      throw new Failure(method, ConnectorError.SERVER_UNREACHABLE);
-    } catch (ExecutionException failed) {
-      // No connection, the request's own timeout, a body that broke off: what failed is not kept,
-      // since the JDK's client quotes what it was given
-      throw new Failure(method, ConnectorError.SERVER_UNREACHABLE);
-    } catch (InterruptedException interrupted) {
-      abandon(pending);
-      Thread.currentThread().interrupt();
-      throw new Failure(method, ConnectorError.SERVER_UNREACHABLE);
-    }
+    return response;
   }
 
   /**
@@ -548,17 +532,11 @@ public final class HttpToolServer implements ToolServer {
     return failure.error;
   }
 
-  /**
-   * A request no longer waited for. Cancelling does nothing to a response that came as the wait
-   * ended, so a stream it opened is closed too, which stops the server.
-   */
-  private static void abandon(CompletableFuture<HttpResponse<Body>> pending) {
-    pending.cancel(true);
-    pending.thenAccept(response -> {
-      if (response.body() instanceof Body.Stream stream) {
-        close(stream.in());
-      }
-    });
+  /** The body of an answer no longer waited for: a stream's is closed, which stops the server. */
+  private static void discard(Body body) {
+    if (body instanceof Body.Stream stream) {
+      close(stream.in());
+    }
   }
 
   /** Closes a stream's body, from the watchdog's thread or the reader's. */
