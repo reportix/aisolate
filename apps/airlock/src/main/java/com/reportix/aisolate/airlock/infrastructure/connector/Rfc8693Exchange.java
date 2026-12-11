@@ -61,6 +61,15 @@ public final class Rfc8693Exchange implements TokenExchange {
 
   private static final Failed UNREACHABLE = new Failed(ConnectorError.EXCHANGE_UNREACHABLE);
 
+  /** Each failure's line: its word, and nothing the identity provider said. */
+  private static final String ENDED = "the connector's exchange ended {}";
+
+  /** What the line of a token naming one of the pod's own audiences adds to its word. */
+  private static final String NAMES_AISOLATE =
+      ": the identity provider answered a token naming AIsolate's own audience, which the"
+          + " connector never hands on: the realm puts that audience in the tokens it gives the"
+          + " exchange's client";
+
   private final HttpClient http;
   private final TokenEndpoint endpoint;
   private final String authorization;
@@ -122,11 +131,11 @@ public final class Rfc8693Exchange implements TokenExchange {
     long deadline = System.nanoTime() + limit.toNanos();
     Optional<URI> uri = endpoint.uri(limit);
     if (uri.isEmpty()) {
-      return logged(UNREACHABLE);
+      return failed(UNREACHABLE);
     }
     Duration left = Duration.ofNanos(deadline - System.nanoTime());
     if (!left.isPositive()) {
-      return logged(UNREACHABLE);
+      return failed(UNREACHABLE);
     }
     HttpRequest request;
     try {
@@ -140,43 +149,49 @@ public final class Rfc8693Exchange implements TokenExchange {
               .build();
     } catch (IllegalArgumentException refused) {
       // No cause: the JDK's client quotes the value it refuses
-      return logged(UNREACHABLE);
+      return failed(UNREACHABLE);
     }
-    HttpResponse<String> response = ConnectorHttp.answered(http, request, left);
-    return logged(outcomeOf(response));
+    return outcomeOf(ConnectorHttp.answered(http, request, left));
   }
 
-  /** Decision 6: what the identity provider's answer comes to. */
+  /** Decision 6: what the identity provider's answer comes to, a failure logged once. */
   private Outcome outcomeOf(HttpResponse<String> response) {
     if (response == null) {
-      return UNREACHABLE;
+      return failed(UNREACHABLE);
     }
     int status = response.statusCode();
     if (status == 400 || status == 401 || status == 403) {
-      return REFUSED;
+      return failed(REFUSED);
     }
     if (status != 200 || response.body() == null) {
       // Any other status, or an answer past what is read of one
-      return UNREACHABLE;
+      return failed(UNREACHABLE);
     }
     JsonNode token;
     try {
       token = json.readTree(response.body()).path("access_token");
     } catch (JacksonException unreadable) {
-      return UNREACHABLE;
+      return failed(UNREACHABLE);
     }
     if (!token.isString() || !JWT.matcher(token.stringValue()).matches()) {
-      return UNREACHABLE;
+      return failed(UNREACHABLE);
     }
     JsonNode payload = payloadOf(token.stringValue());
     List<String> aud = audiencesOf(payload.path("aud"));
     Instant exp = instantOf(payload.path("exp"));
     if (aud == null || exp == null) {
-      return UNREACHABLE;
+      return failed(UNREACHABLE);
     }
     // A token an airlock would take could ask one as the person, from the tool server
-    if (!aud.contains(audience) || aud.stream().anyMatch(ownAudiences::contains)) {
+    if (aud.stream().anyMatch(ownAudiences::contains)) {
+      // A line of its own, so an admin sees that the realm gives the exchange's client such a
+      // token: the identity provider's refusal and this one are not the same fault. Never the
+      // token, its claims or the audiences
+      log.warn(ENDED + NAMES_AISOLATE, REFUSED.error().json());
       return REFUSED;
+    }
+    if (!aud.contains(audience)) {
+      return failed(REFUSED);
     }
     return new Exchanged(token.stringValue(), exp);
   }
@@ -252,11 +267,9 @@ public final class Rfc8693Exchange implements TokenExchange {
     return URLEncoder.encode(value, UTF_8);
   }
 
-  /** The outcome, a failure logged once by its word alone. */
-  private static Outcome logged(Outcome outcome) {
-    if (outcome instanceof Failed failed) {
-      log.warn("the connector's exchange ended {}", failed.error().json());
-    }
-    return outcome;
+  /** A failure, logged once by its word alone. */
+  private static Failed failed(Failed failure) {
+    log.warn(ENDED, failure.error().json());
+    return failure;
   }
 }

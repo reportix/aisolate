@@ -202,6 +202,60 @@ class Rfc8693ExchangeTest {
     assertThat(outcome).isEqualTo(new Failed(ConnectorError.EXCHANGE_REFUSED));
   }
 
+  static Stream<Arguments> refusalsAndTheirLine() {
+    return Stream.of(
+        arguments(
+            named(
+                "a token naming the tool server and AIsolate",
+                (Consumer<TokenEndpointStub>)
+                    stub ->
+                        stub.answer(200, tokenAnswer(issued("[\"archive-api\",\"aisolate\"]")))),
+            true),
+        arguments(
+            named(
+                "a token naming AIsolate alone",
+                (Consumer<TokenEndpointStub>)
+                    stub -> stub.answer(200, tokenAnswer(issued("\"aisolate\"")))),
+            true),
+        arguments(
+            named(
+                "a token naming another tool server",
+                (Consumer<TokenEndpointStub>)
+                    stub -> stub.answer(200, tokenAnswer(issued("\"ledger-api\"")))),
+            false),
+        arguments(
+            named(
+                "the identity provider's 400",
+                (Consumer<TokenEndpointStub>)
+                    stub -> stub.answer(400, "{\"error\":\"invalid_grant\"}")),
+            false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("refusalsAndTheirLine")
+  void givenARefusal_whenExchanged_thenALineOfItsOwnExactlyWhenTheTokenNamesAIsolate(
+      Consumer<TokenEndpointStub> answer, boolean namesAisolate, CapturedOutput log) {
+    // Arrange
+    answer.accept(stub);
+
+    // Act
+    Outcome outcome = exchange().exchange(SUBJECT);
+
+    // Assert: refused alike, but an admin can tell a realm that gives the connector's client a
+    // token an airlock would take; the line names no token, no claim and no audience
+    assertThat(outcome).isEqualTo(new Failed(ConnectorError.EXCHANGE_REFUSED));
+    String all = log.getAll();
+    assertThat(all.contains("the connector's exchange ended exchange_refused"))
+        .as("the failure, by its word")
+        .isTrue();
+    assertThat(all.contains("a token naming AIsolate's own audience"))
+        .as("the line of its own")
+        .isEqualTo(namesAisolate);
+    assertThat(all.contains(SUBJECT) || all.contains("ledger-api") || all.contains("\"aisolate"))
+        .as("a token or an audience in the log")
+        .isFalse();
+  }
+
   static Stream<Arguments> refusals() {
     return Stream.of(400, 401, 403)
         .map(status ->
@@ -542,7 +596,9 @@ class Rfc8693ExchangeTest {
     List<String> logged =
         all.lines()
             .filter(line -> line.contains("the connector's exchange ended "))
-            .map(line -> line.substring(line.indexOf("ended ") + "ended ".length()).strip())
+            // The word alone, whatever the line says after it
+            .map(line -> line.substring(line.indexOf("ended ") + "ended ".length()).split(":")[0])
+            .map(String::strip)
             .toList();
     List<String> failed =
         outcomes.stream()

@@ -84,7 +84,9 @@ The exchange needs a client at the organisation's identity provider, in the real
 confidential client that may exchange tokens, people's tokens that name it, and the tool server as an audience it may
 ask for. The admin makes these once, and the steps for Keycloak, with the commands, are in [Install, A connector's
 identity provider](install.md#a-connectors-identity-provider). Until they are made, every call fails as
-`exchange_refused`.
+`exchange_refused`. A token that names AIsolate's own audience is refused too, and the pod logs a line of its own for
+it, its word followed by `the identity provider answered a token naming AIsolate's own audience`: the realm puts that
+audience in the tokens it gives the exchange's client, and it must not.
 
 ## The airlock, its tool server and the connector version
 
