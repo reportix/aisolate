@@ -334,7 +334,8 @@ differences. A Python pod refuses to start for a connector, as for a gateway: th
   lending version, the airlock pods of each airlock its airlock lends to, on the lending port. It reaches kube-dns, the
   tool server's host, the trace collector's, the backend's ingest port (when the install has one) and the identity
   provider, and nothing else: no model, no data source, no MCP server and no lending pod. It has the egress proxy's rule
-  only when the tool server's host, the identity provider's (its issuer, its JWK set or its token endpoint) or the trace collector's is
+  only when the tool server's host, the identity provider's (its issuer, its JWK set or its token endpoint) or the
+  trace collector's is
   proxied: a rule for any other reason would give it every proxied domain, the model hosts among them ([Security,
   Residual risks](security.md#residual-risks)).
 - **It serves the lending entry,** when it is its airlock's lending version, and answers 404 to every request on its
@@ -342,11 +343,11 @@ differences. A Python pod refuses to start for a connector, as for a gateway: th
   (RFC 8693), lists and calls its tool server's read-only tools with the exchanged token, turns the answers into rows or
   passages and writes its own audit lines ([Connectors](connectors.md)).
 - **It refuses to start** without `AISOLATE_CONNECTOR_TOOL_SERVER` (equal to the id its block names), `_URL`,
-  `_AUDIENCE` or `_CLIENT_SECRET`, with `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` below 1, or, when it accepts more than
-  one audience, without `_CLIENT_ID`. A pod that is no connector's refuses to start when it is given any of
+  `_AUDIENCE` or `_CLIENT_SECRET`, with `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` below 1, or, when it accepts other than
+  exactly one audience, without `_CLIENT_ID`. A pod that is no connector's refuses to start when it is given any of
   `_TOOL_SERVER`, `_URL`, `_AUDIENCE`, `_CLIENT_ID`, `_CLIENT_SECRET` or `_TOKEN_URI`, so that no chat or gateway pod
   makes a connector's entry and no pod but a connector's holds a tool server's secret. Each sentence names the
-  variable and never a value.
+  variable and never a secret.
 - **A Secret changed in place reaches the pod at its next restart,** since `secretKeyRef` is read when the pod starts.
   Naming another Secret in the tool server's `secretRef` restarts the pod at once.
 
@@ -357,7 +358,7 @@ The seven variables, each with what it holds:
 | `AISOLATE_CONNECTOR_TOOL_SERVER` | The tool server's id |
 | `AISOLATE_CONNECTOR_URL` | Its `url` |
 | `AISOLATE_CONNECTOR_AUDIENCE` | Its `audience` |
-| `AISOLATE_CONNECTOR_CLIENT_ID` | Its `clientId`, set only when the document writes one. Without it the pod takes its own audience, `spring.security.oauth2.resourceserver.jwt.audiences` (`aisolate`), the audience every token for AIsolate carries; a pod that accepts more than one audience and is given none does not start |
+| `AISOLATE_CONNECTOR_CLIENT_ID` | Its `clientId`, set only when the document writes one. Without it the pod takes its own audience, `spring.security.oauth2.resourceserver.jwt.audiences` (`aisolate`), the audience every token for AIsolate carries; a pod that accepts other than exactly one audience and is given none does not start |
 | `AISOLATE_CONNECTOR_CLIENT_SECRET` | The client's secret, by reference alone: a `secretKeyRef` to the Secret `secretRef` names, key `clientSecret`, not optional. No document, ConfigMap or other pod's environment holds it, and a pod without the Secret does not start |
 | `AISOLATE_CONNECTOR_TOKEN_URI` | The identity provider's token endpoint, the chart's `platform.identity.tokenUri` ([Install](install.md#a-connectors-identity-provider)), set only when the install gives one. Empty, the pod reads the endpoint from the issuer's discovery document at its first exchange and keeps it for its life. A pod that is no connector's refuses to start given it |
 | `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` | The largest answer the pod will take from the server, in bytes: the chart's `platform.connectors.maxAnswerBytes`, `262144` by default, at least 1, or the controller does not start |
@@ -392,9 +393,11 @@ controller checks](release.md#what-the-controller-checks)).
 `POD_NAMESPACE` is the namespace it watches. `/etc/aisolate/settings.yaml`, rendered by the chart into a
 ConfigMap, holds the installation's settings under `aisolate.controller.*`: the ingress host, class and
 public URL; the airlock and tool server images, their pull policy and `allowTags` (off, an image without a
-digest refuses to bind and the controller does not start); the application users' identity provider's issuer, JWKS URI, token URI (`identity.tokenUri`, the chart's
+digest refuses to bind and the controller does not start); the application users' identity provider's issuer, JWKS
+URI, token URI (`identity.tokenUri`, the chart's
 `platform.identity.tokenUri`: given to a connector's pod alone, as `AISOLATE_CONNECTOR_TOKEN_URI`; empty, the pod
-discovers it) and egress peer; the DNS and ingress peers; `egress.hosts`, the NetworkPolicy peer for each host the LLMs and the
+discovers it) and egress peer; the DNS and ingress peers; `egress.hosts`, the NetworkPolicy peer for each host the
+LLMs and the
 data sources of the global level, a space or airlock may name (a `cidr` of `/8` or longer or selectors, never both,
 and a port; a wider block or a missing port refuses to bind and the controller does not start); the egress proxy, its host, port and the domains it lets
 through; the airlock pods' replicas and the runtime class of every pod; CORS origins; `observability.otlpEndpoint`, where the pods send
@@ -406,7 +409,8 @@ airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty withou
 `gateway.maxRequestBytes`, `gateway.maxAnswerBytes` and `gateway.auditBufferBytes`, the chart's `platform.gateway` ([A
 gateway pod](#a-gateway-pod));
 `connectors.maxAnswerBytes`, the chart's `platform.connectors.maxAnswerBytes` (default 262144, at least 1, or the
-controller does not start): the largest answer a connector's pod will take from its tool server, rendered as `AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` ([A connector pod](#a-connector-pod));
+controller does not start): the largest answer a connector's pod will take from its tool server, rendered as
+`AISOLATE_CONNECTOR_MAX_ANSWER_BYTES` ([A connector pod](#a-connector-pod));
 `conversations.url`, the backend's conversation endpoints the airlock pods keep conversations at
 (`http://backend.<namespace>.svc:8085/v1/conversations`, empty without the AIsolate UI; the pods are given none
 either when the audit ingest is off, since the ingest token that authorises their calls comes with it);

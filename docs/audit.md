@@ -111,8 +111,9 @@ part's additional authenticated data.
   server returned a result, an empty one included, and `error` when the call failed.
 - **`refusal`**, one per call the entry turned away, with the tool and the arguments sealed. `reason` is `role` or
   `client` (the person is not admitted; a machine client's token is refused `client`, which an airlock's lending entry
-  never writes), `tool` (the tool is not lent to this airlock, not listed by the version, or not listed by the server
-  for the person with the read-only mark) or `limit`. `tester` is never a reason, since a connector is never a draft.
+  never writes), `tool` (the tool is not lent to this airlock, not listed by the version, not listed by the server
+  for the person, not marked read-only, or outside the protocol's shape) or `limit`. `tester` is never a reason, since
+  a connector is never a draft.
   A call refused for `role` or `client` was answered an empty result and one for `tool` or `limit` a JSON-RPC error; the
   line is the only trace. A list leaves no line.
 

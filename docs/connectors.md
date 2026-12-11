@@ -11,7 +11,8 @@ sees.
 
 ## What a connector is
 
-- **A third kind of version,** beside a chat version and a gateway ([Concepts](concepts.md#connectors)). It has no model,
+- **A third kind of version,** beside a chat version and a gateway ([Concepts](concepts.md#connectors)). It has no
+  model,
   no prompt, no stage and no code, and nobody asks it: it has no chat endpoint, no door and no route from outside the
   cluster. It serves the lending entry and nothing else.
 - **It lends as an airlock does.** Both sides admit the person, the owner decides per airlock and per tool, and
@@ -71,8 +72,9 @@ The body is the tool's name and the arguments as the model wrote them.
 - **No retry,** of the exchange, the list or the call.
 - **Time limits, fixed.** The identity provider's answer, the connection included: one second. The list, the handshake
   and every page included: a second and a half. A call: fifteen seconds.
-- **The answer's size.** At most `platform.connectors.maxAnswerBytes` (262144 by default, at least 1); past it the call
-  fails as `too_large`. The request's body is bounded as at any lending entry.
+- **The answer's size.** At most `platform.connectors.maxAnswerBytes` (262144 by default, at least 1); past it a call
+  fails as `too_large` (a list or handshake answer that is too large is `server_failed`). The request's body is
+  bounded as at any lending entry.
 - **The arguments are the model's, checked by the server alone.** AIsolate bounds their size and does not check them
   against the tool's input schema. A tool server that needs its arguments right must say so in its answer.
 
@@ -154,10 +156,12 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
 
 - **Rows are read as any rows.** A connector's rows are an evidence of the exchange under the documents' name, so a
   figure cites them and the verifiers judge them as they judge any rows, with no labels to say a unit or a period.
-- **A result with passages is unreadable** to the borrowing pod until a later release: it takes it as an unreadable
-  result, as it takes any result it cannot read ([Security, A borrowed call](security.md#a-borrowed-call)). The
-  connector writes it all the same, and its line records the passages. A tool whose answers are text cannot be used
-  by a borrower yet.
+- **A result with passages is read as rows that are not there,** until a later release. A borrower reads a result with
+  k passages as one with k rows and none of them: it makes an evidence, the person's browser is told `row_count` k, and
+  its model sees none of the text. It is no tool error, its line records `rows` k with the hash of an empty list, which
+  is not the connector's `rows_hash`, and the "I don't know" rule for empty results does not fire for it. The connector
+  writes the passages all the same, and its own line records them. A tool whose answers are text cannot be used by a
+  borrower yet.
 - **A tool that stops being offered** (the server drops it, or its mark) is not offered from the next exchange, and the
   person is told it was not available.
 
@@ -168,7 +172,7 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
 | The server is down or slow | A failed call of that exchange: the borrowing airlock keeps running and is not asked again by that call. The call's line says `server_unreachable` |
 | The server stops listing a tool, or takes its mark away | The tool is not offered from the next request, and a call already on its way is refused as an unknown tool. The list is asked at each request and never kept |
 | The secret is changed at the identity provider alone | Every call fails with `exchange_refused` until the secret is typed again |
-| A person's session ends at the identity provider | The exchange is refused for that person from then on, also while their token is still within its lifetime. The borrowing airlock checks the token and not the session, so its own tools answer until the token expires |
+| A person's session ends at the identity provider | A new exchange is refused for that person from then on, also while their token is still within its lifetime. A token already exchanged in the pod is used until shortly before it ends (5 seconds before the earlier of its end and the person's), so that person keeps reaching the tool server until about then. The borrowing airlock checks the token and not the session, so its own tools answer until the token expires |
 | The server's address, audience, client or secret is saved | The connector's pod restarts with them. For that moment a call fails as a lender that does not answer |
 | The lending is changed or withdrawn | As lending: within about 90 seconds, with no restart |
 | The connector's airlock or version is deleted | The lending's secret and network path go with it, as for any lending airlock |
@@ -184,11 +188,12 @@ argument from the server's message.
 | `server_unreachable` | No connection to the server, or no answer within the limit | the tool server could not be reached |
 | `server_failed` | A status other than 200 (2xx for the notification), a failed handshake, or a list that is no list of the protocol | the tool server rejected the request |
 | `server_error` | The server answered a call with a JSON-RPC error, or a result with `isError: true` | the tool server rejected the request |
-| `unreadable` | An answer that is no JSON, no response to the request, or no result of the protocol | the tool server's answer could not be read |
-| `too_large` | An answer past `platform.connectors.maxAnswerBytes` | the tool server's answer could not be read |
+| `unreadable` | A call's answer that is no JSON, no response to the request, or no result of the protocol (a list's or a handshake's is `server_failed`) | the tool server's answer could not be read |
+| `too_large` | A call's answer past `platform.connectors.maxAnswerBytes` (a list's or a handshake's is `server_failed`) | the tool server's answer could not be read |
 
 A list that fails answers `-32603` with the same sentence. A call for a tool that is not offered (not lent, not listed
-by the version, not listed by the server for this person, or not marked) is `-32602` `Unknown tool: <name>`, one
+by the version, not listed by the server for this person, not marked read-only, or outside the protocol's shape) is
+`-32602` `Unknown tool: <name>`, one
 sentence for every cause. A person past the calls they may make in a minute, `platform.tools.callsPerMinute`, shared
 with their calls through every borrower and the door, is told `-32000`.
 
@@ -198,7 +203,8 @@ exchange's own time limit, the person's limit per minute.
 ## The audit trail
 
 One question leaves two records, joined by the trace id. The connector's pod writes one `tool_call` line per call, with
-the borrowing airlock and the tool server's id; a request it refuses at its entry is a `refusal` line. The line holds the
+the borrowing airlock and the tool server's id; a request it refuses at its entry is a `refusal` line. The line holds
+the
 tool, the arguments sealed with the person's key, the number of rows or passages, the hash of what was returned and a
 hash of the tool as the server listed it for that call, so a change in what a server says of a tool shows from one call
 to the next. No row, passage or token is in any line. The fields, the words and the hashes are in [Audit, A connector's
@@ -241,9 +247,10 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
 | `spec.toolServers` on the `Airlock` | none | The outside tool servers the airlock's connectors may name |
 | `spec.connector` on the `AirlockVersion` | none | Makes the version a connector of one of them |
 | `platform.connectors.maxAnswerBytes` | 262144 | The largest answer taken from a tool server; past it, a failed call (`too_large`) |
-| `platform.identity.tokenUri` | none | The identity provider's token endpoint, when the install must name it ([Install](install.md#a-connectors-identity-provider)) |
+| `platform.identity.tokenUri` | none; with the chart's Keycloak and no `issuerUri`, Keycloak's Service endpoint | The identity provider's token endpoint, when the install must name it ([Install](install.md#a-connectors-identity-provider)) |
 | `platform.tools.callsPerMinute` | 30 | A person's calls through a connector count as their calls through any lending entry |
 | `platform.lending.maxAirlocks` | 8 | A connector counts as one |
 
-The time limits, the 100 rows, the 50 columns, the 20 passages and their 32,000 characters are fixed. The connector pod's
+The time limits, the 100 rows, the 50 columns, the 20 passages and their 32,000 characters are fixed. The connector
+pod's
 own variables are in [Configuration](configuration.md#a-connector-pod).

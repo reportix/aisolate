@@ -886,7 +886,7 @@ with no buffer and no key, since it leaves no line:
 | 6 | The person: a role the connector's space or airlock lists. A token without an e-mail from a client the airlock's `access.clients` lists, a machine client's, is refused whatever its roles | A list: no tools, nothing asked. A call: 200 with the connector's empty result (the bytes a server's answer with nothing left has), nothing asked | one `refusal`, `role` or `client` |
 | 7 | The exchange of the person's token (below) | A list: `-32603`. A call: a failed call, `exchange_refused` or `exchange_unreachable` | one `tool_call`, error |
 | 8 | The tool server's list, asked as the person at each request and never kept | A list: `-32603`. A call: a failed call, `server_unreachable` or `server_failed` | one `tool_call`, error |
-| 9 | For a call, the tool: lent to this borrower, listed by the version, and listed by the server with `readOnlyHint: true` | `-32602` `Unknown tool: <name>`, one sentence for every cause | one `refusal`, `tool` |
+| 9 | For a call, the tool: lent to this borrower, listed by the version, and listed by the server with `readOnlyHint: true` | `-32602` `Unknown tool: <name>`, one sentence for every cause (not lent, not listed by the version or the server, not marked, outside the protocol's shape) | one `refusal`, `tool` |
 | 10 | The person's limit, shared with their calls at the door and through every borrower | `-32000` `Tool call limit reached: <n> calls per minute` | one `refusal`, `limit` |
 | 11 | The call, then the conversion of the answer | A failed call in the entry's fixed sentence, its word on the line | one `tool_call` |
 
@@ -1367,7 +1367,8 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   the hash of what came back. The tool server sees who uses the borrowing airlock, for the calls that reach it, and a
   trace id per call.
 - **A connector's pod reaches the egress proxy only for what it needs, and then reaches every proxied domain.** Its
-  NetworkPolicy has the proxy's rule when its tool server's host, the identity provider's (issuer, JWK set or token endpoint) or the
+  NetworkPolicy has the proxy's rule when its tool server's host, the identity provider's (issuer, JWK set or token
+  endpoint) or the
   trace collector's is proxied. The proxy has one domain list for every pod it admits, so a connector whose tool
   server's host is itself proxied reaches, through that list, every proxied domain, the model hosts included, though its
   own NetworkPolicy names no model. Map a tool server's host in `platform.egress.hosts` instead: a tool server is one of
