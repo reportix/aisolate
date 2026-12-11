@@ -1930,6 +1930,22 @@ class RendererTest {
             Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
                 .flatMap(List::stream)
                 .toList()),
+        // The pod fetches its keys at the JWK set's host, which need not be the issuer's: that
+        // host alone proxied still sends the pod through the proxy
+        arguments(
+            named(
+                "a mapped tool server, the JWK set's host alone proxied, the issuer reached"
+                    + " directly",
+                TestSettings.withProxyDomains(
+                    MAPPED,
+                    List.of(
+                        TestSettings.PROXIED_HOST,
+                        TestSettings.BEDROCK_HOST,
+                        "keycloak.aisolate-dev.svc"))),
+            mapped,
+            Stream.of(List.of("k8s-app=kube-dns:53", MAPPED_TOOL_PEER), common, List.of(proxy))
+                .flatMap(List::stream)
+                .toList()),
         // A proxied host has no peer of its own, so the collector's goes with it
         arguments(
             named(

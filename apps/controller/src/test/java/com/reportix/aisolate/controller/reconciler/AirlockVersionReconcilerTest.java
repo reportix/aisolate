@@ -30,9 +30,12 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
+import io.fabric8.mockwebserver.http.RecordedRequest;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -80,7 +83,11 @@ class AirlockVersionReconcilerTest {
       TestSettings.withoutAuditIngest(TestSettings.SETTINGS);
 
   KubernetesClient client;
+  KubernetesMockServer server;
   private AirlockVersionReconciler reconciler;
+
+  /** How many of the cluster's requests {@link #received} has taken. */
+  private int read;
 
   @BeforeEach
   void reconciler() {
@@ -605,14 +612,21 @@ class AirlockVersionReconcilerTest {
   }
 
   @Test
-  void givenAConnectorOnAnInstallWithABackend_whenItsSecretIsAbsent_thenItsObjectsAreRendered() {
+  void givenAConnectorOnAnInstallWithABackend_whenItsSecretIsAbsent_thenItsObjectsAreRendered()
+      throws InterruptedException {
     // Arrange: the backend writes the Secret when the tool server is saved, so nothing reads it
     TestResources.applyFixtures(client);
+    received();
 
-    // Act
+    // Act: the pass, as the cluster received it
     UpdateControl<AirlockVersion> control = reconciler.reconcile(get(MINUTES), context());
+    List<String> pass = received();
 
-    // Assert
+    // Assert: the pass did not even ask for the Secret, which the backend's install never checks
+    assertThat(pass)
+        .isNotEmpty()
+        .noneMatch(request ->
+            request.startsWith("GET ") && request.contains("/secrets/" + MINUTES_SECRET));
     ResourceStatus status = control.getResource().orElseThrow().getStatus();
     assertThat(client.secrets().inNamespace(NS).withName(MINUTES_SECRET).get()).isNull();
     assertThat(status.phase()).isEqualTo(ResourceStatus.PENDING);
@@ -760,5 +774,18 @@ class AirlockVersionReconcilerTest {
   /** The documents of a version's ConfigMap, by file name. */
   private Map<String, String> documents(String configMap) {
     return client.configMaps().inNamespace(NS).withName(configMap).get().getData();
+  }
+
+  /**
+   * The requests the cluster received since the last call, each as its method and its path decoded.
+   */
+  private List<String> received() throws InterruptedException {
+    List<String> requests = new ArrayList<>();
+    for (int count = server.getRequestCount(); read < count; read++) {
+      RecordedRequest request = server.takeRequest();
+      requests.add(
+          request.getMethod() + " " + URLDecoder.decode(request.getPath(), StandardCharsets.UTF_8));
+    }
+    return requests;
   }
 }
