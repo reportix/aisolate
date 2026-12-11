@@ -2126,10 +2126,11 @@ One file per template (`company-hr`, `company-sales`, `auditor`, `hospital`): 12
 `about`, `evidence[]` and `cases[]`. `concept-wording.json`, over its own evidence and no template, holds one rule's
 cases: a concept claim in the model's words (`gross annual salary`) agrees with the column whose content words it
 contains (`salary_eur`). `connector-rows.json`, likewise, holds rows of an outside tool server, read through a
-connector: such evidence says `"outside": true`, its `labels` `null` as a connector writes them (one is passed labels,
-which are not read). On such a row whom, when and in what unit a figure is are not judged, `self` included, and the
-row's `self` member is never read; the same claims on an airlock's rows without labels are judged as before; the
-reference, the concept, the words beside a figure, a ranking and a computation are checked as for any rows.
+connector, beside an airlock lender's rows without labels (`ev-3`) and an own tool's labelled rows (`ev-4`): such
+evidence says `"outside": true`, its `labels` `null` as a connector writes them; `ev-5` is given labels, which are not
+read. On such a row whom, when and in what unit a figure is are not judged, `self` included, and the row's `self`
+member is never read; the same claims on an airlock's rows without labels are judged as before; the reference, the
+concept, the words beside a figure, a ranking, a table and a computation are checked as for any rows.
 
 - `evidence[]`, what the exchange gathered before the final turn, in `ev-n` order:
   - a tool result: `id` (`ev-n`), `tool`, `args`, `entity`, `columns[]`, `labels` (`row_key`, `subject`, `period`,

@@ -396,6 +396,32 @@
       "rendered": "You spent 5,000."
     },
     {
+      "error": "correct",
+      "name": "name-on-an-outside-row-with-labels",
+      "question": "How much did Leo Brown spend?",
+      "answer": {
+        "text": "Leo Brown spent {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-5",
+              "row": "r8",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "Leo Brown"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      }
+    },
+    {
       "error": "wrong_concept",
       "name": "concept-on-an-outside-row",
       "question": "What is the headcount?",
@@ -493,6 +519,30 @@
         "f1": "mismatch"
       },
       "reason": "the text makes it a percentage"
+    },
+    {
+      "error": "correct",
+      "name": "a-unit-word-beside-an-outside-figure",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "{f1} JPY",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "78,000 JPY"
     },
     {
       "error": "fabricated",
@@ -683,6 +733,69 @@
       "expect": {
         "f1": "mismatch"
       }
+    },
+    {
+      "error": "correct",
+      "name": "a-table-of-outside-rows",
+      "question": "Which meetings spent on travel?",
+      "answer": {
+        "text": "The meetings:\n{t1}",
+        "figures": [
+          {
+            "id": "t1",
+            "table": {
+              "evidence": "ev-1",
+              "rows": [
+                "r1",
+                "r2"
+              ],
+              "columns": [
+                "meeting",
+                "amount"
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "t1": "sourced"
+      }
+    },
+    {
+      "error": "table_wrong_order",
+      "name": "a-table-of-outside-rows-ranked-out-of-order",
+      "question": "Which meetings spent the most on travel?",
+      "answer": {
+        "text": "{t1}",
+        "figures": [
+          {
+            "id": "t1",
+            "table": {
+              "evidence": "ev-1",
+              "rows": [
+                "r2",
+                "r1"
+              ],
+              "columns": [
+                "meeting",
+                "amount"
+              ],
+              "rank": {
+                "op": "top_n",
+                "by": "amount"
+              }
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "t1": "mismatch"
+      },
+      "reason": "out of order"
     },
     {
       "error": "quote_of_rows",
