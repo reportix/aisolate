@@ -50,6 +50,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending version's kind, an airlock or a connector, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Borrowed.AIRLOCK`, `Borrowed.CONNECTOR`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
 | `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable` | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
+| `cases/lending/outside-rows.json` | A connector's result as the asking pod reads it: the one form a connector writes rows (design section 5.6), `more` its `truncated`, anything else unreadable | `OutsideRows.read` | `apps/airlock` `OutsideRowsConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_rows.py` (`evidence.outside_rows`) |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -1974,6 +1975,41 @@ of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); t
 `aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
 `aisolate.lender` (Java `AgentLoopServiceTest`); the secret and the token in no log line and no exception's message,
 and a refused connection or a name that does not resolve read as no answer (Java `HttpLendersTest`).
+
+## lending/outside-rows.json
+
+A connector's result as the asking pod reads it, from a lender whose `borrowed.json` entry says `kind` `connector`
+(Java `OutsideRows.read`, Python `evidence.outside_rows`): in the one form a connector writes rows (`ConnectorResults`,
+design section 5.6), or not at all. A case: `id`, `text`, the result text as the lending entry answers it, and
+`expect`: `{"readable": false}`, or `{"readable": true}` with, when given, `more`, the result's `truncated`, and
+`row_count`, the rows read (the evidence's `row_count` and its number of rows alike). The runner reads the text and
+compares.
+
+The form, member by member:
+
+- The text is one JSON object (not the array alone, `an-array`; not the text `null`; not a text that is no JSON,
+  `not-json`), nested no deeper than the readers' 500 levels: `nested-too-deep` nests a member `note` 600 arrays deep,
+  which Jackson's default limit refuses in Java and the Python reader's own limit refuses past 500 levels.
+- `entity` and `data_source`: strings.
+- `columns`: an array of strings.
+- `rows`: an array of objects, none with a member named `self`, whatever its value (`true`, `false`, `null`): `self`
+  marks the asking person's own row, which no outside server may claim. Only `self`, in its case, is AIsolate's: a
+  member `Self` is a member like any other (`a-row-with-a-member-Self`).
+- `row_count`: an integer equal to the number of rows; `3` beside two rows, `"2"` and `2.0` are refused.
+- `truncated`: `true` or `false`, read as `more`; absent, `"true"` and `1` are refused.
+- `labels`, `rule_version`, `rules`, `sql_hash`, `obligations_hash` and `passages`: each absent or `null`
+  (`marks-absent`, `marks-null`); any other value, `{}`, `[]` and `""` among them, refuses the whole result.
+
+Other members are ignored, as a newer result's are (`members-it-does-not-know`): an `outside`, a `kind` or a `note` in
+the result is never read as a kind or a mark, since the lender's kind comes from `borrowed.json` alone. Anything else
+is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for two passages,
+unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's message quotes
+the text, and the text holds rows.
+
+The base text, the case `a-connectors-rows`, is `ConnectorResults`' own text for two records of `search_minutes` from
+the tool server `archive`, `78000.00` as written; every other case is the base with the one change its id names.
+`OutsideRowsTest` holds that the base, `a-connectors-empty-result` (`ConnectorResults.empty`) and `passages` are the
+connector's own texts byte for byte, so the cases test what a connector sends.
 
 ## openai/request.json
 
