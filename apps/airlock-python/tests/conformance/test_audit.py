@@ -17,6 +17,9 @@ SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
             "tool-error.json", "tool-call.json", "tool-call-error.json", "tool-call-lent.json", "refusal-lent.json",
             "openai.json", "exchange-borrowed.json"]
+# A connector's lines, which the Java airlock alone writes: the Python pod serves no connector, so this runner holds them
+# to the schema and its key order, and writes none.
+CONNECTOR_EXAMPLES = ["tool-call-connector.json", "tool-call-connector-error.json", "refusal-connector.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
@@ -209,9 +212,9 @@ def test_given_the_openai_example_without_its_format_when_validated_then_its_cal
     with pytest.raises(jsonschema.ValidationError) as refused:
         jsonschema.validate(line, SCHEMA)
 
-    # Assert
-    assert (refused.value.validator, refused.value.validator_value) == ("dependentRequired",
-                                                                         {"caller_system_text": ["format"]})
+    # Assert: the dependency of caller_system_text, among the schema's dependencies (tool_server's on borrower too)
+    assert (refused.value.validator, refused.value.message) == ("dependentRequired",
+                                                                 "'format' is a dependency of 'caller_system_text'")
 
 
 def _lent_borrower() -> dict:
@@ -225,6 +228,16 @@ def _borrowing() -> dict:
 def _lender_of(line: dict) -> dict:
     """The borrowed call's lender, its second call's."""
     return line["tools"][1]["lender"]
+
+
+def _connector_call() -> dict:
+    return json.loads((AUDIT / "tool-call-connector.json").read_text(encoding="utf-8"))["tools"][0]
+
+
+def _lent_with_a_connectors_word(line: dict) -> None:
+    """A door's failed call made a lent one, its word a connector's."""
+    line.update(borrower=_lent_borrower())
+    line["tools"][0].update(error="server_error")
 
 
 # Each an example the schema takes as it is, and what changes it.
@@ -265,6 +278,32 @@ LENDING_FIELDS_THE_SCHEMA_FORBIDS = {
         "exchange-borrowed.json", lambda line: line["unavailable"][0].update(name="budget/read/budget")),
     "nothing unavailable written as []": ("exchange-borrowed.json", lambda line: line.update(unavailable=[])),
     "nothing unavailable written as null": ("exchange-borrowed.json", lambda line: line.update(unavailable=None)),
+    # A connector's lines name the tool server, which lets its entry refuse a machine client and keeps refusing one at an
+    # airlock's
+    "a client refusal at the lending entry without a tool server": ("refusal-connector.json",
+                                                                    lambda line: line.pop("tool_server")),
+    "a connector's refusal for a tester": ("refusal-connector.json", lambda line: line.update(reason="tester")),
+    "a tool server on an exchange's line": ("exchange.json", lambda line: line.update(tool_server="archive")),
+    "a tool server without a borrower": ("tool-call-connector.json", lambda line: line.pop("borrower")),
+    "a tool server that is no id": ("tool-call-connector.json", lambda line: line.update(tool_server="Archive")),
+    "a connector's entry keys on a lent call's line": (
+        "tool-call-lent.json", lambda line: line["tools"][0].update(
+            passages=None, truncated=False, description_hash=_connector_call()["description_hash"])),
+    "a connector's word on a lent call's line": ("tool-call-error.json", _lent_with_a_connectors_word),
+    "failed on a connector's line": ("tool-call-connector-error.json",
+                                     lambda line: line["tools"][0].update(error="failed")),
+    "a connector's call with a rule version": ("tool-call-connector.json",
+                                               lambda line: line["tools"][0].update(rule_version="v1.d40aae5b6ef2")),
+    "a connector's answered call with both rows and passages": ("tool-call-connector.json",
+                                                                lambda line: line["tools"][0].update(passages=3)),
+    "a connector's call never sent, with its arguments": (
+        "tool-call-connector-error.json", lambda line: line["tools"][0].update(error="exchange_refused")),
+    # The asking airlock's line is its exchange line as always: a call it made, its own or borrowed, fails with an
+    # airlock's or a borrowing's words, never a connector's
+    "an exchange's own call with a connector's word": ("exchange.json",
+                                                       lambda line: line["tools"][0].update(error="server_error")),
+    "an exchange's borrowed call with a connector's word": (
+        "exchange-borrowed.json", lambda line: line["tools"][1].update(error="server_error")),
 }
 
 
@@ -279,6 +318,24 @@ def test_given_a_line_whose_lending_fields_the_schema_forbids_when_validated_the
     # Act / Assert
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(line, SCHEMA)
+
+
+@pytest.mark.parametrize("example", CONNECTOR_EXAMPLES, ids=CONNECTOR_EXAMPLES)
+def test_given_a_connector_example_line_when_validated_then_the_schema_takes_it_and_its_keys_are_in_order(example):
+    # Arrange: the line as the Java airlock writes it, clear
+    line = json.loads((AUDIT / example).read_text(encoding="utf-8"))
+
+    # Act
+    refusals = list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(line))
+
+    # Assert: its keys are those the schema requires of its kind and text, and those it may leave off that it has,
+    # tool_server among them, in the order of its properties, and so are a tool entry's, a connector's call's passages,
+    # truncated and description_hash among them
+    assert refusals == []
+    assert line["text"] == "clear" and "tool_server" in line
+    assert list(line) == _in_order(SCHEMA["properties"], _held(line))
+    tool = _at(SCHEMA, TOOL)
+    assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
 
 
 def _events_of(line: dict) -> list[dict]:

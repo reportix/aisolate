@@ -16,8 +16,9 @@ import tools.jackson.databind.annotation.JsonNaming;
 /**
  * One line of the audit trail: who asked what of which airlock version, what came of it and what it
  * cost. Written once per exchange and once per refused request, at the chat, at the door to the
- * tools or at the lending entry; a call the door or the lending entry relays has a line of its own
- * ({@link ToolCallLine}). It holds provenance, never rows. Every field is described once, in
+ * tools or at the lending entry, an airlock's or a connector's; a call the door or the lending
+ * entry relays has a line of its own ({@link ToolCallLine}), and so has a call a connector serves
+ * ({@link ConnectorCallLine}). It holds provenance, never rows. Every field is described once, in
  * docs/security.md, Audit trail.
  *
  * @param borrower the airlock a call refused at the lending entry came from ({@link
@@ -35,6 +36,11 @@ import tools.jackson.databind.annotation.JsonNaming;
  *     conversations; null when it named none. The client's own id, up to 64 letters, digits, - and
  *     _, which may spell words; readable on a sealed line as on a clear one, it is no part of the
  *     seal. No log line, span or metric of the pod carries it
+ * @param toolServer the tool server of a connector whose entry refused a call ({@link
+ *     #connectorRefusal}); null, and then not written at all, on every other line, so its bytes
+ *     stay those every reader of the trail already takes. Written after {@code conversation}, so it
+ *     follows {@code text}, which {@link AuditSeal} puts after {@code conversation}. Readable on a
+ *     sealed line as on a clear one, it is no part of the seal
  * @param tools an exchange's calls, a borrowed one among them with its {@link Tool#lender}
  * @param unavailable the borrowed tools an exchange did not offer the model, in the order of the
  *     version's {@code spec.tools}: none is a call, so none is in {@code tools}. Null, and then not
@@ -57,6 +63,7 @@ public record AuditEvent(
     @JsonInclude(JsonInclude.Include.NON_NULL) String format,
     @JsonInclude(JsonInclude.Include.NON_NULL) String callerSystemText,
     String conversation,
+    @JsonInclude(JsonInclude.Include.NON_NULL) String toolServer,
     String question,
     String answer,
     Outcome outcome,
@@ -231,6 +238,7 @@ public record AuditEvent(
         format.format(),
         format.callerSystemText(),
         conversation,
+        null,
         question,
         null,
         Outcome.REFUSED,
@@ -279,6 +287,7 @@ public record AuditEvent(
         revision,
         user,
         client,
+        null,
         null,
         tool == null ? List.of() : List.of(attempted(tool, args)),
         reason,
@@ -329,6 +338,7 @@ public record AuditEvent(
         user,
         client,
         borrower,
+        null,
         List.of(attempted(tool, args)),
         reason,
         durationMs);
@@ -336,6 +346,66 @@ public record AuditEvent(
 
   /** Why the lending entry refuses a call: the person, a draft's testers, the tool, the limit. */
   private static final Set<String> LENDING_REASONS = Set.of("role", "tester", "tool", "limit");
+
+  /**
+   * A call a connector's entry turned away: a {@link #lendingRefusal} that names the connector's
+   * tool server too, which is what lets the line hold {@code client}, a reason the entry of an
+   * airlock never writes.
+   *
+   * @param borrower the airlock the call came from, readable on the line
+   * @param toolServer the connector's tool server, readable on the line after {@code text}
+   * @param tool the tool the refused call named
+   * @param arguments the arguments the refused call sent; null when it sent none
+   * @param reason {@code role}, a person its airlock does not admit; {@code client}, a machine
+   *     client's token, refused whatever its roles; {@code tool}, a tool the connector does not
+   *     lend the borrower or its server does not offer; {@code limit}, a call past the person's
+   *     calls a minute. Never {@code tester}: a connector is never a draft
+   * @throws NullPointerException without a borrower, a tool server or a tool: the schema has no
+   *     such line
+   * @throws IllegalArgumentException a reason outside that set, null included: the schema has no
+   *     such line, and the reason labels {@value AuditLog#LENDING_REFUSALS}, whose labels are of a
+   *     closed set
+   */
+  public static AuditEvent connectorRefusal(
+      Instant began,
+      String traceId,
+      String space,
+      String airlock,
+      String version,
+      String revision,
+      String user,
+      String client,
+      Borrower borrower,
+      String toolServer,
+      String tool,
+      Map<String, Object> arguments,
+      String reason,
+      long durationMs) {
+    Objects.requireNonNull(borrower, "borrower");
+    Objects.requireNonNull(toolServer, "toolServer");
+    Objects.requireNonNull(tool, "tool");
+    if (reason == null || !CONNECTOR_REASONS.contains(reason)) {
+      throw new IllegalArgumentException(
+          "a connector's call is refused for role, client, tool or limit, not " + reason);
+    }
+    return refusedCall(
+        began,
+        traceId,
+        space,
+        airlock,
+        version,
+        revision,
+        user,
+        client,
+        borrower,
+        toolServer,
+        List.of(attempted(tool, arguments)),
+        reason,
+        durationMs);
+  }
+
+  /** Why a connector's entry refuses a call: the person, a machine client, the tool, the limit. */
+  private static final Set<String> CONNECTOR_REASONS = Set.of("role", "client", "tool", "limit");
 
   /** A refused call's entry: its name and the arguments sent, sealed as a question is. */
   private static Tool attempted(String tool, Map<String, Object> args) {
@@ -353,6 +423,7 @@ public record AuditEvent(
       String user,
       String client,
       Borrower borrower,
+      String toolServer,
       List<Tool> attempted,
       String reason,
       long durationMs) {
@@ -370,6 +441,7 @@ public record AuditEvent(
         null,
         null,
         null,
+        toolServer,
         null,
         null,
         Outcome.REFUSED,

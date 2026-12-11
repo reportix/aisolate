@@ -222,6 +222,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         format.format(),
         format.callerSystemText(),
         conversation,
+        null,
         question,
         said,
         outcome,

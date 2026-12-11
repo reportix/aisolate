@@ -5,11 +5,19 @@ spec:
   space: records
   displayName: Archive
   # The chat would admit eric through acme-chat and the door through agents, were its version a chat
-  # version.
-  access: {roles: [], callers: [acme-chat], toolCallers: [agents]}
+  # version. reporting is a machine client of its own, which a connector never admits.
+  access: {roles: [], callers: [acme-chat], toolCallers: [agents], clients: [reporting]}
   toolServers:
     - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: records-archive-ts-archive-k3x9pa}
   lending:
     version: v1
     to:
-      - {space: planning, airlock: workforce-cost, tools: [search_minutes]}
+      # Every tool of the version but not_lent_search, in an order of the lending's own.
+      - space: planning
+        airlock: workforce-cost
+        tools: [
+          asking_search, broken_search, failing_search, garbled_search, huge_search, list_minutes, long_minute,
+          many_minutes, minute_pages, minute_record, minute_scan, moved_search, nested_minutes, own_minutes,
+          read_minute, scan_only, search_minutes, slow_search, unmarked_search, verbose_search, wide_minutes,
+          writing_search
+        ]

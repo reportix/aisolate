@@ -86,8 +86,9 @@ public record Principal(
   /**
    * What admission found wrong, for the audit trail; the client is told only "forbidden". {@code
    * ROLE} and {@code CLIENT} are gate 2's or the door's, the airlock's own, and the lending form's
-   * {@code ROLE} alone; {@code TESTER} is a draft's: its airlock admits the token, its testers do
-   * not list it.
+   * {@code ROLE} alone; a connector's {@code CLIENT} is a machine client's token, never a calling
+   * client's; {@code TESTER} is a draft's: its airlock admits the token, its testers do not list
+   * it.
    */
   public enum AdmissionFailure {
     ROLE,
@@ -188,6 +189,29 @@ public record Principal(
             ? Optional.empty()
             : personAdmissionFailure(allowedRoles, true);
     return refused.or(() -> draftAdmissionFailure(testers));
+  }
+
+  /**
+   * Admission at a connector's entry: a person, by role, and never a machine client.
+   *
+   * <p>A connector asks the identity provider for a token as the person, so a token without one is
+   * refused: a machine client's, no e-mail and a calling client the connector's airlock lists among
+   * its machine clients (exact, {@code *} is no wildcard), is {@code CLIENT}, whatever its roles.
+   * Any other token is judged as a person, as at every gate: admitted when one of its roles is one
+   * of the airlock's space's roles or its own (exact, {@code *} is no wildcard), else {@code ROLE}.
+   * A token without an e-mail from a client the airlock does not list is such a person, since some
+   * identity providers put no e-mail in their people's access tokens. As for {@link
+   * #lendingAdmissionFailure}, the lending stands where the caller lists would, so they are not
+   * read and a token without a calling client is judged alike. Never {@code TESTER}: a connector is
+   * no draft.
+   */
+  public Optional<AdmissionFailure> connectorAdmissionFailure(
+      Collection<String> allowedRoles, Collection<String> allowedClients) {
+    if (isMachineClientOf(allowedClients)) {
+      return Optional.of(AdmissionFailure.CLIENT);
+    }
+    // The lending stands where the caller list would: whatever client the token names is listed.
+    return personAdmissionFailure(allowedRoles, true);
   }
 
   /** A token without an e-mail from one of the airlock's machine clients: exact, no wildcard. */

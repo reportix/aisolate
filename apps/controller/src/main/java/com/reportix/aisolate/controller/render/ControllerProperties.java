@@ -197,11 +197,28 @@ public record ControllerProperties(
    * @param rolesClaim where the tokens carry the roles the rules name; blank: the pods' default,
    *     {@code realm_access.roles}
    * @param egress a NetworkPolicy peer map (namespaceSelector/podSelector/cidr/port)
+   * @param tokenUri the chart's {@code platform.identity.tokenUri}: where a connector's pod
+   *     exchanges a person's token, given to that pod alone. The issuer's discovery document may
+   *     name an endpoint the pod cannot reach (Keycloak names its public one even when asked
+   *     through its Service); null or blank: the pod reads it from that document
    */
   public record Identity(
-      String issuerUri, String jwkSetUri, String rolesClaim, Map<String, Object> egress) {
+      String issuerUri,
+      String jwkSetUri,
+      String rolesClaim,
+      Map<String, Object> egress,
+      String tokenUri) {
+
+    // With a second constructor the binder no longer deduces which one the settings fill
+    @ConstructorBinding
     public Identity {
       Peers.check(egress, "identity.egress", true);
+    }
+
+    /** An identity provider whose token endpoint the connectors' pods discover. */
+    public Identity(
+        String issuerUri, String jwkSetUri, String rolesClaim, Map<String, Object> egress) {
+      this(issuerUri, jwkSetUri, rolesClaim, egress, null);
     }
   }
 

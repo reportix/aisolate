@@ -171,8 +171,79 @@ class PrincipalTest {
     assertThat(failure).isNotEqualTo(Optional.of(Principal.AdmissionFailure.CLIENT));
   }
 
+  /**
+   * A connector listing employee, with knime among its machine clients: each token, and what its
+   * form answers.
+   */
+  static Stream<Arguments> tokensAtAConnector() {
+    Optional<Principal.AdmissionFailure> admitted = Optional.empty();
+    Optional<Principal.AdmissionFailure> role = Optional.of(Principal.AdmissionFailure.ROLE);
+    Optional<Principal.AdmissionFailure> client = Optional.of(Principal.AdmissionFailure.CLIENT);
+    return Stream.of(
+        arguments(
+            named(
+                "a person with a listed role",
+                tokenOf("acme-chat", "eric@example.com", "employee")),
+            admitted),
+        arguments(
+            named("a person without one", tokenOf("acme-chat", "eric@example.com", "intern")),
+            role),
+        arguments(
+            named("a machine client with a listed role", tokenOf("knime", null, "employee")),
+            client),
+        arguments(named("a machine client without one", tokenOf("knime", null)), client),
+        arguments(
+            named(
+                "a token without an e-mail from a client not listed, with a listed role",
+                tokenOf("acme-chat", null, "employee")),
+            admitted),
+        arguments(
+            named(
+                "a token without an e-mail from a client not listed, without one",
+                tokenOf("acme-chat", null, "intern")),
+            role),
+        arguments(
+            named(
+                "a person with a listed role and no calling client",
+                tokenOf(null, "eric@example.com", "employee")),
+            admitted));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tokensAtAConnector")
+  void givenATokenAtAConnector_whenAdmitted_thenAsTheConnectorsFormSays(
+      Principal principal, Optional<Principal.AdmissionFailure> expected) {
+    // Arrange: a machine client's token is never admitted, whatever its roles; any other token is
+    // judged by its role, as at every gate, so an identity provider that puts no e-mail in its
+    // people's tokens still has them admitted. Callers are not read: the lending stands where they
+    // would. No draft is asked, since a connector is none
+
+    // Act
+    Optional<Principal.AdmissionFailure> failure =
+        principal.connectorAdmissionFailure(List.of("employee"), List.of("knime"));
+
+    // Assert
+    assertThat(failure).isEqualTo(expected);
+  }
+
   private static List<String> strings(JsonNode array) {
     return array.valueStream().map(JsonNode::asString).toList();
+  }
+
+  /**
+   * A token through {@code azp} with {@code email}, holding {@code roles}; null claims left out.
+   */
+  private static Principal tokenOf(String azp, String email, String... roles) {
+    Map<String, Object> claims = new HashMap<>();
+    claims.put("sub", "u-1");
+    claims.put("realm_access", Map.of("roles", List.of(roles)));
+    if (azp != null) {
+      claims.put("azp", azp);
+    }
+    if (email != null) {
+      claims.put("email", email);
+    }
+    return Principal.of(claims, Principal.DEFAULT_ROLES_CLAIM);
   }
 
   private static Principal employeeWithEmail(String email) {

@@ -132,6 +132,24 @@
       ]
     },
     {
+      "username": "paul",
+      "email": "paul@example.com",
+      "firstName": "Paul",
+      "lastName": "Ritter",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "employee"
+      ]
+    },
+    {
       "username": "service-account-reporting",
       "enabled": true,
       "serviceAccountClientId": "reporting"
@@ -291,6 +309,83 @@
         "basic",
         "aisolate"
       ]
+    },
+    {
+      "clientId": "aisolate",
+      "name": "AIsolate's exchange client: a connector exchanges a person's token for one meant for its tool server (standard token exchange)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "aisolate-exchange-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "attributes": {
+        "standard.token.exchange.enabled": "true"
+      },
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email",
+        "aisolate",
+        "archive-api"
+      ]
+    },
+    {
+      "clientId": "aisolate-closed",
+      "name": "Test client: AIsolate's exchange client without the switch \"Standard token exchange\"",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "aisolate-closed-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email",
+        "aisolate",
+        "archive-api"
+      ]
+    },
+    {
+      "clientId": "archive-api",
+      "name": "Test client: an outside tool server, the audience aisolate may exchange a person's token for; nobody signs in to it",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "ledger-api",
+      "name": "Test client: an outside tool server aisolate may not exchange a person's token for; nobody signs in to it",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
     }
   ],
   "clientScopes": [
@@ -921,6 +1016,27 @@
             "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "archive-api",
+      "description": "The tool server archive-api's audience (adds aud=archive-api): a default scope of the exchange clients alone, so that aisolate may ask for it",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "archive-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "archive-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
           }
         }
       ]

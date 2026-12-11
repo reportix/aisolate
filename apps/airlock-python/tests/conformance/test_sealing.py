@@ -34,6 +34,8 @@ IDS = [case["id"] for case in CASES]
 KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]["public_key"]))
 # This runtime's wrap must be there; any other the file holds is opened too.
 RUNTIMES = list(dict.fromkeys([RUNTIME, *VECTORS["wrapped_keys"]]))
+# What a connector's call holds and no other call does.
+CONNECTORS_KEYS = ("passages", "truncated", "description_hash")
 
 
 def _private_key(key: str) -> bytes:
@@ -133,13 +135,18 @@ def test_given_a_case_when_its_tool_entries_are_read_then_each_has_the_schemas_k
     # Arrange: a case must seal the line an airlock writes, every readable field of a call in it
     keys = list(CHAT_LINE["properties"]["tools"]["items"]["properties"])
 
+    # A connector's tool_call line: its refusal's entry is any refused call's
+    connector = case["line"]["event"] == "tool_call" and "tool_server" in case["line"]
+
     # Act: a gateway's lines have no tools, so no entry to check
     before = [list(tool) for tool in case["line"].get("tools", [])]
     after = [list(tool) for tool in case["expect"]["line"].get("tools", [])]
 
-    # Assert: rules and obligations_hash among them, readable after sealing as before, and a borrowed call's lender,
-    # which an own tool's call does not have at all
-    held = [[key for key in keys if key != "lender" or "lender" in entry] for entry in before]
+    # Assert: rules and obligations_hash among them, readable after sealing as before, a borrowed call's lender, which an
+    # own tool's call does not have at all, and a connector's call's passages, truncated and description_hash, which no
+    # other call has
+    held = [[key for key in keys if (key != "lender" or "lender" in entry) and (connector or key not in CONNECTORS_KEYS)]
+            for entry in before]
     assert before == held
     assert after == [[key for key in entry if key != "args"] for entry in held]
 

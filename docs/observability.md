@@ -142,6 +142,22 @@ The Tracing tab names the two kinds of span lending adds: the lending airlock's 
 kind `lending` ("Lending entry · <space>/<airlock>"), and the borrowing exchange's `borrowed tools` span, as kind
 `borrowed` ("Borrowed tools"). A borrowed call is a `tool <airlock>/<tool>` step.
 
+### A connector's calls
+
+A connector's pod ([Connectors](connectors.md)) opens the same `lending <space>/<airlock>` root as any lending entry,
+and under it three spans, each of which exists only when the request got that far. A request for a person the connector
+does not admit, or one refused before the exchange, has none of them.
+
+| Span | Observation | Tags |
+|---|---|---|
+| `token exchange` | `aisolate.trace.connector.exchange` | `aisolate.outcome`: `kept` (a token exchanged earlier for this person was still good), `exchanged`, or the word of the failure (`exchange_refused`, `exchange_unreachable`) |
+| `tool server list` | `aisolate.trace.connector.list` | `aisolate.outcome`: `listed` or the failure's word; `aisolate.tools.listed` (what the server listed), `aisolate.tools.offered` (what the connector offers of them) and `aisolate.pages` |
+| `tool <name>` | `aisolate.trace.tool` | `aisolate.tool`, `aisolate.tool_server` (the server's id), `aisolate.rows` or `aisolate.passages` (a count), `aisolate.outcome`: `answered` or the word of the failure |
+
+Each request to the tool server carries the call's `traceparent` and nothing else of the trace: no `tracestate`, no
+`baggage`. The spans hold counts, durations and words and never a token, an argument, a tool's description, a row or a
+passage, so a trace says that a connector's call took the time it did and how it ended, not what was asked.
+
 ### What a request in OpenAI's format shows
 
 A chat version also answers OpenAI's chat completions API
@@ -187,7 +203,8 @@ and the answer line side by side, and an answer line stored alone as the answer,
 
 ### What never goes into a span
 
-No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, lending secret, e-mail,
+No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token (a connector's exchanged one
+included), a tool server's client secret, lending secret, e-mail,
 user, conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
 provenance, never what they are. Spring Security makes no spans here: its spans list the caller's roles, and
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
@@ -252,10 +269,11 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester` (at the lending entry `role` and `tester` come with no 403, a call answered with an empty result); a gateway's also `on_behalf_of_unlisted`, `on_behalf_of_person`, `on_behalf_of_invalid`, `invalid`, `field`, `unsupported`, `model` and `size` ([Audit, Gateway lines](audit.md#gateway-lines)); at the door or the lending entry, a call refused after admission, `tool` (a tool the version does not list, at the entry one not lent to the borrowing airlock either) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester` (at the lending entry `role`, `tester` and, at a connector, `client` come with no 403, a call answered with an empty result); a gateway's also `on_behalf_of_unlisted`, `on_behalf_of_person`, `on_behalf_of_invalid`, `invalid`, `field`, `unsupported`, `model` and `size` ([Audit, Gateway lines](audit.md#gateway-lines)); at the door or the lending entry, a call refused after admission, `tool` (a tool the version does not list, at the entry one not lent to the borrowing airlock either) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
 | `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
-| `aisolate_lending_calls_total` | `airlock`, `version`, `borrower`, `tool`, `outcome` | Calls the lending entry relayed to the version's tools, one per `tool_call` line that names a borrower, by the version's own tool names and the borrowing airlock's id, `outcome` `answered` or `error`. Counted here alone: not in `aisolate_door_calls_total` |
-| `aisolate_lending_refusals_total` | `airlock`, `version`, `borrower`, `reason` | Calls the lending entry refused, one per `refusal` line that names a borrower, `reason` `role`, `tester`, `tool` or `limit`; counted in `aisolate_exchanges_total` and `aisolate_refusals_total` as any refusal is. A request that leaves no line (a list, the handshake, a 404, a 401, a 400, a 413, a `-32601` or `-32603`, a 503) counts in neither lending series |
+| `aisolate_lending_calls_total` | `airlock`, `version`, `borrower`, `tool`, `outcome` | Calls the lending entry relayed to the version's tools, one per `tool_call` line that names a borrower, by the version's own tool names and the borrowing airlock's id, `outcome` `answered` or `error`. A connector's calls count here too, under the tool's name once its tool server's list offered it, and under `tool="none"` when the call failed before, at the exchange or at the list, so every label stays of a closed set. A connector's tool named `none` shares that label with the calls that failed before the list: their lines tell them apart. Counted here alone: not in `aisolate_door_calls_total` |
+| `aisolate_connector_tools_left_out_total` | `airlock`, `version`, `tool`, `reason` | A connector's pod: a tool the version lists and the lending lends that the tool server's list did not give an offer, once per such tool at each list, `reason` `unlisted` (the server does not list it for this person), `unmarked` (it lists it without `readOnlyHint: true`) or `invalid` (a name, input schema or description outside the protocol's shape, or a name it lists more than once). A tool the server lists that the version does not is counted nowhere: its name is the server's text, no label of a closed set. The pod also warns once per tool and reason, in its log, naming the tool and the reason |
+| `aisolate_lending_refusals_total` | `airlock`, `version`, `borrower`, `reason` | Calls the lending entry refused, one per `refusal` line that names a borrower, `reason` `role`, `tester`, `tool` or `limit`, and at a connector `client`; counted in `aisolate_exchanges_total` and `aisolate_refusals_total` as any refusal is. A request that leaves no line (a list, the handshake, a 404, a 401, a 400, a 413, a `-32601` or `-32603`, a 503) counts in neither lending series |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made, a borrowed one among them, by its documents' name (`hr-contracts/read_headcount`) |
 | `aisolate_borrowing_calls_total` | `airlock`, `version`, `lender`, `tool`, `outcome` | The borrowed calls an exchange made, one per tool entry of the exchange's line that names a lender, by the lending airlock's id, the documents' name of the tool and `outcome` `answered` or the entry's error word (`failed`, `not_lent`, `lender_unreachable` or `limit`). Counted in `aisolate_tool_calls_total` as well, as any call is |
 | `aisolate_borrowing_unavailable_total` | `airlock`, `version`, `lender`, `tool`, `reason` | The borrowed tools an exchange did not offer, one per entry of its line's `unavailable`, by the airlock its tool's name says lends it, the name and `reason` `not_lent`, `lender_unreachable` or `failed`. Counted nowhere else: such a tool is no call. Every label is of a closed set, the version's own `spec.tools` and these words |

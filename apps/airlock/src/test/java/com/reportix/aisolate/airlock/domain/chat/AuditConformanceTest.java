@@ -13,9 +13,11 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.domain.chat.audit.Borrower;
+import com.reportix.aisolate.airlock.domain.chat.audit.ConnectorCallLine;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.domain.chat.audit.ToolCallLine;
+import com.reportix.aisolate.airlock.domain.connector.ConnectorError;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AuditText;
@@ -33,6 +35,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -81,7 +84,10 @@ class AuditConformanceTest {
         "tool-call-lent.json",
         "refusal-lent.json",
         "openai.json",
-        "exchange-borrowed.json");
+        "exchange-borrowed.json",
+        "tool-call-connector.json",
+        "tool-call-connector-error.json",
+        "refusal-connector.json");
   }
 
   @ParameterizedTest
@@ -273,7 +279,70 @@ class AuditConformanceTest {
         forbidden(
             "nothing unavailable written as null",
             "exchange-borrowed.json",
-            line -> line.putNull("unavailable")));
+            line -> line.putNull("unavailable")),
+        // A connector's lines name the tool server, which lets its entry refuse a machine client
+        // and keeps refusing one at an airlock's
+        forbidden(
+            "a client refusal at the lending entry without a tool server",
+            "refusal-connector.json",
+            line -> line.remove("tool_server")),
+        forbidden(
+            "a connector's refusal for a tester",
+            "refusal-connector.json",
+            line -> line.put("reason", "tester")),
+        forbidden(
+            "a tool server on an exchange's line",
+            "exchange.json",
+            line -> line.put("tool_server", "archive")),
+        forbidden(
+            "a tool server without a borrower",
+            "tool-call-connector.json",
+            line -> line.remove("borrower")),
+        forbidden(
+            "a tool server that is no id",
+            "tool-call-connector.json",
+            line -> line.put("tool_server", "Archive")),
+        forbidden(
+            "a connector's entry keys on a lent call's line",
+            "tool-call-lent.json",
+            line ->
+                call(line, 0)
+                    .putNull("passages")
+                    .put("truncated", false)
+                    .put("description_hash", connectorEntry().get("description_hash").asString())),
+        forbidden(
+            "a connector's word on a lent call's line",
+            "tool-call-error.json",
+            line -> {
+              line.set("borrower", lentBorrower());
+              call(line, 0).put("error", "server_error");
+            }),
+        forbidden(
+            "failed on a connector's line",
+            "tool-call-connector-error.json",
+            line -> call(line, 0).put("error", "failed")),
+        forbidden(
+            "a connector's call with a rule version",
+            "tool-call-connector.json",
+            line -> call(line, 0).put("rule_version", "v1.d40aae5b6ef2")),
+        forbidden(
+            "a connector's answered call with both rows and passages",
+            "tool-call-connector.json",
+            line -> call(line, 0).put("passages", 3)),
+        forbidden(
+            "a connector's call never sent, with its arguments",
+            "tool-call-connector-error.json",
+            line -> call(line, 0).put("error", "exchange_refused")),
+        // The asking airlock's line is its exchange line as always: a call it made, its own or
+        // borrowed, fails with an airlock's or a borrowing's words, never a connector's
+        forbidden(
+            "an exchange's own call with a connector's word",
+            "exchange.json",
+            line -> call(line, 0).put("error", "server_error")),
+        forbidden(
+            "an exchange's borrowed call with a connector's word",
+            "exchange-borrowed.json",
+            line -> call(line, 1).put("error", "server_error")));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -376,6 +445,7 @@ class AuditConformanceTest {
             null,
             null,
             null,
+            null,
             "q",
             "a",
             AuditEvent.Outcome.ANSWERED,
@@ -444,6 +514,16 @@ class AuditConformanceTest {
     return EXACT.readTree(path("exchange-borrowed.json").toFile()).get("unavailable");
   }
 
+  /** The borrower of {@code tool-call-lent.json}. */
+  private static JsonNode lentBorrower() {
+    return EXACT.readTree(path("tool-call-lent.json").toFile()).get("borrower");
+  }
+
+  /** The call of {@code tool-call-connector.json}. */
+  private static JsonNode connectorEntry() {
+    return EXACT.readTree(path("tool-call-connector.json").toFile()).path("tools").get(0);
+  }
+
   /** The lender of {@code exchange-borrowed.json}'s borrowed call. */
   private static JsonNode lender() {
     return EXACT
@@ -470,16 +550,23 @@ class AuditConformanceTest {
 
   /**
    * Records the example's line, built as its writer builds it: the line without {@code text}, which
-   * AuditLog adds; a {@code tool_call} line as a {@link ToolCallLine}, its failed call by {@link
-   * ToolCallLine.Tool#failed}, its borrower when it names one; a refusal without a question, the
-   * door's by {@link AuditEvent#doorRefusal} and the lending entry's, which names its borrower, by
-   * {@link AuditEvent#lendingRefusal}; any other as an {@link AuditEvent} of the line's fields.
+   * AuditLog adds; a line that names a tool server is a connector's, its {@code tool_call} line as
+   * a {@link ConnectorCallLine}, its call by the builder of its kind, and its refusal by {@link
+   * AuditEvent#connectorRefusal}; any other {@code tool_call} line as a {@link ToolCallLine}, its
+   * failed call by {@link ToolCallLine.Tool#failed}, its borrower when it names one; a refusal
+   * without a question, the door's by {@link AuditEvent#doorRefusal} and the lending entry's, which
+   * names its borrower, by {@link AuditEvent#lendingRefusal}; any other as an {@link AuditEvent} of
+   * the line's fields.
    */
   private static void record(AuditLog log, String example, SealingKey key) {
     ObjectNode line = (ObjectNode) JSON.readTree(example);
     line.remove("text");
     String event = line.path("event").asString();
-    if (event.equals("tool_call")) {
+    if (event.equals("tool_call") && line.has("tool_server")) {
+      log.record(connectorCall(line), key);
+    } else if (event.equals("refusal") && line.has("tool_server")) {
+      log.record(connectorRefusal(line), key);
+    } else if (event.equals("tool_call")) {
       log.record(toolCall(line), key);
     } else if (event.equals("refusal") && line.has("borrower")) {
       log.record(lendingRefusal(line), key);
@@ -511,6 +598,80 @@ class AuditConformanceTest {
         line.has("borrower") ? JSON.treeToValue(line.get("borrower"), Borrower.class) : null,
         JSON.treeToValue(line.path("outcome"), AuditEvent.Outcome.class),
         List.of(tool),
+        line.path("duration_ms").asLong());
+  }
+
+  /**
+   * A connector's call, its entry by the builder of what came of it: rows, passages, or the word it
+   * failed with.
+   */
+  private static ConnectorCallLine connectorCall(JsonNode line) {
+    JsonNode call = line.path("tools").path(0);
+    String name = call.path("name").asString();
+    String toolServer = call.path("data_source").asString();
+    ConnectorCallLine.Tool tool;
+    if (!call.path("error").isNull()) {
+      tool =
+          ConnectorCallLine.Tool.failed(
+              name,
+              args(call),
+              toolServer,
+              text(call.path("description_hash")),
+              ConnectorError.valueOf(call.path("error").asString().toUpperCase(Locale.ROOT)));
+    } else if (call.path("rows").isNull()) {
+      tool =
+          ConnectorCallLine.Tool.passages(
+              name,
+              args(call),
+              toolServer,
+              call.path("passages").asInt(),
+              call.path("rows_hash").asString(),
+              call.path("truncated").asBoolean(),
+              text(call.path("description_hash")));
+    } else {
+      tool =
+          ConnectorCallLine.Tool.rows(
+              name,
+              args(call),
+              toolServer,
+              call.path("rows").asInt(),
+              call.path("rows_hash").asString(),
+              call.path("truncated").asBoolean(),
+              text(call.path("description_hash")));
+    }
+    return new ConnectorCallLine(
+        Instant.parse(line.path("ts").asString()),
+        text(line.path("trace_id")),
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("revision").asString(),
+        line.path("user").asString(),
+        text(line.path("client")),
+        JSON.treeToValue(line.get("borrower"), Borrower.class),
+        line.path("tool_server").asString(),
+        JSON.treeToValue(line.path("outcome"), AuditEvent.Outcome.class),
+        List.of(tool),
+        line.path("duration_ms").asLong());
+  }
+
+  /** The call a connector's entry refused, which it always has, by its name and arguments alone. */
+  private static AuditEvent connectorRefusal(JsonNode line) {
+    JsonNode call = line.path("tools").path(0);
+    return AuditEvent.connectorRefusal(
+        Instant.parse(line.path("ts").asString()),
+        text(line.path("trace_id")),
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("revision").asString(),
+        line.path("user").asString(),
+        text(line.path("client")),
+        JSON.treeToValue(line.get("borrower"), Borrower.class),
+        line.path("tool_server").asString(),
+        call.path("name").asString(),
+        args(call),
+        line.path("reason").asString(),
         line.path("duration_ms").asLong());
   }
 

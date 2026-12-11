@@ -107,7 +107,8 @@ class LendingControllerTest {
             null,
             null,
             null,
-            new ExchangeTracing(ObservationRegistry.NOOP));
+            new ExchangeTracing(ObservationRegistry.NOOP),
+            null);
     MockHttpServletRequest request = new MockHttpServletRequest("POST", LendingGate.PATH);
     request.setLocalPort(LENDING_PORT);
     request.addHeader(LendingGate.SECRET_HEADER, secret);

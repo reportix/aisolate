@@ -7,8 +7,11 @@ import com.reportix.aisolate.airlock.domain.gateway.Ending;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayCall;
 import com.reportix.aisolate.airlock.domain.gateway.ModelRoute;
 import com.reportix.aisolate.airlock.infrastructure.config.LlmCatalog;
+import com.reportix.aisolate.airlock.infrastructure.http.CappedBody;
+import com.reportix.aisolate.airlock.infrastructure.http.ServerSentEvents;
+import com.reportix.aisolate.airlock.infrastructure.http.TooLarge;
+import com.reportix.aisolate.airlock.infrastructure.http.Watchdog;
 import com.reportix.aisolate.config.AirlockVersionDocument;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -17,15 +20,11 @@ import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import lombok.extern.slf4j.Slf4j;
@@ -128,7 +127,8 @@ public final class OpenAiForward implements ModelRoute {
     }
     // A plain answer comes whole once the model is done, so one bound covers its waiting and its
     // reading: the request's timeout alone stops at the headers
-    Sent<byte[]> sent = send(call, bound, "application/json", info -> new Capped(readLimit), relay);
+    Sent<byte[]> sent =
+        send(call, bound, "application/json", info -> new CappedBody(readLimit), relay);
     return sent.response() == null ? sent.ending() : answered(sent.response(), relay);
   }
 
@@ -158,7 +158,7 @@ public final class OpenAiForward implements ModelRoute {
         // The caller left before its stream opened: the relay says so
         return new Ending(Outcome.ANSWERED, 200);
       }
-      return relayed(new Events(body, readLimit), watchdog, relay);
+      return relayed(new ServerSentEvents(body, readLimit), watchdog, relay);
     } catch (TooLarge tooLarge) {
       log.warn("gateway model {}: an event of its stream is past what is read of one", entry.id());
       relay.reject(502, AnswerRelay.answerTooLarge());
@@ -186,7 +186,8 @@ public final class OpenAiForward implements ModelRoute {
    * @throws TooLarge an event's data is past what is read of one
    * @throws IOException the stream broke off, or the watchdog stopped it
    */
-  private Ending relayed(Events events, Watchdog watchdog, AnswerRelay relay) throws IOException {
+  private Ending relayed(ServerSentEvents events, Watchdog watchdog, AnswerRelay relay)
+      throws IOException {
     while (true) {
       // The silence is counted from here: the time the caller took to be written to is not the
       // server's
@@ -383,157 +384,6 @@ public final class OpenAiForward implements ModelRoute {
       body.close();
     } catch (IOException ignored) {
       // Nothing more is read from it either way
-    }
-  }
-
-  /** An event's data past what is read of one. */
-  private static final class TooLarge extends IOException {
-    TooLarge() {
-      super("an event past what is read of one");
-    }
-  }
-
-  /**
-   * The data of a stream's events, as server-sent events frame them: an event's {@code data:} lines
-   * joined by a line break, the event ended by a blank line. Other fields and comments are no part
-   * of OpenAI's chat completions, and are skipped. A line ends with CRLF, LF or CR. One event's
-   * lines are read to {@code limit} bytes, and no further, so a server that sends without end costs
-   * the pod no more than that.
-   */
-  private static final class Events {
-
-    private final InputStream in;
-    private final long limit;
-    private final byte[] buffer = new byte[8192];
-    private int position;
-    private int end;
-
-    /** The last line ended with CR, so a LF that follows ends nothing. */
-    private boolean afterCr;
-
-    Events(InputStream in, long limit) {
-      this.in = in;
-      this.limit = limit;
-    }
-
-    /**
-     * The next event's data; null when the stream ends first, an event it was in the middle of
-     * dropped, as server-sent events drop it.
-     *
-     * @param sign runs at each line the server sent, a sign of it
-     */
-    String next(Runnable sign) throws IOException {
-      StringBuilder data = null;
-      long read = 0;
-      while (true) {
-        byte[] line = line(limit - read);
-        if (line == null) return null;
-        sign.run();
-        read += line.length;
-        if (line.length == 0) {
-          if (data != null) return data.toString();
-          // An event of no data, a comment's that keeps the connection alive: no part of the next
-          read = 0;
-          continue;
-        }
-        String field = new String(line, StandardCharsets.UTF_8);
-        if (!field.startsWith("data:")) continue;
-        String value = field.startsWith("data: ") ? field.substring(6) : field.substring(5);
-        if (data == null) {
-          data = new StringBuilder(value);
-        } else {
-          data.append('\n').append(value);
-        }
-      }
-    }
-
-    /** The next line, without its end; null when the stream ends first. */
-    private byte[] line(long max) throws IOException {
-      ByteArrayOutputStream line = new ByteArrayOutputStream();
-      while (true) {
-        if (position == end) {
-          if (!fill()) return null;
-          continue;
-        }
-        if (afterCr) {
-          afterCr = false;
-          if (buffer[position] == '\n') {
-            position++;
-            continue;
-          }
-        }
-        int start = position;
-        while (position < end && buffer[position] != '\n' && buffer[position] != '\r') {
-          position++;
-        }
-        if (line.size() + (long) (position - start) > max) {
-          throw new TooLarge();
-        }
-        line.write(buffer, start, position - start);
-        if (position < end) {
-          afterCr = buffer[position++] == '\r';
-          return line.toByteArray();
-        }
-      }
-    }
-
-    private boolean fill() throws IOException {
-      int read = in.read(buffer);
-      position = 0;
-      end = Math.max(read, 0);
-      return read >= 0;
-    }
-  }
-
-  /**
-   * A body of at most {@code limit} bytes; past it, null, and the rest is not read: the connection
-   * is closed, so a server that answers without end costs the pod no more than the limit.
-   */
-  private static final class Capped implements HttpResponse.BodySubscriber<byte[]> {
-
-    private final long limit;
-    private final CompletableFuture<byte[]> body = new CompletableFuture<>();
-    private final ByteArrayOutputStream read = new ByteArrayOutputStream();
-    private Flow.Subscription subscription;
-
-    Capped(long limit) {
-      this.limit = limit;
-    }
-
-    @Override
-    public CompletionStage<byte[]> getBody() {
-      return body;
-    }
-
-    @Override
-    public void onSubscribe(Flow.Subscription subscription) {
-      this.subscription = subscription;
-      subscription.request(Long.MAX_VALUE);
-    }
-
-    @Override
-    public void onNext(List<ByteBuffer> buffers) {
-      if (body.isDone()) return;
-      for (ByteBuffer buffer : buffers) {
-        if (read.size() + (long) buffer.remaining() > limit) {
-          subscription.cancel();
-          body.complete(null);
-          return;
-        }
-        byte[] bytes = new byte[buffer.remaining()];
-        buffer.get(bytes);
-        read.writeBytes(bytes);
-      }
-    }
-
-    @Override
-    public void onError(Throwable failed) {
-      body.completeExceptionally(failed);
-    }
-
-    @Override
-    public void onComplete() {
-      body.complete(read.toByteArray());
     }
   }
 }

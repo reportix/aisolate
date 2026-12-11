@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import com.reportix.aisolate.airlock.support.SealOpener;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -43,6 +46,19 @@ class SealingConformanceTest {
   /** As every runner reads the cases: exact decimals. */
   private static final JsonMapper EXACT =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+  /** The schema of each event's line; an event it does not name has none, and fails. */
+  private static final Map<String, String> SCHEMAS =
+      Map.of(
+          "exchange", "audit-event.schema.json",
+          "refusal", "audit-event.schema.json",
+          "tool_call", "audit-event.schema.json",
+          "gateway_request", "gateway-line.schema.json",
+          "gateway_answer", "gateway-line.schema.json");
+
+  /** What a connector's call holds and no other call does. */
+  private static final List<String> CONNECTORS_KEYS =
+      List.of("passages", "truncated", "description_hash");
 
   static Stream<Arguments> cases() {
     List<Arguments> cases = new ArrayList<>();
@@ -98,19 +114,39 @@ class SealingConformanceTest {
                 .path("properties")
                 .propertyNames());
 
+    boolean connector = isConnectorsCall(line(c));
+
     // Act
     List<List<String>> before = keysOfEach(line(c).path("tools"));
     List<List<String>> after = keysOfEach(c.path("expect").path("line").path("tools"));
 
-    // Assert: rules and obligations_hash among them, readable after sealing as before, and a
-    // borrowed call's lender, which an own tool's call does not have at all
-    assertThat(before).allSatisfy(entry -> assertThat(entry).isEqualTo(keysOf(keys, entry)));
+    // Assert: rules and obligations_hash among them, readable after sealing as before, a borrowed
+    // call's lender, which an own tool's call does not have at all, and a connector's call's
+    // passages, truncated and description_hash, which no other call has
+    assertThat(before)
+        .allSatisfy(entry -> assertThat(entry).isEqualTo(keysOf(keys, entry, connector)));
     assertThat(after).hasSameSizeAs(before);
     for (int call = 0; call < after.size(); call++) {
-      List<String> sealedKeys = keysOf(keys, before.get(call));
+      List<String> sealedKeys = keysOf(keys, before.get(call), connector);
       sealedKeys.remove("args");
       assertThat(after.get(call)).isEqualTo(sealedKeys);
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void givenACase_whenItsSealedLineIsWhole_thenItIsAnAuditLineOfItsEventsSchema(JsonNode c) {
+    // Arrange: the schema requires the wrap, which the case leaves out: this runtime's is put back
+    ObjectNode line = sealed(vectors(), c, RUNTIME);
+    Schema schema =
+        SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+            .getSchema(read(SCHEMAS.get(line.path("event").asString())));
+
+    // Act
+    List<?> refusals = schema.validate(line);
+
+    // Assert
+    assertThat(refusals).isEmpty();
   }
 
   @Test
@@ -274,11 +310,20 @@ class SealingConformanceTest {
     return Base64.getDecoder().decode(text.asString());
   }
 
-  /** The schema's keys of a tool entry, its lender only where the entry has one. */
-  private static List<String> keysOf(List<String> keys, List<String> entry) {
+  /**
+   * The schema's keys of a tool entry: its lender only where the entry has one, and passages,
+   * truncated and description_hash on a connector's call alone.
+   */
+  private static List<String> keysOf(List<String> keys, List<String> entry, boolean connector) {
     List<String> held = new ArrayList<>(keys);
     if (!entry.contains("lender")) held.remove("lender");
+    if (!connector) held.removeAll(CONNECTORS_KEYS);
     return held;
+  }
+
+  /** A connector's {@code tool_call} line: its refusal's entry is any refused call's. */
+  private static boolean isConnectorsCall(JsonNode line) {
+    return line.path("event").asString().equals("tool_call") && line.has("tool_server");
   }
 
   private static List<List<String>> keysOfEach(JsonNode tools) {

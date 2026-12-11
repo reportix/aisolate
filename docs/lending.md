@@ -28,10 +28,12 @@ a team writes, what it sees and what happens when a lending changes.
   `lending.version`, its tools are the ones it lists, and a borrower lists them as `<airlock>/<tool>` as any lent tool.
   The borrowing pod's `borrowed.json` names each lending version's `kind`, `airlock` for a chat version or `connector`
   for a connector, written by the controller from the lending version's document ([Configuration,
-  Lending](configuration.md#lending)). A connector borrows nothing. **A connector's pod starts and lends nothing yet,
-  answering 404 to every request on its lending port**, the borrowing pod's list included, so each tool of a lent
-  connector is told `not_lent` before any call is made, as for any list answered 404 ([Security, A borrowed
-  call](security.md#a-borrowed-call)), until a later release builds its lending entry.
+  Lending](configuration.md#lending)). A connector borrows nothing. **A connector's pod serves the lending entry,** and
+  lends its tool server's read-only tools as the person asking: it exchanges their token at the identity provider for
+  one meant for the server, lists the server's tools and calls them with it, and answers the borrowing pod rows, or
+  passages, in the form any lent tool answers ([Connectors](connectors.md)). The borrowing pod still reads rows as it
+  reads any rows, and until a later release reads a result with k passages as one with k rows and none of them: its
+  model sees none of the text ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
 
 ## Lend a tool
 
@@ -280,6 +282,8 @@ One question leaves two records, joined by the trace id of the exchange ([Audit]
 - **The lending airlock** writes one `tool_call` line per borrowed call, as at the door, with `borrower` (the space, the
   airlock and the version). A refusal at the lending entry is a `refusal` line with its reason and `borrower`.
   A list leaves no line.
+- **A connector's line** is the same line with `tool_server`, the outside server's id, and the hash of the tool as the
+  server listed it ([Audit, A connector's lines](audit.md#a-connectors-lines)).
 - **The version on the lending airlock's line is stated by the borrowing pod.** The secret proves the airlock, not the
   version. Nothing proves the version.
 - **Openings are unchanged,** and each team opens its own line alone. The lending team may ask to read the arguments of

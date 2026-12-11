@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.airlock.AuditUnavailableException;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.audit.Borrower;
+import com.reportix.aisolate.airlock.domain.connector.ConnectorEntry;
 import com.reportix.aisolate.airlock.domain.door.DoorCaller;
 import com.reportix.aisolate.airlock.domain.door.DoorCalls;
 import com.reportix.aisolate.airlock.domain.door.DoorErrors;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -65,6 +67,13 @@ import org.springframework.web.bind.annotation.RestController;
  * else that fails once the body is read is a bug: a 500 problem document, the failure logged by its
  * type alone.
  *
+ * <p>A connector lends too, its tool server's read-only tools: steps 1 to 6 are the same, the
+ * handshake answered from a door with no tool, asking nobody; its list and its calls go to {@link
+ * ConnectorEntry}, which runs the connector's checks in its own order (for a call, arguments its
+ * line could not hold, refused as step 3 refuses a body, then the buffer and the person's key, the
+ * person, the exchange, the tool server's list, the tool, the limit, the call), and whose answers
+ * this controller writes as it writes its own.
+ *
  * <p>The lending airlock's {@code callers} and {@code toolCallers} are never read: the borrowing
  * airlock stands where they would. The secret never reaches a log line, a span, an exception or the
  * request's attributes: the gate keeps the entry it proves, never the value.
@@ -85,6 +94,9 @@ public class LendingController {
   private final DoorCalls calls;
   private final DoorLimit limit;
   private final ExchangeTracing tracing;
+
+  /** A connector's entry: present on a connector's pod alone. */
+  private final ObjectProvider<ConnectorEntry> connectors;
 
   @PostMapping(value = LendingGate.PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<?> lending(
@@ -123,7 +135,7 @@ public class LendingController {
             try {
               return answer(lending, entry, borrower, jwt, read.request(), began);
             } catch (AuditUnavailableException unavailable) {
-              // Step 8's 503: no lent call without its record
+              // Step 8's 503, or a connector's call's: no lent call without its record
               throw unavailable;
             } catch (RuntimeException broken) {
               // An entry that broke its contract: a bug. Logged here by its class alone, as at the
@@ -142,7 +154,7 @@ public class LendingController {
     }
   }
 
-  /** Steps 4 to 12. */
+  /** Steps 4 to 12; a connector's list and call, its entry's. */
   private ResponseEntity<?> answer(
       AirlockDefinition lender,
       Lent.Entry entry,
@@ -157,6 +169,18 @@ public class LendingController {
       return DoorHttp.jsonRpc(
           HttpStatus.OK, request.id(), DoorErrors.methodNotFound(request.method()));
     }
+    if (lender.connector() != null && !DoorRequest.INITIALIZE.equals(request.method())) {
+      ConnectorEntry connector = connectors.getIfAvailable();
+      if (connector == null) {
+        // The start refuses a connector's pod without its tool server, which makes the entry
+        throw new IllegalStateException("a connector's pod without its entry");
+      }
+      return written(
+          request,
+          DoorHttp.TOOLS_LIST.equals(request.method())
+              ? connector.list(lender, entry, borrower, jwt, request)
+              : connector.call(lender, entry, borrower, jwt, request, began));
+    }
     Principal user = Principal.of(jwt.getClaims(), identity.rolesClaim());
     return switch (request.method()) {
       case DoorRequest.INITIALIZE ->
@@ -164,6 +188,18 @@ public class LendingController {
               doors.lent(lender, List.of()).answer(lister(lender, user, borrower, began), request));
       case DoorHttp.TOOLS_LIST -> list(lender, entry, borrower, jwt, user, request, began);
       default -> call(lender, entry, borrower, jwt, user, request, began);
+    };
+  }
+
+  /** A connector's answer, as this controller writes its own. */
+  private static ResponseEntity<?> written(DoorRequest request, ConnectorEntry.Answer answer) {
+    return switch (answer) {
+      case ConnectorEntry.Answer.Json json -> DoorHttp.answered(json.body());
+      case ConnectorEntry.Answer.Error error ->
+          DoorHttp.jsonRpc(HttpStatus.OK, request.id(), error.error());
+      // As step 3 refuses a body it cannot read: no id, no line
+      case ConnectorEntry.Answer.Malformed malformed ->
+          DoorHttp.jsonRpc(HttpStatus.BAD_REQUEST, null, malformed.error());
     };
   }
 

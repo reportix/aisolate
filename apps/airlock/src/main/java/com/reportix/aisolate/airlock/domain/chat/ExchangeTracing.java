@@ -21,14 +21,17 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * The spans of one exchange, in plain words, so a trace reads the way the exchange ran: {@code
  * exchange <space>/<airlock>}, then {@code admission}, {@code borrowed tools} when the version
  * borrows, one span per handler, Spring AI's model and tool-call spans, {@code tool <name>} (a
- * borrowed one's tagged {@code aisolate.lender}) and one span per verifier. Each carries the
- * version as {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
- * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
- * instead, which admission and the model calls inside it treat as an exchange's root. A request
- * through the door to a version's tools has the exchange's root, named {@code door
- * <space>/<airlock>}, with {@code admission} under it; one through the lending entry, {@code
- * lending <space>/<airlock>}, tagged {@code aisolate.borrower} as well. No span holds a prompt, an
- * answer, a row or the user: the audit line, which names the trace, says who asked.
+ * borrowed one's tagged {@code aisolate.lender}) and one span per verifier. Each of these carries
+ * the version as {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and
+ * {@code aisolate.revision}; a connector's {@code token exchange} and {@code tool server list}
+ * carry none of them, their outcome and counts alone: the request's root above them names the
+ * version. A request to a gateway is rooted in {@code gateway <space>/<airlock>} instead, which
+ * admission and the model calls inside it treat as an exchange's root. A request through the door
+ * to a version's tools has the exchange's root, named {@code door <space>/<airlock>}, with {@code
+ * admission} under it; one through the lending entry, {@code lending <space>/<airlock>}, tagged
+ * {@code aisolate.borrower} as well; at a connector's, {@code token exchange}, {@code tool server
+ * list} and a call's {@code tool <name>} under it. No span holds a prompt, an answer, a row, a
+ * token or the user: the audit line, which names the trace, says who asked.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high
@@ -63,6 +66,13 @@ public final class ExchangeTracing {
   static final String TOOL = "aisolate.tool";
   static final String ROWS = "aisolate.rows";
   static final String FIGURES = "aisolate.figures.";
+
+  static final String CONNECTOR_EXCHANGE = "aisolate.trace.connector.exchange";
+  static final String CONNECTOR_LIST = "aisolate.trace.connector.list";
+  static final String TOOL_SERVER = "aisolate.tool_server";
+  static final String TOOLS_LISTED = "aisolate.tools.listed";
+  static final String TOOLS_OFFERED = "aisolate.tools.offered";
+  static final String PAGES = "aisolate.pages";
 
   static final String PRE_LLM = "pre_llm";
   static final String POST_LLM = "post_llm";
@@ -269,6 +279,56 @@ public final class ExchangeTracing {
   /** How many rows a tool call returned, on its span: a count, never a row. */
   public static void rows(Observation span, int rows) {
     tag(span, ROWS, rows);
+  }
+
+  /**
+   * The {@code token exchange} span around a connector's exchange of the person's token, or its
+   * finding one kept: under the request's {@code lending <space>/<airlock>}, beside the list and
+   * the call. It holds the outcome alone ({@link #outcome}), never a token or the secret.
+   */
+  public <T> T tokenExchange(Function<Observation, T> body) {
+    Observation span =
+        Observation.createNotStarted(CONNECTOR_EXCHANGE, registry).contextualName("token exchange");
+    return span.observe(() -> body.apply(span));
+  }
+
+  /**
+   * The {@code tool server list} span around a connector's asking its tool server for the tools, as
+   * the person: its outcome ({@link #outcome}) and its counts ({@link #tools}), never a tool's
+   * description or schema, which are the server's text.
+   */
+  public <T> T serverList(Function<Observation, T> body) {
+    Observation span =
+        Observation.createNotStarted(CONNECTOR_LIST, registry).contextualName("tool server list");
+    return span.observe(() -> body.apply(span));
+  }
+
+  /**
+   * How a connector's step ended, on its span: {@code kept} or {@code exchanged} for the exchange,
+   * {@code listed} for the list, {@code answered} for the call, else the word its line records.
+   */
+  public static void outcome(Observation span, String word) {
+    tag(span, OUTCOME, word);
+  }
+
+  /** How many passages a connector's call returned, on its span: a count, never a passage. */
+  public static void passages(Observation span, int passages) {
+    tag(span, PASSAGES, passages);
+  }
+
+  /**
+   * What a connector's list came to, on its span: the tools its server listed, those offered of
+   * them, and the pages read.
+   */
+  public static void tools(Observation span, int listed, int offered, int pages) {
+    tag(span, TOOLS_LISTED, listed);
+    tag(span, TOOLS_OFFERED, offered);
+    tag(span, PAGES, pages);
+  }
+
+  /** The tool server a connector's call went to, by its id, on the call's span. */
+  public static void toolServer(Observation span, String id) {
+    tag(span, TOOL_SERVER, id);
   }
 
   /**
