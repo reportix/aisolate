@@ -50,19 +50,21 @@ import tools.jackson.databind.json.JsonMapper;
  * stated version) and answers the handshake itself; this entry does the rest, in this order, each
  * refusal ending the request where it occurs.
  *
- * <p>A call: first, arguments nested deeper than its line could hold, refused as the lending
- * entry's reading refuses a body (400, {@code -32602}, nothing asked and no line), so no call is
- * ever made or refused without its record; 3, the audit buffer and the person's key (503, nothing
- * sent to anyone); 4, the person, by role, and never a machine client (the connector's empty
- * result, the same bytes as a server's answer with nothing left, after a {@code refusal} line,
- * reason {@code role} or {@code client}); 5, the exchange of the person's token, or the grant kept
- * from an earlier one; 6, the server's list, asked as the person at each request and never kept, so
- * a tool that loses its mark stops at the next; 7, the tool, which must be offered ({@code -32602},
- * one sentence for every cause, and a {@code refusal} line, reason {@code tool}); 8, the person's
- * limit, counted with their calls through every borrower and the door ({@code -32000}, a {@code
- * refusal} line, reason {@code limit}); 9, the call and the conversion. A failure at 5, 6 or 9 is a
- * failed call: one of the entry's fixed sentences and a {@code tool_call} line with its word. Every
- * line is written once the call is over, sealed with the key step 3 took.
+ * <p>A call: first, a call whose line could not be written, refused as the lending entry's reading
+ * refuses a body (400, {@code -32602}, nothing asked and no line), so no call is ever made or
+ * refused without its record (arguments nested deeper than the line holds never reach here: the
+ * reading refuses them, {@link DoorRequest#MAX_ARGUMENTS_DEPTH}); 3, the audit buffer and the
+ * person's key (503, nothing sent to anyone); 4, the person, by role, and never a machine client
+ * (the connector's empty result, the same bytes as a server's answer with nothing left, after a
+ * {@code refusal} line, reason {@code role} or {@code client}); 5, the exchange of the person's
+ * token, or the grant kept from an earlier one; 6, the server's list, asked as the person at each
+ * request and never kept, so a tool that loses its mark stops at the next; 7, the tool, which must
+ * be offered ({@code -32602}, one sentence for every cause, and a {@code refusal} line, reason
+ * {@code tool}); 8, the person's limit, counted with their calls through every borrower and the
+ * door ({@code -32000}, a {@code refusal} line, reason {@code limit}); 9, the call and the
+ * conversion. A failure at 5, 6 or 9 is a failed call: one of the entry's fixed sentences and a
+ * {@code tool_call} line with its word. Every line is written once the call is over, sealed with
+ * the key step 3 took.
  *
  * <p>A list: 4, then 5 and 6, and the tools offered. No buffer and no key, since a list leaves no
  * line; a person not admitted is listed no tools and nobody is asked. A failure at 5 or 6 is {@code
@@ -199,9 +201,10 @@ public final class ConnectorEntry {
     Principal user = Principal.of(jwt.getClaims(), identity.rolesClaim());
     String tool = request.tool();
     Map<String, Object> arguments = request.arguments();
-    // First: a call whose line could not be written, its arguments nested deeper than the line
-    // holds, is never sent, nor refused with a line that could not be written either. It is
-    // refused as the reading refuses arguments that are no object, before anything is asked
+    // First: a call whose line could not be written is never sent, nor refused with a line that
+    // could not be written either. The reading already refuses arguments nested deeper than the
+    // line holds; this keeps the promise whatever else could break the line, refused as the
+    // reading refuses arguments that are no object, before anything is asked
     if (!auditLog.holds(
         line(
             new Caller(connector, null, user, borrower, began),

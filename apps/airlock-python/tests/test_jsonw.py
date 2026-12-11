@@ -177,3 +177,30 @@ def test_given_a_text_when_dumped_as_utf8_then_as_jackson_writes_it_to_bytes(tex
     # Assert: UTF-8 holds it whole
     assert dumped == '{"answer":' + written + "}"
     assert dumped.encode("utf-8").decode("utf-8") == dumped
+
+
+@pytest.mark.parametrize(("value", "levels"), [
+    pytest.param(1, 0, id="a scalar"), pytest.param({}, 1, id="an empty object"),
+    pytest.param([], 1, id="an empty list"), pytest.param({"a": 1}, 1, id="an object"),
+    pytest.param({"a": [{"a": 1}]}, 3, id="a list counted as an object is"),
+    pytest.param({"a": 1, "b": {"c": [1, [2]]}, "d": {}}, 4, id="the deepest of several branches"),
+])
+def test_given_a_value_when_its_depth_is_measured_then_its_levels_as_jackson_counts_them(value, levels) -> None:
+    # Act
+    measured = jsonw.depth(value)
+
+    # Assert
+    assert measured == levels
+
+
+def test_given_a_value_deeper_than_the_interpreter_recurses_when_its_depth_is_measured_then_measured() -> None:
+    # Arrange: deeper than the interpreter's recursion limit, which a recursive walk would exhaust
+    value: object = 1
+    for _ in range(5_000):
+        value = [value]
+
+    # Act
+    measured = jsonw.depth(value)
+
+    # Assert
+    assert measured == 5_000

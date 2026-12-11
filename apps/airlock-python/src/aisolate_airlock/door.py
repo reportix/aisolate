@@ -61,6 +61,12 @@ UNREADABLE = "the tool server's answer could not be read"
 PARSE_ERROR = (-32700, "Parse error")
 INVALID_REQUEST = (-32600, "Invalid Request")
 INVALID_PARAMS = (-32602, "Invalid params")
+MAX_ARGUMENTS_DEPTH = jsonw.MAX_DEPTH - 3
+"""How deep a call's arguments may nest, the arguments themselves the first level (``DoorRequest.MAX_ARGUMENTS_DEPTH``):
+as deep as the call's line holds them. Jackson writes 500 levels at most, as many as it reads, and the line puts three
+above them (the line, its ``tools`` and the call's entry), one more than the request does, so the Java pod could not
+write the line of arguments one level deeper. This pod's writer has no such limit, yet refuses them as that one does:
+when the request is read, so that the two runtimes relay and record the same calls."""
 
 # MCP's tool names, matched against the whole name: an explicit ASCII class, never \w, which takes any letter
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
@@ -103,7 +109,8 @@ class DoorRequest:
         """``Malformed`` 400 with ``-32700`` for bytes that are no UTF-8 (read strictly: a refused call's sealed
         arguments are those sent) or no JSON, as Jackson reads it; ``-32600`` for no one request object (a batch, no
         ``"jsonrpc": "2.0"``, no string ``method``, an id that is no string nor integer within a long); ``-32602`` for a
-        ``tools/call`` without a string ``name`` in MCP's grammar or with ``arguments`` that are no object."""
+        ``tools/call`` without a string ``name`` in MCP's grammar, with ``arguments`` that are no object, or with
+        ``arguments`` nested deeper than :data:`MAX_ARGUMENTS_DEPTH`."""
         try:
             message = jsonw.read_text(body.decode("utf-8"))
         except ValueError:  # UnicodeDecodeError among them
@@ -119,6 +126,10 @@ class DoorRequest:
             return DoorRequest(id_, method, None, None, notification, offered if isinstance(offered, str) else None)
         if (not isinstance(params, dict) or not isinstance(params.get("name"), str) or not is_tool_name(params["name"])
                 or ("arguments" in params and not isinstance(params["arguments"], dict))):
+            raise Malformed(400, INVALID_PARAMS)
+        # Arguments the line could not hold would be relayed with no record of them: refused here, as arguments that
+        # are no object are, so nothing after the reading sees the call
+        if jsonw.depth(params.get("arguments", {})) > MAX_ARGUMENTS_DEPTH:
             raise Malformed(400, INVALID_PARAMS)
         return DoorRequest(id_, method, params["name"], params.get("arguments", {}), notification)
 

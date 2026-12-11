@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
@@ -452,6 +454,36 @@ class DoorIntegrationTest {
         .allSatisfy(text -> assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE));
     assertThat(((FakeToolClient) toolServer).relays()).hasSize(relaysBefore);
     assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenArgumentsDeeperThanACallsLineHolds_whenAToolCallerCalls_then400AndNothingRelayed(
+      CapturedOutput log) {
+    // Arrange: 498 objects, one level more than the line holds below its root; eric through agents
+    // is admitted, so only the reading stands between the call and its relay
+    int relaysBefore = ((FakeToolClient) toolServer).relays().size();
+    String call =
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+            + "{\"name\":\"read_records\",\"arguments\":"
+            + "{\"a\":".repeat(498)
+            + "1"
+            + "}".repeat(498)
+            + "}}";
+
+    // Act
+    HttpResponse<String> response = post(agents("eric"), call);
+
+    // Assert: refused as a body that is no call, no id; on this pod, which writes its lines in
+    // clear, nothing went out without its line: nothing relayed, counted, written or dropped
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(response.body())
+        .isEqualTo(
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,"
+                + "\"message\":\"Invalid params\"}}");
+    assertThat(((FakeToolClient) toolServer).relays()).hasSize(relaysBefore);
+    verify(limit, never()).tryAcquire(anyString());
+    assertThat(audit.lines()).isEmpty();
+    assertThat(log.getAll()).doesNotContain("audit line for", "{\"a\":{\"a\":");
   }
 
   @Test

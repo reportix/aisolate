@@ -23,7 +23,8 @@ public final class DoorErrors {
 
   /**
    * A {@code tools/call} whose {@code params} is no object with a string {@code name} within MCP's
-   * tool-name grammar and an absent or object {@code arguments}.
+   * tool-name grammar and an absent or object {@code arguments}, or whose arguments nest deeper
+   * than its line holds them ({@link DoorRequest#MAX_ARGUMENTS_DEPTH}).
    */
   public static final JSONRPCError INVALID_PARAMS = new JSONRPCError(-32602, "Invalid params");
 

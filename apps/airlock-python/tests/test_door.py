@@ -261,6 +261,71 @@ async def test_given_a_body_within_the_readers_limits_when_a_refused_person_post
     assert len(lines(out)) == 1
 
 
+def _nested(objects: int, innermost: str = "1") -> str:
+    """That many objects, ``{"a":{"a":…}}``, around ``innermost``."""
+    return '{"a":' * objects + innermost + "}" * objects
+
+
+def _levels(value) -> int:
+    """Levels of objects and lists along the first value of each, the outermost counted, as Jackson counts them."""
+    levels = 0
+    while isinstance(value, (dict, list)):
+        levels += 1
+        value = next(iter(value.values() if isinstance(value, dict) else value), None)
+    return levels
+
+
+@pytest.mark.parametrize(("arguments", "levels"), [
+    pytest.param(_nested(497), 497, id="497 objects"),
+    pytest.param(_nested(496, "[1]"), 497, id="496 objects around a list"),
+    pytest.param(_nested(248, "[" + _nested(248) + "]"), 497, id="248 objects around a list around 248 objects"),
+    pytest.param(_nested(1), 1, id="1 object"),
+    pytest.param('{"a":[{"a":1}]}', 3, id="an object holding a list of objects"),
+])
+def test_given_arguments_at_most_as_deep_as_the_line_holds_when_read_then_the_call_is_read(arguments, levels):
+    # Act
+    request = door.DoorRequest.parse(_call("read_records", arguments).encode("utf-8"))
+
+    # Assert: read whole, the deepest value where it was sent
+    assert request.tool == "read_records"
+    assert _levels(request.arguments) == levels
+
+
+@pytest.mark.parametrize("arguments", [
+    pytest.param(_nested(498), id="498 objects"),
+    pytest.param(_nested(497, "[1]"), id="497 objects around a list"),
+    pytest.param(_nested(248, "[" + _nested(249) + "]"), id="248 objects around a list around 249 objects"),
+])
+def test_given_arguments_one_level_deeper_than_the_line_holds_when_read_then_malformed_400_invalid_params(arguments):
+    # Act
+    with pytest.raises(door.Malformed) as refused:
+        door.DoorRequest.parse(_call("read_records", arguments).encode("utf-8"))
+
+    # Assert: refused as a body that is no call is, so nothing after the reading runs; the refusal's message is the
+    # error's, never the arguments
+    assert (refused.value.status, refused.value.error) == (400, door.INVALID_PARAMS)
+    assert str(refused.value) == "Invalid params"
+
+
+async def test_given_arguments_deeper_than_the_line_holds_when_a_tool_caller_calls_then_400_and_nothing_relayed():
+    # Arrange: eric through agents, whom admission takes, so only the reading stands between the call and its relay;
+    # one call a minute, so the call after it shows the refused one took nothing of the limit
+    tools = Tools(EVIDENCE)
+    async with door_pod(tools, verifier=People(), limit=door.DoorLimit(1, 1)) as (client, out):
+
+        # Act
+        refused = await _post(client, _call("read_my_records", _nested(498)), AGENTS)
+        after_it = (out.getvalue(), tools.listings, list(tools.relays))
+        taken = await _post(client, CALL, AGENTS)
+
+    # Assert: the door's own error, no line, nothing listed or relayed; the next call taken
+    assert (refused.status_code, refused.text) == (400, INVALID_PARAMS)
+    assert after_it == ("", 0, [])
+    assert taken.status_code == 200
+    assert [line["event"] for line in lines(out)] == ["tool_call"]
+    assert [relay[0] for relay in tools.relays] == ["read_my_records"]
+
+
 async def test_given_a_body_of_exactly_the_bound_when_a_tool_caller_posts_it_then_answered():
     # Arrange: the bound itself is allowed; only a byte more is refused
     body = _padded(LIST, BOUND)
