@@ -324,6 +324,6 @@ class DoorConformanceTest {
     if (cases == null) {
       throw new IllegalStateException("the build passes aisolate.conformance.dir");
     }
-    return JSON.readTree(Path.of(cases, "door", "door.json").toFile());
+    return ConformanceAsserts.CASE_FILES.readTree(Path.of(cases, "door", "door.json").toFile());
   }
 }

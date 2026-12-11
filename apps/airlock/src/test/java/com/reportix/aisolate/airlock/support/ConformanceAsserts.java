@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -22,6 +24,20 @@ public final class ConformanceAsserts {
   /** Decimals exact, so a number compares by its value and the file's text keeps it. */
   public static final JsonMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+  /**
+   * The case files, read as {@link #JSON} reads but deeper than Jackson's 500 levels: a case's
+   * values sit below the file's own levels (its cases, a request, its {@code expect}, a line's
+   * {@code tools}), so a value as deep as a pod reads or writes one is deeper in the file.
+   */
+  public static final JsonMapper CASE_FILES =
+      JsonMapper.builder(
+              JsonFactory.builder()
+                  .streamReadConstraints(
+                      StreamReadConstraints.builder().maxNestingDepth(1_000).build())
+                  .build())
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .build();
 
   /** A line's fields that differ on every run: the runners do not compare them. */
   public static final List<String> VARYING = List.of("ts", "trace_id", "duration_ms");
