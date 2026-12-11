@@ -205,6 +205,28 @@ role the three airlocks admit, such as `eric@example.com` with the role `employe
 `all-staff`; the borrower's data source `finance` is the template database's `finance` schema, opened as
 `aisolate_finance`. No token, and no lending's secret, is on a command line or in its output.
 
+`scripts/e2e-connector.py` (`uv run scripts/e2e-connector.py`) drives a connector ([A connector
+pod](docs/configuration.md#a-connector-pod)) on an install without a backend, such as the one the chart's
+`tests/e2e/run.sh --keep` leaves on a kind cluster: in a space of its own it writes an airlock with one tool server,
+whose host the install maps, lending its connector version's tool to the airlock of `--borrower`, and that connector
+version. Without the Secret its tool server names, the version is `Invalid` in the sentence of [What the controller
+checks](docs/release.md#what-the-controller-checks); once the Secret is written, the controller sees it within its 30
+seconds and the version is `Ready`. Its Service names the lending port alone, no Ingress routes to it and it has no MCP
+server; its env holds the connector's variables, the client's secret by `secretKeyRef` alone, and no model, data
+source, MCP server or conversations, and no other workload names that Secret; its NetworkPolicy admits the borrowing
+airlock's pods on 8082 and the scrapers on 9464, nothing else. The borrower's `borrowed.json` names it with `kind:
+connector` and its address, and from a short-lived probe pod that carries the borrower's labels its lending port answers
+404 to a changed secret, to none and to the right one, since a connector lends nothing yet. A tool server at an
+unmapped host, or a `connector.toolServer` its airlock does not define, holds the version back as `Invalid` in the
+release's or the loader's sentence and takes its Deployment and Service down within a minute; each restored, it is
+`Ready` again. Unless `--keep`, the run then deletes what it wrote and waits until the borrower's `borrowed.json` drops
+the entry. It needs `kubectl` on the namespace, `exec` included, and this repository's resource definitions, which the
+run checks first (`kubectl apply --server-side --force-conflicts -f crds/`); an install with a backend does not check
+the Secret, so the run's third step fails there, and CI does not run it. Its header names its options, the borrower it
+expects and what it deletes before its first step. The client's secret reaches the cluster on `kubectl create`'s
+standard input and the lending's secret the probe pod on `kubectl exec`'s, never a command line, and neither is
+printed. Lint it with `uvx ruff@0.17.6 check scripts/e2e-connector.py`.
+
 The gateway has two opt-in proofs of its own, neither run in CI:
 
 - `GatewayLiveTest` runs an in-process gateway pod against real models, with OpenAI's Java client and the sealed lines
