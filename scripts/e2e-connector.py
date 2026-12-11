@@ -22,7 +22,8 @@
 #       _CLIENT_SECRET by secretKeyRef to the Secret's clientSecret, no _CLIENT_ID (the tool server writes none), the
 #       lending directory and the call limit, and no AISOLATE_LLM*, AISOLATE_DATASOURCE_*, AISOLATE_TOOL_SERVER_URL or
 #       AISOLATE_CONVERSATIONS_URL; no other pod or Deployment names the Secret; its NetworkPolicy admits the borrowing
-#       airlock's pods on 8082 and the scrapers on 9464, nothing else, and reaches no lending port and no MCP server.
+#       airlock's pods on 8082 and the scrapers on 9464, nothing else, and none of its egress rules names port 8082 or
+#       8081. Nothing is lent to the connector's airlock in this run, and an egress rule without ports is not looked at.
 #    6. The borrower's borrowed.json, read from its lending Secret <space>-<airlock>-<version>-lending, names
 #       archive-e2e with kind connector, version v1 and the connector's address.
 #    7. From a probe pod that carries the borrower's airlock-pod labels, POST /lending/mcp to that address is 404, the
@@ -39,9 +40,8 @@
 #
 # The borrower. By default the airlock run.sh applies, hr-space/hr-contracts, with its chat version v1 without code (the
 # AirlockVersion hr-contracts-v1, naming the stub model and a prompt): a Ready chat version of another airlock than the
-# run's, which the connector lends to and whose lending Secret the controller writes. run.sh, as of this writing, puts
-# the model and the prompt on its Airlock, which these resource definitions refuse: apply that Airlock without them and
-# the version beside it before the run. Requests to the lending port come from where a borrower's would: a short-lived
+# run's, which the connector lends to and whose lending Secret the controller writes (The cluster says how to apply
+# it while run.sh writes no version). Requests to the lending port come from where a borrower's would: a short-lived
 # probe pod (the chart's helm test image, curlimages/curl, pinned by digest; non-root, seccomp RuntimeDefault, no
 # privilege escalation, every capability dropped, as the namespace's restricted Pod Security asks) that carries the
 # borrower's labels aisolate.dev/role: airlock, aisolate.dev/space, aisolate.dev/airlock and aisolate.dev/version, so
@@ -59,7 +59,22 @@
 # carrying its label e2e.aisolate.dev/run: connector, and says so; an object of its names without that label is not its
 # own, and the run refuses to start.
 #
-#   (in the chart's repository) tests/e2e/run.sh --keep
+# The cluster. As of this writing, tests/e2e/run.sh --keep fails in three places on a machine with Helm 4 and no pull
+# credentials for the internal registry; the recorded run got past each so:
+#  - Helm 4 installs the chart's crds/ by server-side apply, which conflicts with run.sh's own kubectl apply of them
+#    (prepare_namespace): run a copy of run.sh whose helm upgrade --install also has --skip-crds.
+#  - The kind node cannot pull the chart's Keycloak image, pinned in the internal registry, without credentials: build
+#    docker/keycloak from this checkout (docker build -t aisolate/keycloak:e2e docker/keycloak), load it into the kind
+#    node as run.sh loads the controller's and the airlock's images (docker save, kind load image-archive), and give
+#    the copy's helm upgrade --install --set platform.keycloak.image.registry= --set
+#    platform.keycloak.image.repository=aisolate/keycloak --set platform.keycloak.image.tag=e2e --set
+#    platform.keycloak.image.digest=.
+#  - run.sh's deploy_airlock writes the Airlock hr-contracts with an llm and a prompt, which these resource definitions
+#    refuse, and writes no AirlockVersion: apply that Airlock by hand without them, and beside it the AirlockVersion
+#    hr-contracts-v1 (airlock: hr-contracts, version: v1, llm: stub, run.sh's prompt), then wait, as deploy_airlock
+#    does, for the discovery Deployment, the version Ready and its pod ready.
+#
+#   (in the chart's repository) tests/e2e/run.sh --keep, or its copy, with the three above
 #   kind get kubeconfig --name aisolate-e2e > /tmp/aisolate-e2e.kubeconfig
 #   KUBECONFIG=/tmp/aisolate-e2e.kubeconfig kubectl apply --server-side --force-conflicts -f crds/
 #   KUBECONFIG=/tmp/aisolate-e2e.kubeconfig uv run scripts/e2e-connector.py
@@ -214,7 +229,7 @@ class Run:
             return status if status.get("phase") == wanted and found else None
         return check
 
-    async def gone(self) -> list[str]:
+    async def still_present(self) -> list[str]:
         """The connector's Deployment and Service still there."""
         return [f"{kind} {self.objects}" for kind in ("deployment", "service")
                 if await self.exists(kind, self.objects) is not None]
@@ -222,7 +237,7 @@ class Run:
     async def torn_down(self, started: float) -> float:
         """Waits until the connector's Deployment and Service are gone, within GONE seconds of ``started``."""
         async def check():
-            check.seen = await self.gone()
+            check.seen = await self.still_present()
             return True if not check.seen else None
         await self.until("its Deployment and Service gone", check, max(1.0, GONE - (time.monotonic() - started)))
         return time.monotonic() - started
@@ -339,7 +354,7 @@ class Run:
                     f"{self.secret_name} with a clientSecret in the namespace")
         status, took = await self.until("the version Invalid for its absent Secret", self.phase("Invalid", sentence),
                                         120)
-        running = await self.gone()
+        running = await self.still_present()
         if running:
             raise Failed(f"the version is Invalid and still has {running}")
         return f"Invalid after {took:.0f}s: {status.get('problems')}; no Deployment, no Service"
@@ -444,7 +459,7 @@ class Run:
         return (f"Service {name} lending:8082 alone, no Ingress, no {c.mcp_server}; env: the connector's five, the "
                 "secret by secretKeyRef, no client id, no model, data source, MCP server or conversations; no other "
                 f"workload names {self.secret_name}; policy ingress {b.airlock} on 8082 and scrapers on 9464 alone, "
-                f"no egress to 8082 or 8081 ({len(spec.get('egress') or [])} egress rules)")
+                f"no egress rule naming port 8082 or 8081 ({len(spec.get('egress') or [])} egress rules)")
 
     async def borrowed_entry(self) -> str:
         c = self.connector
@@ -571,7 +586,7 @@ class Run:
         removed = await self.remove(wait=True)
 
         async def check():
-            check.seen = {"entry": bool(self.entry(await self.borrowed())), "still": await self.gone()}
+            check.seen = {"entry": bool(self.entry(await self.borrowed())), "still": await self.still_present()}
             return True if check.seen == {"entry": False, "still": []} else None
         _, took = await self.until(f"borrowed.json of {self.borrower.path} without {AIRLOCK}, the connector's "
                                    "objects gone", check, 120)
