@@ -1982,32 +1982,40 @@ A connector's result as the asking pod reads it, from a lender whose `borrowed.j
 (Java `OutsideRows.read`, Python `evidence.outside_rows`): in the one form a connector writes rows (`ConnectorResults`,
 design section 5.6), or not at all. A case: `id`, `text`, the result text as the lending entry answers it, and
 `expect`: `{"readable": false}`, or `{"readable": true}` with, when given, `more`, the result's `truncated`, and
-`row_count`, the rows read (the evidence's `row_count` and its number of rows alike). The runner reads the text and
-compares.
+`row_count`, the rows read (the evidence's `row_count` and its number of rows alike). The runner reads the text,
+compares, and checks that no row read holds a member `self`.
 
 The form, member by member:
 
 - The text is one JSON object (not the array alone, `an-array`; not the text `null`; not a text that is no JSON,
-  `not-json`), nested no deeper than the readers' 500 levels: `nested-too-deep` nests a member `note` 600 arrays deep,
-  which Jackson's default limit refuses in Java and the Python reader's own limit refuses past 500 levels.
+  `not-json`, `NaN` in a row among them, `nan-in-a-row`), nested no deeper than the readers' 500 levels:
+  `nested-too-deep` nests a member `note` 600 arrays deep, which Jackson's default limit refuses in Java and the Python
+  reader's own limit refuses past 500 levels. A number of more than 1,000 digits is refused too, by Jackson's own limit
+  and the Python reader's (`a-number-of-1001-digits-in-a-row`).
 - `entity` and `data_source`: strings.
 - `columns`: an array of strings.
 - `rows`: an array of objects, none with a member named `self`, whatever its value (`true`, `false`, `null`): `self`
   marks the asking person's own row, which no outside server may claim. Only `self`, in its case, is AIsolate's: a
-  member `Self` is a member like any other (`a-row-with-a-member-Self`).
-- `row_count`: an integer equal to the number of rows; `3` beside two rows, `"2"` and `2.0` are refused.
+  member `Self` is a member like any other (`a-row-with-a-member-Self`). A row's values are not judged: a nested
+  object is taken, and a `self` inside it is no row's member (`a-nested-value-holding-self`).
+- `row_count`: an integer equal to the number of rows; `3` beside two rows, `"2"`, `2.0`, `true` beside one row and
+  `false` beside none are refused (`row-count-true-with-one-row`, `row-count-false-on-the-empty-result`: in Python
+  `True == 1` and `False == 0`, so a check of the value alone would take them).
 - `truncated`: `true` or `false`, read as `more`; absent, `"true"` and `1` are refused.
 - `labels`, `rule_version`, `rules`, `sql_hash`, `obligations_hash` and `passages`: each absent or `null`
   (`marks-absent`, `marks-null`); any other value, `{}`, `[]` and `""` among them, refuses the whole result.
 
 Other members are ignored, as a newer result's are (`members-it-does-not-know`): an `outside`, a `kind` or a `note` in
-the result is never read as a kind or a mark, since the lender's kind comes from `borrowed.json` alone. Anything else
+the result is never read as a kind or a mark, since the lender's kind comes from `borrowed.json` alone. A member given
+twice counts by its last value, as both readers take it: `rows` twice reads when the last copy is in the form
+(`rows-twice-self-in-the-first`) and not when it holds `self` (`rows-twice-self-in-the-last`). Anything else
 is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for two passages,
 unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's message quotes
 the text, and the text holds rows.
 
 The base text, the case `a-connectors-rows`, is `ConnectorResults`' own text for two records of `search_minutes` from
-the tool server `archive`, `78000.00` as written; every other case is the base with the one change its id names.
+the tool server `archive`, `78000.00` as written; every other case is the base, or for
+`row-count-false-on-the-empty-result` the empty result, with the change its id names.
 `OutsideRowsTest` holds that the base, `a-connectors-empty-result` (`ConnectorResults.empty`) and `passages` are the
 connector's own texts byte for byte, so the cases test what a connector sends.
 
