@@ -21,16 +21,17 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * The spans of one exchange, in plain words, so a trace reads the way the exchange ran: {@code
  * exchange <space>/<airlock>}, then {@code admission}, {@code borrowed tools} when the version
  * borrows, one span per handler, Spring AI's model and tool-call spans, {@code tool <name>} (a
- * borrowed one's tagged {@code aisolate.lender}) and one span per verifier. Each carries the
- * version as {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
- * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
- * instead, which admission and the model calls inside it treat as an exchange's root. A request
- * through the door to a version's tools has the exchange's root, named {@code door
- * <space>/<airlock>}, with {@code admission} under it; one through the lending entry, {@code
- * lending <space>/<airlock>}, tagged {@code aisolate.borrower} as well; at a connector's, {@code
- * token exchange}, {@code tool server list} and a call's {@code tool <name>} under it. No span
- * holds a prompt, an answer, a row, a token or the user: the audit line, which names the trace,
- * says who asked.
+ * borrowed one's tagged {@code aisolate.lender}) and one span per verifier. Each of these carries
+ * the version as {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and
+ * {@code aisolate.revision}; a connector's {@code token exchange} and {@code tool server list}
+ * carry none of them, their outcome and counts alone: the request's root above them names the
+ * version. A request to a gateway is rooted in {@code gateway <space>/<airlock>} instead, which
+ * admission and the model calls inside it treat as an exchange's root. A request through the door
+ * to a version's tools has the exchange's root, named {@code door <space>/<airlock>}, with {@code
+ * admission} under it; one through the lending entry, {@code lending <space>/<airlock>}, tagged
+ * {@code aisolate.borrower} as well; at a connector's, {@code token exchange}, {@code tool server
+ * list} and a call's {@code tool <name>} under it. No span holds a prompt, an answer, a row, a
+ * token or the user: the audit line, which names the trace, says who asked.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high

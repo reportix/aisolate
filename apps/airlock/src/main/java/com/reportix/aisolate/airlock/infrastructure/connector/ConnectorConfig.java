@@ -32,9 +32,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * A connector's pod's lending entry, and the start's check (Decision 21). The check runs in every
  * pod, before anything of a connector is made: a pod whose one served version is a connector
- * refuses to start without its tool server's variables, and any other pod refuses one given a tool
- * server's secret, which no other pod holds (design section 5.1). Each problem names its variable
- * and never a value, the secret least of all.
+ * refuses to start without its tool server's variables, and any other pod refuses one given any of
+ * them, a tool server's secret above all, which no other pod holds (design section 5.1), so that no
+ * chat or gateway pod makes a connector's entry. Each problem names its variable and never a value,
+ * the secret least of all.
  *
  * <p>With {@code aisolate.connector.tool-server} set, it makes the entry and what it asks through:
  * one HTTP client for the identity provider and the tool server (Decision 8); the token endpoint
@@ -117,11 +118,18 @@ public class ConnectorConfig {
       List<AirlockDefinition> served, ConnectorProperties properties, List<String> audiences) {
     List<String> problems = new ArrayList<>();
     if (served.size() != 1 || served.getFirst().connector() == null) {
+      // The tool server's id alone would build a connector's entry in a chat or gateway pod; the
+      // answer's bound is left out, since its variable has a default every pod binds
+      refuseGiven(problems, "AISOLATE_CONNECTOR_TOOL_SERVER", properties.toolServer());
+      refuseGiven(problems, "AISOLATE_CONNECTOR_URL", properties.url());
+      refuseGiven(problems, "AISOLATE_CONNECTOR_AUDIENCE", properties.audience());
+      refuseGiven(problems, "AISOLATE_CONNECTOR_CLIENT_ID", properties.clientId());
       if (given(properties.clientSecret())) {
         problems.add(
             "AISOLATE_CONNECTOR_CLIENT_SECRET is given to a pod that serves no connector: no pod"
                 + " but a connector's holds a tool server's secret");
       }
+      refuseGiven(problems, "AISOLATE_CONNECTOR_TOKEN_URI", properties.tokenUri());
       return problems;
     }
     String block = served.getFirst().connector().toolServer();
@@ -162,6 +170,16 @@ public class ConnectorConfig {
               + " the exchange's client is the pod's audience only when it has exactly one");
     }
     return problems;
+  }
+
+  /** A tool server's variable given to a pod that serves no connector: named, its value never. */
+  private static void refuseGiven(List<String> problems, String variable, String value) {
+    if (given(value)) {
+      problems.add(
+          variable
+              + " is given to a pod that serves no connector: a tool server's variables are a"
+              + " connector's pod's alone");
+    }
   }
 
   /** The audiences the pod accepts, the blank ones left out. */

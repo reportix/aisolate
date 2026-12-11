@@ -4,22 +4,40 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.connector.ConnectorEntry;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.DiscoveredAirlock;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerProperties;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.core.env.MapPropertySource;
 
 /**
  * What a pod refuses to start with (Decision 21): a connector's pod without its tool server's
  * variables, or with another tool server's id, or with an answer bound below one byte; any other
- * pod given a tool server's secret, which no other pod holds (design section 5.1). Each problem
- * names its variable, and never a value but the two ids that differ.
+ * pod given one of a tool server's variables, which only a connector's pod is given, its secret
+ * above all (design section 5.1). Each problem names its variable, and never a value but the two
+ * ids that differ; and the check stops the pod's start.
  */
 class ConnectorConfigTest {
 
@@ -30,12 +48,63 @@ class ConnectorConfigTest {
 
   private static final String AUDIENCE = "archive-api";
 
+  private static final String CLIENT_ID = "archive-exchange";
+
+  private static final String TOKEN_URI =
+      "https://login.internal.example/realms/users/protocol/openid-connect/token";
+
   private static final List<String> OWN = List.of("aisolate");
 
   private static final AirlockDefinition CONNECTOR =
       version(new AirlockVersionDocument.Connector("archive"));
 
   private static final AirlockDefinition CHAT = version(null);
+
+  /**
+   * A chat version's pod as it starts: the variables bound through the pod's {@code
+   * application.properties}, its documents serving the chat version, its one audience.
+   */
+  private final ApplicationContextRunner pod =
+      new ApplicationContextRunner()
+          .withInitializer(new ConfigDataApplicationContextInitializer())
+          .withUserConfiguration(ChatPod.class, ConnectorConfig.class);
+
+  @Configuration
+  @EnableConfigurationProperties(ConnectorProperties.class)
+  static class ChatPod {
+
+    @Bean
+    AirlockCatalog airlocks() {
+      return new AirlockCatalog() {
+        @Override
+        public Optional<AirlockDefinition> findAirlock(String id, String version) {
+          return Optional.empty();
+        }
+
+        @Override
+        public List<DiscoveredAirlock> listAirlocks() {
+          return List.of();
+        }
+
+        @Override
+        public List<AirlockDefinition> served() {
+          return List.of(CHAT);
+        }
+
+        @Override
+        public String revision() {
+          return null;
+        }
+      };
+    }
+
+    @Bean
+    OAuth2ResourceServerProperties resourceServer() {
+      OAuth2ResourceServerProperties resourceServer = new OAuth2ResourceServerProperties();
+      resourceServer.getJwt().setAudiences(OWN);
+      return resourceServer;
+    }
+  }
 
   @Test
   void givenAConnectorsPodWithEveryVariable_whenChecked_thenNoProblem() {
@@ -137,26 +206,93 @@ class ConnectorConfigTest {
     assertThat(named).isEmpty();
   }
 
-  @Test
-  void givenAChatVersionsPodGivenTheSecret_whenChecked_thenRefused() {
-    // Arrange: the secret alone, as a misrendered pod would be given it
-    ConnectorProperties properties =
-        new ConnectorProperties(null, null, null, null, SECRET, null, 262_144);
+  static Stream<Arguments> aConnectorsVariable() {
+    return Stream.of(
+        given(
+            "AISOLATE_CONNECTOR_TOOL_SERVER",
+            "archive",
+            new ConnectorProperties("archive", null, null, null, null, null, 262_144)),
+        given(
+            "AISOLATE_CONNECTOR_URL",
+            URL,
+            new ConnectorProperties(null, URL, null, null, null, null, 262_144)),
+        given(
+            "AISOLATE_CONNECTOR_AUDIENCE",
+            AUDIENCE,
+            new ConnectorProperties(null, null, AUDIENCE, null, null, null, 262_144)),
+        given(
+            "AISOLATE_CONNECTOR_CLIENT_ID",
+            CLIENT_ID,
+            new ConnectorProperties(null, null, null, CLIENT_ID, null, null, 262_144)),
+        given(
+            "AISOLATE_CONNECTOR_CLIENT_SECRET",
+            SECRET,
+            new ConnectorProperties(null, null, null, null, SECRET, null, 262_144)),
+        given(
+            "AISOLATE_CONNECTOR_TOKEN_URI",
+            TOKEN_URI,
+            new ConnectorProperties(null, null, null, null, null, TOKEN_URI, 262_144)));
+  }
 
-    // Act
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("aConnectorsVariable")
+  void givenAChatVersionsPodGivenAConnectorsVariable_whenChecked_thenRefusedNamingItAndNoValue(
+      String variable, String value, ConnectorProperties properties) {
+    // Act: one variable alone, as a misrendered pod would be given it
     List<String> problems = ConnectorConfig.problems(List.of(CHAT), properties, OWN);
-    List<String> without =
+
+    // Assert: no pod but a connector's is given a tool server's variables, so no other pod builds
+    // a connector's entry, and none holds its secret
+    assertThat(problems).hasSize(1);
+    assertThat(problems.getFirst()).startsWith(variable + " is given to a pod that serves no");
+    assertThat(problems.getFirst().contains(value))
+        .as("the variable's value in the problem")
+        .isFalse();
+  }
+
+  @Test
+  void givenAChatVersionsPodGivenNoneOfTheConnectorsVariables_whenChecked_thenNoProblem() {
+    // Act: as the controller renders a chat version's pod, the answer's bound at its default
+    List<String> problems =
         ConnectorConfig.problems(
             List.of(CHAT), new ConnectorProperties(null, null, null, null, "", null, 262_144), OWN);
 
-    // Assert: no other pod holds a tool server's secret
-    assertThat(problems)
-        .singleElement()
-        .satisfies(problem ->
-            assertThat(problem)
-                .startsWith("AISOLATE_CONNECTOR_CLIENT_SECRET ")
-                .doesNotContain(SECRET));
-    assertThat(without).isEmpty();
+    // Assert
+    assertThat(problems).isEmpty();
+  }
+
+  @Test
+  void
+      givenAChatVersionsPodGivenAToolServerAndItsSecret_whenItStarts_thenTheStartStopsNamingBoth() {
+    // Arrange
+    ApplicationContextRunner chat =
+        pod.withInitializer(
+            variables(
+                Map.of(
+                    "AISOLATE_CONNECTOR_TOOL_SERVER",
+                    "archive",
+                    "AISOLATE_CONNECTOR_CLIENT_SECRET",
+                    SECRET)));
+
+    // Act / Assert: the check runs as the pod starts, before anything of a connector is made
+    chat.run(started -> {
+      assertThat(started).hasFailed();
+      Throwable cause = NestedExceptionUtils.getMostSpecificCause(started.getStartupFailure());
+      assertThat(cause).isInstanceOf(IllegalStateException.class);
+      assertThat(cause.getMessage())
+          .startsWith("AISOLATE_CONNECTOR_TOOL_SERVER is given to a pod that serves no connector")
+          .contains(
+              "; AISOLATE_CONNECTOR_CLIENT_SECRET is given to a pod that serves no connector");
+      StringWriter trace = new StringWriter();
+      started.getStartupFailure().printStackTrace(new PrintWriter(trace));
+      assertThat(trace.toString().contains(SECRET)).as("the secret in the failure").isFalse();
+    });
+  }
+
+  @Test
+  void givenAChatVersionsPodWithoutThem_whenItStarts_thenItStartsWithNoConnectorsEntry() {
+    // Act / Assert
+    pod.run(started -> assertThat(started).hasNotFailed().doesNotHaveBean(ConnectorEntry.class));
   }
 
   @Test
@@ -171,6 +307,20 @@ class ConnectorConfigTest {
   private static ConnectorProperties every(String clientId, long maxAnswerBytes) {
     return new ConnectorProperties(
         "archive", URL, AUDIENCE, clientId, SECRET, null, maxAnswerBytes);
+  }
+
+  /** A row: the variable given, its value, and the rest unset as the pod reads them. */
+  private static Arguments given(String variable, String value, ConnectorProperties properties) {
+    return arguments(named(variable, variable), value, properties);
+  }
+
+  private static ApplicationContextInitializer<ConfigurableApplicationContext> variables(
+      Map<String, Object> variables) {
+    return context ->
+        context
+            .getEnvironment()
+            .getPropertySources()
+            .addFirst(new MapPropertySource("controller", variables));
   }
 
   /** A row: the variable left out, empty or unset as the pod reads it, and the rest given. */

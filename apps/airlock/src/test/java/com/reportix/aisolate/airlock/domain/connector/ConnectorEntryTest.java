@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.mock;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
@@ -39,11 +40,14 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -58,6 +62,7 @@ import tools.jackson.databind.json.JsonMapper;
  * list and the call (the tool server) and the limit (its clock). The tool's check reads the list
  * and asks nobody, so it has no entry of its own.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class ConnectorEntryTest {
 
   /** The server's JSON as the pod reads it: decimals as written. */
@@ -494,6 +499,39 @@ class ConnectorEntryTest {
     assertThat(call.path("rows_hash").isNull()).isTrue();
     assertThat(server.sent).isEqualTo(Map.of("query", "budget"));
     assertThat(outcomeOf("tool search_minutes")).isEqualTo(error.json());
+  }
+
+  @Test
+  void
+      givenAnAnswerWhoseConversionThrows_whenCalled_thenAFailedCallUnreadableWithItsLineAndItsTypeAloneLogged(
+          CapturedOutput output) {
+    // Arrange: an answer that throws as it is read, its message quoting the server's text, as a
+    // reader the conversion trusts could
+    server.called =
+        new Answered(
+            mock(
+                JsonNode.class,
+                invocation -> {
+                  throw new IllegalStateException(SERVER_ERROR_TEXT + ": the answer broke");
+                }));
+
+    // Act
+    Answer answer = call(ERIC, "search_minutes", "{\"query\":\"budget\"}");
+
+    // Assert: the call keeps its record, unreadable, with what was sent and the tool as listed
+    JsonNode result = result(answer);
+    assertThat(result.path("isError").asBoolean()).isTrue();
+    assertThat(result.path("content").path(0).path("text").asString())
+        .isEqualTo(ConnectorError.UNREADABLE.sentence());
+    JsonNode call = failedCall(ConnectorError.UNREADABLE);
+    assertThat(call.path("args")).isEqualTo(JSON.readTree("{\"query\":\"budget\"}"));
+    assertThat(call.path("description_hash").asString()).isEqualTo(hashOf(LISTED.getFirst()));
+    assertThat(outcomeOf("tool search_minutes")).isEqualTo(ConnectorError.UNREADABLE.json());
+    // What broke is named by its type alone: its message may quote the server's text
+    assertThat(output.getAll()).contains("IllegalStateException");
+    assertThat(output.getAll().contains(SERVER_ERROR_TEXT))
+        .as("the server's text in the log")
+        .isFalse();
   }
 
   static Stream<Arguments> answers() {

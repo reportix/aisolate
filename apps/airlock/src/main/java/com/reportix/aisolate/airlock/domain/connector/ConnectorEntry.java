@@ -18,6 +18,7 @@ import com.reportix.aisolate.airlock.domain.connector.OfferedTools.Offer;
 import com.reportix.aisolate.airlock.domain.connector.OfferedTools.Offered;
 import com.reportix.aisolate.airlock.domain.connector.ToolServer.Answered;
 import com.reportix.aisolate.airlock.domain.connector.ToolServer.CallFailed;
+import com.reportix.aisolate.airlock.domain.connector.ToolServer.Called;
 import com.reportix.aisolate.airlock.domain.connector.ToolServer.ListFailed;
 import com.reportix.aisolate.airlock.domain.connector.ToolServer.Listed;
 import com.reportix.aisolate.airlock.domain.door.DoorErrors;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -66,9 +68,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>The person's token goes to the identity provider alone, as the exchange's subject; the
  * exchanged one to the tool server alone. Neither, nor anything the identity provider or the server
- * wrote, reaches an answer, a line, a span or the log: this entry logs nothing at all, and the
- * person least of all.
+ * wrote, reaches an answer, a line, a span or the log: this entry logs nothing but the type of what
+ * broke the reading of an answer, and never the person.
  */
+@Slf4j
 public final class ConnectorEntry {
 
   /** A refused call's reasons after the person, as its line names them. */
@@ -285,50 +288,82 @@ public final class ConnectorEntry {
         });
   }
 
-  /** Check 9: the call, then the conversion of what the server answered. */
+  /**
+   * Check 9: the call, then the conversion of what the server answered, and the call's span told
+   * what its line says. What the conversion or the line's building throws is an answer that could
+   * not be read: the call keeps its record, as a door's call does, and what broke is logged by its
+   * type alone, since its message may quote the server's text.
+   */
   private Done sent(Grant grant, Offered tool, Map<String, Object> arguments, Observation span) {
     String name = tool.name();
+    Called called = server.call(grant, name, arguments);
+    Done done;
+    try {
+      done = converted(called, tool, arguments);
+    } catch (RuntimeException broken) {
+      log.warn(
+          "the answer of tool {} of tool server {} could not be read: {}",
+          name,
+          toolServer,
+          broken.getClass().getSimpleName());
+      done =
+          new Done(
+              failure(ConnectorError.UNREADABLE),
+              ConnectorCallLine.Tool.failed(
+                  name, arguments, toolServer, tool.descriptionHash(), ConnectorError.UNREADABLE));
+    }
+    // Told once the entry is built, so a span never counts rows of a call its line records failed
+    ConnectorCallLine.Tool entry = done.entry();
+    if (entry.error() != null) {
+      ExchangeTracing.outcome(span, entry.error());
+    } else {
+      if (entry.rows() != null) {
+        ExchangeTracing.rows(span, entry.rows());
+      }
+      if (entry.passages() != null) {
+        ExchangeTracing.passages(span, entry.passages());
+      }
+      ExchangeTracing.outcome(span, AuditEvent.Outcome.ANSWERED.json());
+    }
+    return done;
+  }
+
+  /** What the server answered, converted: the borrower's result and the call's entry. */
+  private Done converted(Called called, Offered tool, Map<String, Object> arguments) {
+    String name = tool.name();
     Converted converted =
-        switch (server.call(grant, name, arguments)) {
+        switch (called) {
           case CallFailed failed -> new ConnectorResults.Failed(failed.error());
           case Answered answered -> ConnectorResults.convert(name, toolServer, answered.result());
         };
     return switch (converted) {
-      case ConnectorResults.Failed failed -> {
-        ExchangeTracing.outcome(span, failed.error().json());
-        yield new Done(
-            failure(failed.error()),
-            ConnectorCallLine.Tool.failed(
-                name, arguments, toolServer, tool.descriptionHash(), failed.error()));
-      }
-      case Rows rows -> {
-        ExchangeTracing.rows(span, rows.rows());
-        ExchangeTracing.outcome(span, AuditEvent.Outcome.ANSWERED.json());
-        yield new Done(
-            result(rows.text(), rows.structured()),
-            ConnectorCallLine.Tool.rows(
-                name,
-                arguments,
-                toolServer,
-                rows.rows(),
-                rows.rowsHash(),
-                rows.truncated(),
-                tool.descriptionHash()));
-      }
-      case Passages passages -> {
-        ExchangeTracing.passages(span, passages.passages());
-        ExchangeTracing.outcome(span, AuditEvent.Outcome.ANSWERED.json());
-        yield new Done(
-            result(passages.text(), passages.structured()),
-            ConnectorCallLine.Tool.passages(
-                name,
-                arguments,
-                toolServer,
-                passages.passages(),
-                passages.rowsHash(),
-                passages.truncated(),
-                tool.descriptionHash()));
-      }
+      case ConnectorResults.Failed failed ->
+          new Done(
+              failure(failed.error()),
+              ConnectorCallLine.Tool.failed(
+                  name, arguments, toolServer, tool.descriptionHash(), failed.error()));
+      case Rows rows ->
+          new Done(
+              result(rows.text(), rows.structured()),
+              ConnectorCallLine.Tool.rows(
+                  name,
+                  arguments,
+                  toolServer,
+                  rows.rows(),
+                  rows.rowsHash(),
+                  rows.truncated(),
+                  tool.descriptionHash()));
+      case Passages passages ->
+          new Done(
+              result(passages.text(), passages.structured()),
+              ConnectorCallLine.Tool.passages(
+                  name,
+                  arguments,
+                  toolServer,
+                  passages.passages(),
+                  passages.rowsHash(),
+                  passages.truncated(),
+                  tool.descriptionHash()));
     };
   }
 
