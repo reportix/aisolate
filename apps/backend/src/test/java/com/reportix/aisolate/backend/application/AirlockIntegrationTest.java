@@ -1983,7 +1983,10 @@ class AirlockIntegrationTest {
   private static Map<String, Object> payrollCall(String error) {
     Map<String, Object> call = new LinkedHashMap<>();
     call.put("name", "lab-payroll/read_records");
-    call.put("lender", Map.of("space", "lending-lab", "airlock", "lab-payroll", "version", "v1"));
+    call.put(
+        "lender",
+        Map.of(
+            "space", "lending-lab", "airlock", "lab-payroll", "version", "v1", "kind", "airlock"));
     call.put("rows", error == null ? 1 : null);
     call.put("error", error);
     return call;

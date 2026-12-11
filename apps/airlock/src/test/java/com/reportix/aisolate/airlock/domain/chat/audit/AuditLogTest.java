@@ -589,23 +589,31 @@ class AuditLogTest {
 
   @ParameterizedTest
   @CsvSource(
+      // The message holds an apostrophe, the default quote
+      quoteCharacter = '"',
+      nullValues = "null",
       value = {
-        "null,a,v1,airlock",
-        "s,null,v1,airlock",
-        "s,a,null,airlock",
-        "s,a,v1,null",
-        "s,a,v1,gateway",
-        "s,a,v1,Connector"
-      },
-      nullValues = "null")
-  void givenALenderWithoutOneOfItsFourOrAnotherKind_whenMade_thenRefused(
-      String space, String airlock, String version, String kind) {
+        "null,a,v1,airlock,java.lang.NullPointerException,space",
+        "s,null,v1,airlock,java.lang.NullPointerException,airlock",
+        "s,a,null,airlock,java.lang.NullPointerException,version",
+        "s,a,v1,null,java.lang.NullPointerException,kind",
+        "s,a,v1,gateway,java.lang.IllegalArgumentException,a lender's kind is airlock or connector",
+        "s,a,v1,Connector,java.lang.IllegalArgumentException,a lender's kind is airlock or"
+            + " connector"
+      })
+  void givenALenderWithoutOneOfItsFourOrAnotherKind_whenMade_thenRefusedSayingWhy(
+      String space,
+      String airlock,
+      String version,
+      String kind,
+      Class<? extends RuntimeException> refusal,
+      String message) {
     // Act
     Throwable thrown = catchThrowable(() -> new Lender(space, airlock, version, kind));
 
     // Assert: never a null on a stored line, nor a null tag value of the borrowing counters, and
-    // never a kind the schema does not hold
-    assertThat(thrown).isInstanceOfAny(NullPointerException.class, IllegalArgumentException.class);
+    // never a kind the schema does not hold; each refused by its own check, which the message names
+    assertThat(thrown).isInstanceOf(refusal).hasMessage(message);
   }
 
   static Stream<Arguments> lentRefusalsTheSchemaHasNoLineFor() {
