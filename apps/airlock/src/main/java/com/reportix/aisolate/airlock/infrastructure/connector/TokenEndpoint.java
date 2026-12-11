@@ -48,9 +48,16 @@ public final class TokenEndpoint {
    * Reads {@code token_endpoint} from {@code <issuer>/.well-known/openid-configuration} once; asks
    * again after a failure.
    *
-   * @throws IllegalArgumentException the issuer is no absolute http or https address
+   * @param http the pod's one client, {@link ConnectorHttp#client()}: one that follows no redirect
+   * @throws IllegalArgumentException the issuer is no absolute http or https address, or the client
+   *     follows redirects
    */
   public static TokenEndpoint discovered(URI issuer, HttpClient http, JsonMapper json) {
+    if (http.followRedirects() != HttpClient.Redirect.NEVER) {
+      // A Location would have the document, and so the address the person's token and the secret
+      // go to, read from wherever it names
+      throw new IllegalArgumentException("a discovery's client follows no redirect");
+    }
     if (!isWebAddress(issuer)) {
       throw new IllegalArgumentException("an issuer is an absolute http or https address");
     }

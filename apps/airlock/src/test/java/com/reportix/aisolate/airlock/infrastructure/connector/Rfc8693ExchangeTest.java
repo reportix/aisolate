@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -352,6 +353,11 @@ class Rfc8693ExchangeTest {
         row(
             "a 200 whose token_endpoint is of no web scheme",
             stub -> stub.discovery(200, "{\"token_endpoint\":\"ftp://127.0.0.1/token\"}")),
+        row(
+            "a 302 to another address",
+            stub ->
+                stub.discoveryRedirect(
+                    stub.issuer().resolve("/elsewhere" + TokenEndpointStub.DISCOVERY_PATH))),
         row("no answer within the limit", stub -> stub.delay(Duration.ofSeconds(5))));
   }
 
@@ -369,11 +375,13 @@ class Rfc8693ExchangeTest {
     stub.delay(Duration.ZERO).discoveryNamingItself();
     Outcome second = exchange.exchange(SUBJECT);
 
-    // Assert: a failure is not kept, so the next request asks again
+    // Assert: a failure is not kept, so the next request asks again; nothing is asked anywhere
+    // else, a redirect's address included
     assertThat(first).isEqualTo(new Failed(ConnectorError.EXCHANGE_UNREACHABLE));
     assertThat(second).isInstanceOf(Exchanged.class);
     assertThat(stub.discoveries()).hasSize(2);
     assertThat(stub.tokenRequests()).hasSize(1);
+    assertThat(stub.requests()).isEqualTo(3);
   }
 
   @Test
@@ -397,6 +405,54 @@ class Rfc8693ExchangeTest {
     assertThat(outcome).isEqualTo(new Failed(ConnectorError.EXCHANGE_UNREACHABLE));
     assertThat(stub.discoveries()).hasSize(1);
     assertThat(stub.tokenRequests()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpClient.Redirect.class,
+      names = {"NORMAL", "ALWAYS"})
+  void givenAClientThatFollowsRedirects_whenTheExchangeIsMade_thenRefused(
+      HttpClient.Redirect redirect) {
+    // Arrange: a client that would take the person's token and the secret wherever a Location
+    // names
+    HttpClient following = HttpClient.newBuilder().followRedirects(redirect).build();
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            new Rfc8693Exchange(
+                following,
+                TokenEndpoint.given(stub.tokenUri()),
+                CLIENT_ID,
+                SECRET,
+                AUDIENCE,
+                OWN,
+                Rfc8693Exchange.LIMIT,
+                JSON));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the connector's exchange's client follows no redirect");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpClient.Redirect.class,
+      names = {"NORMAL", "ALWAYS"})
+  void givenAClientThatFollowsRedirects_whenTheDiscoveryIsMade_thenRefused(
+      HttpClient.Redirect redirect) {
+    // Arrange: a document read through it could be any address's
+    HttpClient following = HttpClient.newBuilder().followRedirects(redirect).build();
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> TokenEndpoint.discovered(stub.issuer(), following, JSON));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("a discovery's client follows no redirect");
   }
 
   @Test

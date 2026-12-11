@@ -70,14 +70,15 @@ public final class Rfc8693Exchange implements TokenExchange {
   private final JsonMapper json;
 
   /**
-   * @param http the pod's one client, {@link ConnectorHttp#client()}
+   * @param http the pod's one client, {@link ConnectorHttp#client()}: one that follows no redirect
    * @param clientId the client the tool server's block names, the pod's audience by default
    * @param audience the tool server's audience, always sent
    * @param ownAudiences the audiences the pod accepts: a token naming one is never handed on; at
    *     least one
    * @param limit {@link #LIMIT} in a pod
-   * @throws IllegalArgumentException no audience for the tool server, a limit that is not positive,
-   *     or no audience the pod accepts; the message quotes nothing given
+   * @throws IllegalArgumentException a client that follows redirects, no audience for the tool
+   *     server, a limit that is not positive, or no audience the pod accepts; the message quotes
+   *     nothing given
    */
   public Rfc8693Exchange(
       HttpClient http,
@@ -88,6 +89,11 @@ public final class Rfc8693Exchange implements TokenExchange {
       Set<String> ownAudiences,
       Duration limit,
       JsonMapper json) {
+    if (http.followRedirects() != HttpClient.Redirect.NEVER) {
+      // A Location would take the person's token and the secret to an address the install never
+      // named
+      throw new IllegalArgumentException("the connector's exchange's client follows no redirect");
+    }
     if (audience == null || audience.isBlank()) {
       // Without it the identity provider answers a token naming every audience the client may ask
       // for, AIsolate's own among them (section 4.4)

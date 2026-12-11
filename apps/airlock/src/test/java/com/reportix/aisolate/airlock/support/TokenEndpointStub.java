@@ -255,6 +255,12 @@ public final class TokenEndpointStub implements AutoCloseable {
     return this;
   }
 
+  /** Every discovery answered 302, its {@code Location} that address, from now on. */
+  public TokenEndpointStub discoveryRedirect(URI location) {
+    discovery = new Answer(302, null, "", location);
+    return this;
+  }
+
   /** The discovery document naming the stub's own token endpoint again. */
   public TokenEndpointStub discoveryNamingItself() {
     discovery = null;
