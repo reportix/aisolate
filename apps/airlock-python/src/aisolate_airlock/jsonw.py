@@ -161,12 +161,13 @@ def read_text(text: str):
     return _read_text(text, lambda digits: decimal.Decimal(_digits(digits)))
 
 
-def read_text_keeping_decimals(text: str, pairs=None):
+def read_text_keeping_decimals(text: str, names_once: bool = False):
     """:func:`read_text`, refusing the same texts, but each decimal kept as its source text, a :class:`Number`, for a
     reader that converts only the values Jackson binds (``evidence.outside_rows``): Jackson never converts a member it
     skips, and a ``Decimal`` refuses an exponent it takes. An integer is still an ``int``, which no conversion refuses.
-    ``pairs``, when given, makes each object from its names and values as written, a name given twice with each."""
-    return _read_text(text, lambda digits: Number(_digits(digits)), pairs)
+    A name given twice in one object is its last value, as :func:`read_text` keeps it; with ``names_once`` it is
+    refused at any depth, as ``STRICT_DUPLICATE_DETECTION`` reads it, the same name in two objects taken."""
+    return _read_text(text, lambda digits: Number(_digits(digits)), _once if names_once else None)
 
 
 def _read_text(text: str, decimal_of, pairs=None):

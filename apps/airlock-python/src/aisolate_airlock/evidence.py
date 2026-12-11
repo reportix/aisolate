@@ -102,69 +102,39 @@ class OutsideRows:
 
 
 def outside_rows(text: str | None) -> OutsideRows | None:
-    """The rows of the text when it is a connector's; None for any other text, one that is no JSON or nests past the
-    reader's depth included, or whose rows hold a decimal Java's evidence refuses (:func:`_decimal`). Never raises,
-    never logs: everything it reads is a lender's text."""
+    """The rows of the text when it is a connector's; None for any other text, one that is no JSON, nests past the
+    reader's depth or gives a member twice in any object included, or whose rows hold a decimal Java's evidence refuses
+    (:func:`_decimal`). Never raises, never logs: everything it reads is a lender's text."""
     if not isinstance(text, str):
         return None
     try:
-        # Decimals as written: Java converts only the rows' (ToolEvidence.read), and never a member it skips
-        node = jsonw.read_text_keeping_decimals(text, _object)
+        # Decimals as written: Java converts only the rows' (ToolEvidence.read), and never a member it skips. A name
+        # given twice refused, as Java's tree reader refuses it: a connector never writes one, and Java's binding would
+        # take each copy in turn where a last-wins reader takes the last
+        node = jsonw.read_text_keeping_decimals(text, names_once=True)
     except ValueError:
-        # Its depth included: the reader turns a RecursionError into a ValueError
+        # Its depth and a name given twice included: the reader turns a RecursionError into a ValueError
         return None
-    if not _of_a_connector(node) or not _rows_read(node):
+    if not _of_a_connector(node) or not _rows_read(node["rows"]):
         return None
     return OutsideRows(ToolEvidence.of(node), node["truncated"])
 
 
-class _Twice(dict):
-    """An object with a name given twice: each name's last value, as both readers take it, and in ``replaced`` the
-    names and values the last ones replaced, which Jackson converts all the same where it binds them."""
-
-    replaced: list[tuple[str, Any]]
-
-
-def _object(pairs: list[tuple[str, Any]]) -> dict:
-    read = dict(pairs)
-    if len(read) == len(pairs):
-        return read
-    twice = _Twice(read)
-    last = {name: at for at, (name, _) in enumerate(pairs)}
-    twice.replaced = [(name, value) for at, (name, value) in enumerate(pairs) if last[name] != at]
-    return twice
-
-
-def _rows_read(node: dict) -> bool:
-    """The rows' decimals, nested ones included, made ``Decimal``s in place, and every object a plain dict; False when
-    one is a decimal Java refuses. Checked too: each value a member given twice replaced, in a row or as a copy of
-    ``rows``, since Jackson converts every value it binds, a replaced one as much as the last."""
-    pending: list = [node["rows"], *(value for name, value in getattr(node, "replaced", ()) if name == "rows")]
+def _rows_read(rows: list) -> bool:
+    """The rows' decimals, nested ones included, made ``Decimal``s in place; False when one is a decimal Java
+    refuses."""
+    pending: list = [rows]
     while pending:
         held = pending.pop()
-        if isinstance(held, jsonw.Number):
-            if _decimal(held.text) is None:
-                return False
-            continue
-        if isinstance(held, dict):
-            pending.extend(value for _, value in getattr(held, "replaced", ()))
-            places = held.keys()
-        elif isinstance(held, list):
-            places = range(len(held))
-        else:
-            continue
-        for place in places:
+        for place in held.keys() if isinstance(held, dict) else range(len(held)):
             value = held[place]
             if isinstance(value, jsonw.Number):
                 value = _decimal(value.text)
                 if value is None:
                     return False
-            elif isinstance(value, _Twice):
-                pending.extend(replaced for _, replaced in value.replaced)
-                value = dict(value)
-            if isinstance(value, (dict, list)):
+                held[place] = value
+            elif isinstance(value, (dict, list)):
                 pending.append(value)
-            held[place] = value
     return True
 
 

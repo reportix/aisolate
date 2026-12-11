@@ -23,8 +23,8 @@ def test_given_a_connectors_result_when_read_then_it_is_read_in_its_one_form_or_
         assert read is None
         return
     assert read is not None
-    # The rows the evidence holds, not only those the form was checked on: a member given twice must be read as one
-    # value by both, or a row checked clean could arrive holding self
+    # The rows the evidence holds, not only those the form was checked on: a reader that took a member given twice
+    # could check one copy of the rows and keep another, holding self
     assert all("self" not in row for row in read.evidence.rows)
     if "more" in expect:
         assert read.more is expect["more"]

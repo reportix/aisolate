@@ -207,18 +207,31 @@ def test_given_a_value_deeper_than_the_interpreter_recurses_when_its_depth_is_me
 
 
 def test_given_decimals_and_integers_when_read_keeping_decimals_then_each_decimal_its_source_text() -> None:
-    # Arrange: a decimal no Decimal holds, which read_text refuses, and one in a member given twice
+    # Arrange: a decimal no Decimal holds, which read_text refuses, and a name given twice
     text = '{"a":1e1000000000000000000,"b":[78000.00,41000],"c":1.5,"c":2}'
 
     # Act
-    read = jsonw.read_text_keeping_decimals(text, lambda pairs: pairs)
+    read = jsonw.read_text_keeping_decimals(text)
 
-    # Assert: the pairs as written, a name given twice with each value, and an integer still an int
-    assert [name for name, _ in read] == ["a", "b", "c", "c"]
-    a, b, first_c, last_c = (value for _, value in read)
-    assert isinstance(a, jsonw.Number) and a.text == "1e1000000000000000000"
-    assert b[0].text == "78000.00" and type(b[1]) is int and b[1] == 41000
-    assert first_c.text == "1.5" and type(last_c) is int and last_c == 2
+    # Assert: an integer still an int, and the name given twice its last value, as read_text keeps it
+    assert isinstance(read["a"], jsonw.Number) and read["a"].text == "1e1000000000000000000"
+    assert read["b"][0].text == "78000.00" and type(read["b"][1]) is int and read["b"][1] == 41000
+    assert type(read["c"]) is int and read["c"] == 2
+
+
+@pytest.mark.parametrize(("text", "taken"), [
+    pytest.param('{"a":1,"a":1}', False, id="in the outermost object"),
+    pytest.param('{"a":[{"b":{"c":1,"c":2}}]}', False, id="in a nested object"),
+    pytest.param('[{"a":1},{"a":2}]', True, id="once in each of two objects"),
+    pytest.param('{"a":{"a":1}}', True, id="once in an object and once in the one it holds"),
+])
+def test_given_a_name_when_read_keeping_decimals_with_names_once_then_refused_given_twice_in_one_object(text, taken):
+    # Act, Assert: as Jackson's STRICT_DUPLICATE_DETECTION reads it
+    if taken:
+        assert jsonw.read_text_keeping_decimals(text, names_once=True) is not None
+    else:
+        with pytest.raises(ValueError):
+            jsonw.read_text_keeping_decimals(text, names_once=True)
 
 
 @pytest.mark.parametrize("text", [
