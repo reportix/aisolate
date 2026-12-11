@@ -68,6 +68,7 @@ sequenceDiagram
 | A user the airlock admits whose roles match no rule | 0 rows from every tool, never a 403. The airlock's context preparators still run and pass on what their code chooses: who may ask the airlock is the gate for everything it serves ([Context preparators](#context-preparators)) |
 | A user whose role only another airlock of the space lists | 403 on this airlock, and 0 rows from its MCP server: an airlock's own roles may ask that airlock alone |
 | Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
+| At the door or a lending entry: a call whose arguments nest deeper than 497 levels, the deepest its `tool_call` line holds (a line nests at most 500, three of them above the arguments) | 400, JSON-RPC error `-32602`, `Invalid params`, when the body is read: nothing relayed or counted, no line |
 | At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
 | At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute, their calls through the version's lending entry counted with them | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
 | At the door: a version whose airlock names no tool callers, a gateway, which runs no tool, or a connector, which no person asks | 404, no line: the door does not exist |
@@ -100,11 +101,12 @@ sequenceDiagram
     AP-->>Agent: the evidence as text and as structured content
 ```
 
-In this order, each step ending the request where it refuses: the token (401); the body (415, 413 and 400, no line);
-the audit buffer (503); the version, which must be this pod's and name tool callers (404); the person's audit key
-(503); admission (403, one `refusal` line); the method (`-32601`, no line); for a tool call or a list, the tools' listing (`-32603`, no line, when the MCP server cannot be reached or rejects the listing); for a call, its tool, which the version
-must list (`-32602`, one `refusal` line), and the person's limit (`-32000`, one `refusal` line); then the relay and
-the `tool_call` line.
+In this order, each step ending the request where it refuses: the token (401); the body (415, 413 and 400, no line, a
+call whose arguments nest deeper than its `tool_call` line holds them among the 400s); the audit buffer (503); the
+version, which must be this pod's and name tool callers (404); the person's audit key (503); admission (403, one
+`refusal` line); the method (`-32601`, no line); for a tool call or a list, the tools' listing (`-32603`, no line, when
+the MCP server cannot be reached or rejects the listing); for a call, its tool, which the version must list (`-32602`,
+one `refusal` line), and the person's limit (`-32000`, one `refusal` line); then the relay and the `tool_call` line.
 
 ### The lending entry's path
 
@@ -140,7 +142,7 @@ In this order, each step ending the request where it refuses:
 | 1 | The secret: given in exactly one header field, 43 characters of the base64url alphabet, whose SHA-256 the version's `lent.json` holds in exactly one entry, read for this request; the path `/lending/mcp`; and a pod that lends from one version | 404 `{"status":404,"title":"Not Found"}`, whatever the token, before the token is read (below) | none |
 | 2 | The token (gate 1), then the method and the body's type | 401 with the chat's challenge; 405; 415 | none |
 | 3 | `AIsolate-Borrowing-Version`, given once and a version's label | 400 `AIsolate-Borrowing-Version is required: a version's label` | none |
-| 4 | The body: its bound, the protocol header and the message, as the door reads them | 413, 400, 400 | none |
+| 4 | The body: its bound, the protocol header and the message, as the door reads them, a call's arguments no deeper than its line holds them (497 levels) | 413, 400, 400 | none |
 | 5 | A notification; a method other than `initialize`, `tools/list` and `tools/call` | 202, nothing asked; `-32601` | none |
 | 6 | The handshake, answered as usual; and a list: the tools lent to this borrower that the version lists and its MCP server lists, in the lending's order; none for a person the lending airlock does not admit, and then the MCP server is not asked. A lent tool the version lists and its MCP server does not, or whose name or schema is not MCP's, is left out and warned about once per pod | answered; `-32603` when the MCP server cannot be listed | none |
 | 7 | For a call, the audit buffer, then the person's audit key, before anyone is judged | 503 `{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}`, nothing relayed | none |
@@ -891,9 +893,10 @@ with no buffer and no key, since it leaves no line:
 | 11 | The call, then the conversion of the answer | A failed call in the entry's fixed sentence, its word on the line | one `tool_call` |
 
 A person the connector does not admit is judged before the exchange, so neither the identity provider nor the server
-learns that they tried. A call that cannot be recorded is refused before anything is sent: at step 5 when the buffer or
-the key is missing, and before it, with the body's own refusal (400, `-32602` `Invalid params`, no line), when its
-arguments are nested deeper than its line can hold ([Connectors](connectors.md#what-each-request-carries)).
+learns that they tried. A call that cannot be recorded is refused before anything is sent: at step 4, when its
+arguments nest deeper than its line holds, as at every lending entry; at step 5 when the buffer or the key is missing;
+and between the two, with the body's own refusal (400, `-32602` `Invalid params`, no line), when anything else keeps
+its line from being written ([Connectors](connectors.md#what-each-request-carries)).
 
 **The exchange.**
 
@@ -1085,7 +1088,9 @@ either `[]` (a request that is no call, such as the handshake of a client the ai
 it refused, with its `name` and `args` alone and the rest `null`. A refused `tools/call`, whatever refused it (`role`,
 `client`, `tester`, `tool` or `limit`), names its tool and seals its arguments, as a chat refusal seals its question.
 A request the door refuses before admission (401, 405, 400, 413, 415, 503, 404) leaves no line, nor does a method the door
-does not serve (`-32601`), nor a `tools/call` whose tool name is outside MCP's grammar (400 `-32602`).
+does not serve (`-32601`), nor a `tools/call` whose tool name is outside MCP's grammar or whose arguments nest deeper
+than 497 levels (400 `-32602`). The second is refused because its line could not be written: Jackson writes 500
+levels at most and the line holds the arguments three below its top, so the call is never relayed without its line.
 
 ### A lent call
 

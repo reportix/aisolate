@@ -790,7 +790,7 @@ it is not counted.
 |---|---|---|
 | 401 | No token, a forged or expired one, one for another audience: the `WWW-Authenticate` header of the chat | none |
 | 405, 415, 413 | The method, a body that is not `application/json`, one over 65,536 bytes: problem documents | none |
-| 400 | A body that is not JSON: `-32700` `Parse error`. Not one request object with `"jsonrpc": "2.0"` and a string `method`, a batch included: `-32600` `Invalid Request`. A `tools/call` whose `params` is no object with a string `name` of MCP's grammar and an absent or object `arguments`: `-32602` `Invalid params`. An unsupported `MCP-Protocol-Version`: `-32600` `Unsupported protocol version: <value>`. The `id` is `null` | none |
+| 400 | A body that is not JSON: `-32700` `Parse error`. Not one request object with `"jsonrpc": "2.0"` and a string `method`, a batch included: `-32600` `Invalid Request`. A `tools/call` whose `params` is no object with a string `name` of MCP's grammar and an absent or object `arguments`, or whose `arguments` nest deeper than 497 levels: `-32602` `Invalid params`. An unsupported `MCP-Protocol-Version`: `-32600` `Unsupported protocol version: <value>`. The `id` is `null` | none |
 | 503 | `audit unavailable`: the audit buffer is full | none |
 | 404 | The version is not this pod's, or its airlock names no tool callers: a problem document | none |
 | 503 | `audit unavailable`: the person's audit key cannot be had | none |
@@ -801,11 +801,13 @@ it is not counted.
 | 200 | `-32000` `Tool call limit reached: <figure> calls per minute`, the install's figure | one `refusal` line, `limit` |
 
 A `tools/call` whose `name` is outside MCP's grammar is 400 `-32602` `Invalid params` before admission and leaves no
-line; a name within it that the version does not list is the `Unknown tool` refusal, with its line. Anything else that
-fails once a request is admitted is a bug: 500 with a problem document and no line, the failure logged by its type
-alone, never its message. The errors the
-door writes itself are the same in both runtimes, down to their words, and pinned by
-[`conformance/cases/door/door.json`](../conformance/README.md).
+line; a name within it that the version does not list is the `Unknown tool` refusal, with its line. A call whose
+`arguments` nest deeper than 497 levels of objects and lists, the arguments themselves the first, is 400 `-32602`
+`Invalid params` before admission too, with no line and nothing relayed or counted: its `tool_call` line holds them
+three levels below the line's own, and a line nests at most 500 levels, so the call would go out with no record.
+Anything else that fails once a request is admitted is a bug: 500 with a problem document and no line, the failure
+logged by its type alone, never its message. The errors the door writes itself are the same in both runtimes, down
+to their words, and pinned by [`conformance/cases/door/door.json`](../conformance/README.md).
 
 **Audit.** A call the door relays leaves one `tool_call` line, whether the tool answered or failed; a request it
 refuses after admission begins (a 403, a call to an unlisted tool, a call past the limit) leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)).

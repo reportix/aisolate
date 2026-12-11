@@ -5,9 +5,12 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamWriteConstraints;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -43,6 +46,16 @@ public record DoorRequest(
   public static final String INITIALIZE = "initialize";
 
   public static final String TOOLS_CALL = "tools/call";
+
+  /**
+   * How deep a call's arguments may nest, the arguments themselves the first level: as deep as the
+   * call's line holds them. Jackson writes 500 levels at most, and the line puts three above them
+   * (the line, its {@code tools} and the call's entry), one more than the request does (the request
+   * and its {@code params}), so arguments the reader takes one level deeper would be relayed with a
+   * line that cannot be written in clear. They are refused when the request is read, so no call
+   * goes out without its record.
+   */
+  public static final int MAX_ARGUMENTS_DEPTH = StreamWriteConstraints.DEFAULT_MAX_DEPTH - 3;
 
   /**
    * Decimals as {@code BigDecimal}, so an argument is relayed and sealed as the value sent; a
@@ -110,7 +123,8 @@ public record DoorRequest(
    * @throws Malformed 400 with {@link DoorErrors#PARSE_ERROR} for a body that is not JSON, {@link
    *     DoorErrors#INVALID_REQUEST} for one that is not one request object, {@link
    *     DoorErrors#INVALID_PARAMS} for a {@code tools/call} without its name, with a name outside
-   *     MCP's tool-name grammar, or with arguments that are no object
+   *     MCP's tool-name grammar, with arguments that are no object, or with arguments nested deeper
+   *     than {@value #MAX_ARGUMENTS_DEPTH} levels
    */
   public static DoorRequest parse(String body) {
     JsonNode message;
@@ -144,10 +158,36 @@ public record DoorRequest(
         || (params.has("arguments") && !params.get("arguments").isObject())) {
       throw new Malformed(400, DoorErrors.INVALID_PARAMS);
     }
+    // Arguments the line could not hold would be relayed with no record of them: refused here, as
+    // arguments that are no object are, so nothing after the reading sees the call
+    if (params.has("arguments") && depthOf(params.get("arguments")) > MAX_ARGUMENTS_DEPTH) {
+      throw new Malformed(400, DoorErrors.INVALID_PARAMS);
+    }
     Map<String, Object> arguments =
         params.has("arguments") ? JSON.convertValue(params.get("arguments"), OBJECT) : Map.of();
     return new DoorRequest(
         id, method, params.get("name").asString(), arguments, notification, null);
+  }
+
+  /**
+   * Levels of objects and arrays, {@code value} the first, as Jackson counts them; measured without
+   * recursion, so no depth the reader takes can exhaust the stack.
+   */
+  private static int depthOf(JsonNode value) {
+    int deepest = 0;
+    Deque<Map.Entry<JsonNode, Integer>> pending = new ArrayDeque<>();
+    pending.push(Map.entry(value, 1));
+    while (!pending.isEmpty()) {
+      Map.Entry<JsonNode, Integer> next = pending.pop();
+      int depth = next.getValue();
+      deepest = Math.max(deepest, depth);
+      for (JsonNode child : next.getKey().values()) {
+        if (child.isContainer()) {
+          pending.push(Map.entry(child, depth + 1));
+        }
+      }
+    }
+    return deepest;
   }
 
   /** What an {@code initialize} offers as text; anything else offers nothing. */

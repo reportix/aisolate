@@ -260,6 +260,20 @@ def _walk(value, name_length, strings: bool) -> None:
                 raise ValueError("a string longer than the reader takes")
 
 
+def depth(value) -> int:
+    """Levels of objects and lists, ``value`` the first, as :data:`MAX_DEPTH` counts them; 0 for a scalar. Iterative, so
+    that no depth the reader takes can exhaust the stack."""
+    deepest = 0
+    pending = [(value, 1)] if isinstance(value, (dict, list)) else []
+    while pending:
+        node, level = pending.pop()
+        deepest = max(deepest, level)
+        for child in node.values() if isinstance(node, dict) else node:
+            if isinstance(child, (dict, list)):
+                pending.append((child, level + 1))
+    return deepest
+
+
 def _string_over(text: str) -> bool:
     """Past the string limit in UTF-16 units; one that cannot be, at two units a character at most, is not encoded."""
     return 2 * len(text) > MAX_STRING and len(text.encode("utf-16-le", "surrogatepass")) // 2 > MAX_STRING

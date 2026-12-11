@@ -9,7 +9,10 @@ import static com.reportix.aisolate.airlock.support.ConnectorPod.list;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.reportix.aisolate.airlock.domain.chat.RowsHash;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
@@ -47,7 +50,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamWriteConstraints;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -77,10 +80,10 @@ class ConnectorEntryIntegrationTest {
       "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"version\":\"v1\"}";
 
   /**
-   * The deepest arguments the lending entry reads, in nested objects: Jackson's depth, less the
-   * request's own object and its params. A call's line holds them one level deeper.
+   * The deepest arguments a call's line holds, in nested objects: Jackson's write depth, less the
+   * line's own object, its tools and the call's entry above them.
    */
-  private static final int DEEPEST = StreamReadConstraints.DEFAULT_MAX_DEPTH - 2;
+  private static final int DEEPEST = StreamWriteConstraints.DEFAULT_MAX_DEPTH - 3;
 
   /** The tools lent and listed that the server does not mark read-only, or lists out of shape. */
   private static final List<String> NOT_OFFERED =
@@ -484,31 +487,34 @@ class ConnectorEntryIntegrationTest {
 
   @Test
   void
-      givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_then400InvalidParamsAndNothingAskedOrWritten() {
-    // Arrange: one level more is refused by the entry's reading, so this is the deepest it takes
-    HttpResponse<String> deeper = entry(eric, call("search_minutes", nested(DEEPEST + 1)));
+      givenArgumentsDeeperThanTheLineHolds_whenCalled_then400InvalidParamsAtTheReadingAndNothingAskedOrWritten() {
+    // Arrange: two levels more than the line holds, past what the reader takes at all
+    HttpResponse<String> deeper = entry(eric, call("search_minutes", nested(DEEPEST + 2)));
 
     // Act
-    HttpResponse<String> deepest = entry(eric, call("search_minutes", nested(DEEPEST)));
+    HttpResponse<String> tooDeep = entry(eric, call("search_minutes", nested(DEEPEST + 1)));
 
-    // Assert: its line could not be written, so it is refused as the reading refuses a body, and
-    // no call goes out without its record
+    // Assert: refused when the body is read, as every entry refuses a body that is no call, before
+    // the probe of the line is reached; nothing is asked and no call goes out without its record
     assertThat(deeper.statusCode()).isEqualTo(400);
-    assertThat(deepest.statusCode()).isEqualTo(400);
-    assertThat(JSON.readTree(deepest.body()))
+    assertThat(JSON.readTree(deeper.body()).path("error").path("code").asInt()).isEqualTo(-32700);
+    assertThat(tooDeep.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(tooDeep.body()))
         .isEqualTo(
             JSON.readTree(
                 "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,"
                     + "\"message\":\"Invalid params\"}}"));
+    verify(auditLog, never()).holds(any());
     assertThat(IDENTITY_PROVIDER.requests()).isZero();
     assertThat(SERVER.received()).isEmpty();
     assertThat(audit.lines()).isEmpty();
   }
 
   @Test
-  void givenArgumentsOneLevelShallower_whenCalled_thenServedWithTheirSealedLine() throws Exception {
+  void givenTheDeepestArgumentsTheLineHolds_whenCalled_thenServedWithTheirSealedLine()
+      throws Exception {
     // Act
-    HttpResponse<String> response = entry(eric, call("search_minutes", nested(DEEPEST - 1)));
+    HttpResponse<String> response = entry(eric, call("search_minutes", nested(DEEPEST)));
 
     // Assert: sent, and recorded with what was sent
     assertServed(response);

@@ -49,7 +49,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.oauth2.jwt.Jwt;
-import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamWriteConstraints;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
@@ -86,10 +87,11 @@ class ConnectorEntryTest {
   private static final int CALLS_PER_MINUTE = 2;
 
   /**
-   * The deepest arguments the lending entry reads, in nested objects: Jackson's depth, less the
-   * request's own object and its params. A call's line holds them one level deeper.
+   * The deepest arguments a call's line holds, in nested objects: Jackson's write depth, less the
+   * line's own object, its tools and the call's entry above them. The request holds them a level
+   * shallower, so the reader would take one level more, which the reading refuses.
    */
-  private static final int DEEPEST = StreamReadConstraints.DEFAULT_MAX_DEPTH - 2;
+  private static final int DEEPEST = StreamWriteConstraints.DEFAULT_MAX_DEPTH - 3;
 
   /**
    * archive's v1: a connector of its tool server, which records' employee may ask and whose airlock
@@ -573,15 +575,33 @@ class ConnectorEntryTest {
   }
 
   @Test
-  void givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_thenRefusedBeforeAnythingAndNoLine(
+  void givenArgumentsDeeperThanTheLineHolds_whenRead_thenRefusedAsMalformedBeforeTheEntry() {
+    // Act
+    Throwable refused = catchThrowable(() -> DoorRequest.parse(callBody(nested(DEEPEST + 1))));
+
+    // Assert: the lending entry's reading refuses them as a body that is no call, so the entry
+    // never sees such a call, whatever the pod's lines are written with
+    assertThat(refused).isInstanceOf(DoorRequest.Malformed.class);
+    assertThat(((DoorRequest.Malformed) refused).status()).isEqualTo(400);
+    assertThat(((DoorRequest.Malformed) refused).error()).isEqualTo(DoorErrors.INVALID_PARAMS);
+  }
+
+  @Test
+  void givenACallWhoseLineCannotBeWritten_whenCalled_thenRefusedBeforeAnythingAndNoLine(
       CapturedOutput output) {
-    // Arrange: the deepest the lending entry's reading takes, one more being no JSON it reads
-    assertThat(catchThrowable(() -> DoorRequest.parse(callBody(nested(DEEPEST + 1)))))
-        .isInstanceOf(DoorRequest.Malformed.class);
-    DoorRequest deepest = DoorRequest.parse(callBody(nested(DEEPEST)));
+    // Arrange: a call the reading would not give, its arguments one level deeper than the line
+    // holds, built as a request; it stands for any call whose line cannot be written
+    DoorRequest unwritable =
+        new DoorRequest(
+            3,
+            DoorRequest.TOOLS_CALL,
+            "search_minutes",
+            JSON.readValue(nested(DEEPEST + 1), new TypeReference<Map<String, Object>>() {}),
+            false,
+            null);
 
     // Act
-    Answer answer = entry.call(CONNECTOR, ENTRY, BORROWER, ERIC, deepest, Instant.now());
+    Answer answer = entry.call(CONNECTOR, ENTRY, BORROWER, ERIC, unwritable, Instant.now());
 
     // Assert: its line could not be written, so nothing is asked or counted, and no line is left
     assertThat(journal).isEmpty();
@@ -602,9 +622,9 @@ class ConnectorEntryTest {
   }
 
   @Test
-  void givenArgumentsOneLevelShallower_whenCalled_thenSentAndTheirLineWritten() {
+  void givenTheDeepestArgumentsTheLineHolds_whenCalled_thenSentAndTheirLineWritten() {
     // Act
-    Answer answer = call(ERIC, "search_minutes", nested(DEEPEST - 1));
+    Answer answer = call(ERIC, "search_minutes", nested(DEEPEST));
 
     // Assert: the bound is where the line stops being writable, and no shallower
     assertThat(result(answer).path("isError").asBoolean()).isFalse();

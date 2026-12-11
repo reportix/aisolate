@@ -383,7 +383,8 @@ can be retried when the oldest of the minute's calls is a minute old.
 The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#the-door-to-an-airlocks-tools) lists:
 401 for a token that is not valid, 403 for a person or a client the airlock does not admit, 404 for a version with no
 door, `-32602` for a tool the version does not list. Admission refusals and calls past the limit or to an unlisted tool
-leave one `refusal` line on the audit trail.
+leave one `refusal` line on the audit trail. A call whose arguments nest deeper than 497 levels of objects and lists
+is 400 `-32602` `Invalid params`, relayed to no one and with no line: its `tool_call` line could not hold them.
 
 Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is (in clear, as an
 exchange's, on a development install): the tool, its arguments, the data source, how many rows, the rules that

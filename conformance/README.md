@@ -1478,12 +1478,14 @@ given, sent instead of `POST`, a `GET`, a `DELETE` or an `OPTIONS` without a bod
   none.
 
 Numbers compare as decimals throughout. Each runner also checks that no model was asked, and that each relayed call
-carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod whose clock it
-moves a day between cases, so no window of the limit carries over, except a case with `listing` or `tools`: a version's
-first listing happens once per pod, and its door's tools are added from it, so each such case gets a pod of its own.
-The Python runner gives every case a pod of its own, in-process: the ASGI callable with its lifespan entered, the real
-token check over a JWKS it serves, and the real MCP client (`ToolServer`) over a transport that plays the version's MCP
-server and records each call it receives.
+carried the case's bearer, which the file cannot name. A case's values sit below the file's own levels, so a line 500
+levels deep is 506 levels deep in the file: the Java runner reads the file past Jackson's 500, and the Python runner
+compares values without recursion, which the interpreter's stack would not hold at that depth. The Java runner serves
+every case from one pod whose clock it moves a day between cases, so no window of the limit carries over, except a case
+with `listing` or `tools`: a version's first listing happens once per pod, and its door's tools are added from it, so
+each such case gets a pod of its own. The Python runner gives every case a pod of its own, in-process: the ASGI callable
+with its lifespan entered, the real token check over a JWKS it serves, and the real MCP client (`ToolServer`) over a
+transport that plays the version's MCP server and records each call it receives.
 
 What is pinned:
 
@@ -1507,7 +1509,13 @@ What is pinned:
   against the whole name (Python `re.fullmatch`, never `\w`), so a caller's text that is no tool name never reaches a
   line in clear, while a name within it goes on, the longest included. The reader's limits are Jackson's
   (`reader-limits`): 501 levels of objects and lists, the outermost counted, or a number of 1,001 digits is `-32700`;
-  500 levels holding a number of 1,000 digits are read. An `MCP-Protocol-Version` header the door does not speak is
+  500 levels holding a number of 1,000 digits are read. A `tools/call` whose `arguments` nest deeper than its
+  `tool_call` line holds them is `-32602 Invalid params` too, sent by a tool caller the door admits, nothing relayed,
+  no line and nothing taken of the limit (`arguments-deeper-than-the-line`): the line puts three levels above them
+  (the line, its `tools`, the call's entry), one more than the request does, and Jackson writes 500 levels at most, so
+  497 levels are the deepest, objects and lists alike, the arguments themselves the first. 498 objects, or 497 around a
+  list, are refused; 497 objects are relayed, and their line holds them 500 levels deep
+  (`the-deepest-arguments-the-line-holds`). An `MCP-Protocol-Version` header the door does not speak is
   refused before the body is parsed (`protocol-header-first`): `-32600 Unsupported protocol version: <value>`; one it
   speaks lets the request on.
 - **Admission**, by `admission/airlock.json`'s door rules: an airlock that names no tool caller has no door (404, no
@@ -1724,7 +1732,9 @@ What is pinned, in the order the entry checks:
 - **The door's own three** (`the-bodys-faults`), sent by a person the entry would refuse with a line: a body over
   65,536 bytes (`413`, `door/door.json`'s document), an `MCP-Protocol-Version` the entry does not speak, no JSON, no
   request object, a call naming a tool outside MCP's grammar, the borrowed form `hr-contracts/read_records` among
-  them: each refused as at the door, before anything else, with no line.
+  them: each refused as at the door, before anything else, with no line. So is a call whose arguments nest deeper
+  than its line holds them, 498 objects, sent by a person the entry serves (`arguments-deeper-than-the-line`): `400
+  -32602`, nothing listed or relayed, no line.
 - **The method** (`other-methods`): a notification is `202`, nothing asked; anything but `initialize`,
   `tools/list` and `tools/call` is `200 -32601`, no line. The handshake (`borrower-lists`) names the server
   `hr-acme/hr-contracts`, version `v2`.

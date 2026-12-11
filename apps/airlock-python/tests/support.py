@@ -1301,21 +1301,31 @@ def exact(text: str):
 
 
 def same(actual, expected, ordered: bool) -> bool:
-    """Objects with the same keys (in the same order when ``ordered``), numbers as decimals, a boolean never one."""
-    if isinstance(expected, bool) or expected is None or isinstance(expected, str):
-        return type(actual) is type(expected) and actual == expected
-    if isinstance(expected, (int, Decimal)):
-        return isinstance(actual, (int, Decimal)) and not isinstance(actual, bool) and Decimal(actual) == expected
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict):
-            return False
-        if (list(actual) != list(expected)) if ordered else (set(actual) != set(expected)):
-            return False
-        return all(same(actual[name], expected[name], ordered) for name in expected)
-    if isinstance(expected, list):
-        return (isinstance(actual, list) and len(actual) == len(expected)
-                and all(same(a, e, ordered) for a, e in zip(actual, expected)))
-    raise TypeError(type(expected).__name__)
+    """Objects with the same keys (in the same order when ``ordered``), numbers as decimals, a boolean never one.
+    Iterative, so that a value as deep as a pod reads one (500 levels) is compared within the interpreter's stack."""
+    pending = [(actual, expected)]
+    while pending:
+        actual, expected = pending.pop()
+        if isinstance(expected, bool) or expected is None or isinstance(expected, str):
+            if not (type(actual) is type(expected) and actual == expected):
+                return False
+        elif isinstance(expected, (int, Decimal)):
+            if not (isinstance(actual, (int, Decimal)) and not isinstance(actual, bool)
+                    and Decimal(actual) == expected):
+                return False
+        elif isinstance(expected, dict):
+            if not isinstance(actual, dict):
+                return False
+            if (list(actual) != list(expected)) if ordered else (set(actual) != set(expected)):
+                return False
+            pending.extend((actual[name], expected[name]) for name in reversed(expected))
+        elif isinstance(expected, list):
+            if not (isinstance(actual, list) and len(actual) == len(expected)):
+                return False
+            pending.extend(reversed(list(zip(actual, expected))))
+        else:
+            raise TypeError(type(expected).__name__)
+    return True
 
 
 def assert_same(step: str, actual, expected, ordered: bool) -> None:

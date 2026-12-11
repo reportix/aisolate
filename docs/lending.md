@@ -281,7 +281,9 @@ One question leaves two records, joined by the trace id of the exchange ([Audit]
   the person.
 - **The lending airlock** writes one `tool_call` line per borrowed call, as at the door, with `borrower` (the space, the
   airlock and the version). A refusal at the lending entry is a `refusal` line with its reason and `borrower`.
-  A list leaves no line.
+  A list leaves no line. A call whose arguments nest deeper than 497 levels, the deepest its line holds (a line nests
+  at most 500 levels, three of them above the arguments), is refused when the entry reads it, as at the door: 400
+  `-32602` `Invalid params`, nothing relayed and no line, so no lent call goes out without its record.
 - **A connector's line** is the same line with `tool_server`, the outside server's id, and the hash of the tool as the
   server listed it ([Audit, A connector's lines](audit.md#a-connectors-lines)).
 - **The version on the lending airlock's line is stated by the borrowing pod.** The secret proves the airlock, not the
