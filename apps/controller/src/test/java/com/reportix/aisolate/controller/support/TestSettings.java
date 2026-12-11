@@ -373,5 +373,29 @@ public final class TestSettings {
         s.connectors());
   }
 
+  /** The same installation letting a version borrow from {@code maxAirlocks} airlocks at most. */
+  public static ControllerProperties withMaxLendingAirlocks(
+      ControllerProperties s, int maxAirlocks) {
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        s.gateway(),
+        s.tools(),
+        new ControllerProperties.Lending(maxAirlocks),
+        s.connectors());
+  }
+
   private TestSettings() {}
 }
