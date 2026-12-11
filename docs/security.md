@@ -891,7 +891,9 @@ with no buffer and no key, since it leaves no line:
 | 11 | The call, then the conversion of the answer | A failed call in the entry's fixed sentence, its word on the line | one `tool_call` |
 
 A person the connector does not admit is judged before the exchange, so neither the identity provider nor the server
-learns that they tried. A call that cannot be recorded is refused at step 5, before anything is sent.
+learns that they tried. A call that cannot be recorded is refused before anything is sent: at step 5 when the buffer or
+the key is missing, and before it, with the body's own refusal (400, `-32602` `Invalid params`, no line), when its
+arguments are nested deeper than its line can hold ([Connectors](connectors.md#what-each-request-carries)).
 
 **The exchange.**
 

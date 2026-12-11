@@ -47,6 +47,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -74,6 +75,12 @@ class ConnectorEntryIntegrationTest {
 
   private static final String BORROWER =
       "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"version\":\"v1\"}";
+
+  /**
+   * The deepest arguments the lending entry reads, in nested objects: Jackson's depth, less the
+   * request's own object and its params. A call's line holds them one level deeper.
+   */
+  private static final int DEEPEST = StreamReadConstraints.DEFAULT_MAX_DEPTH - 2;
 
   /** The tools lent and listed that the server does not mark read-only, or lists out of shape. */
   private static final List<String> NOT_OFFERED =
@@ -477,6 +484,42 @@ class ConnectorEntryIntegrationTest {
 
   @Test
   void
+      givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_then400InvalidParamsAndNothingAskedOrWritten() {
+    // Arrange: one level more is refused by the entry's reading, so this is the deepest it takes
+    HttpResponse<String> deeper = entry(eric, call("search_minutes", nested(DEEPEST + 1)));
+
+    // Act
+    HttpResponse<String> deepest = entry(eric, call("search_minutes", nested(DEEPEST)));
+
+    // Assert: its line could not be written, so it is refused as the reading refuses a body, and
+    // no call goes out without its record
+    assertThat(deeper.statusCode()).isEqualTo(400);
+    assertThat(deepest.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(deepest.body()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,"
+                    + "\"message\":\"Invalid params\"}}"));
+    assertThat(IDENTITY_PROVIDER.requests()).isZero();
+    assertThat(SERVER.received()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenArgumentsOneLevelShallower_whenCalled_thenServedWithTheirSealedLine() throws Exception {
+    // Act
+    HttpResponse<String> response = entry(eric, call("search_minutes", nested(DEEPEST - 1)));
+
+    // Assert: sent, and recorded with what was sent
+    assertServed(response);
+    assertThat(
+            SERVER.received().stream().filter(received -> "tools/call".equals(received.method())))
+        .hasSize(1);
+    assertThat(onlyLine("tool_call").path("outcome").asString()).isEqualTo("answered");
+  }
+
+  @Test
+  void
       givenACallWithExactDecimalsANestedObjectAndNonAsciiText_whenMade_thenTheServerReadsTheSameValues() {
     // Arrange: decimals with trailing zeros, a nested object and list, text outside ASCII
     String arguments =
@@ -497,6 +540,11 @@ class ConnectorEntryIntegrationTest {
                 .isEqualTo(
                     JSON.readTree(
                         "{\"name\":\"search_minutes\",\"arguments\":" + arguments + "}")));
+  }
+
+  /** Arguments that many objects deep: {@code {"a":{"a":…{"a":1}…}}}. */
+  private static String nested(int depth) {
+    return "{\"a\":".repeat(depth) + "1" + "}".repeat(depth);
   }
 
   /** A call the server answered and the entry returned: a result that is no failure. */

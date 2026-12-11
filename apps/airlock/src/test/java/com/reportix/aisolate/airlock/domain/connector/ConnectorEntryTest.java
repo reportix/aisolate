@@ -49,6 +49,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.oauth2.jwt.Jwt;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
@@ -83,6 +84,12 @@ class ConnectorEntryTest {
   private static final String SERVER_ERROR_TEXT = "SERVER-ERROR-TEXT";
 
   private static final int CALLS_PER_MINUTE = 2;
+
+  /**
+   * The deepest arguments the lending entry reads, in nested objects: Jackson's depth, less the
+   * request's own object and its params. A call's line holds them one level deeper.
+   */
+  private static final int DEEPEST = StreamReadConstraints.DEFAULT_MAX_DEPTH - 2;
 
   /**
    * archive's v1: a connector of its tool server, which records' employee may ask and whose airlock
@@ -565,6 +572,39 @@ class ConnectorEntryTest {
         .isFalse();
   }
 
+  @Test
+  void givenArgumentsNestedTheDeepestTheEntryReads_whenCalled_thenRefusedBeforeAnythingAndNoLine() {
+    // Arrange: the deepest the lending entry's reading takes, one more being no JSON it reads
+    assertThat(catchThrowable(() -> DoorRequest.parse(callBody(nested(DEEPEST + 1)))))
+        .isInstanceOf(DoorRequest.Malformed.class);
+    DoorRequest deepest = DoorRequest.parse(callBody(nested(DEEPEST)));
+
+    // Act
+    Answer answer = entry.call(CONNECTOR, ENTRY, BORROWER, ERIC, deepest, Instant.now());
+
+    // Assert: its line could not be written, so nothing is asked or counted, and no line is left
+    assertThat(journal).isEmpty();
+    assertThat(server.sent).isNull();
+    assertThat(audit.lines()).isEmpty();
+    assertThat(answer).isEqualTo(new Answer.Malformed(DoorErrors.INVALID_PARAMS));
+  }
+
+  @Test
+  void givenArgumentsOneLevelShallower_whenCalled_thenSentAndTheirLineWritten() {
+    // Act
+    Answer answer = call(ERIC, "search_minutes", nested(DEEPEST - 1));
+
+    // Assert: the bound is where the line stops being writable, and no shallower
+    assertThat(result(answer).path("isError").asBoolean()).isFalse();
+    assertThat(journal).contains("call");
+    assertThat(audit.events())
+        .singleElement()
+        .satisfies(line -> {
+          assertThat(line.path("event").asString()).isEqualTo("tool_call");
+          assertThat(line.path("tools").path(0).path("args").isObject()).isTrue();
+        });
+  }
+
   static Stream<Arguments> answers() {
     return Stream.of(
         arguments(named("records", ROWS), "rows", 2),
@@ -672,6 +712,19 @@ class ConnectorEntryTest {
                 + arguments
                 + "}}"),
         Instant.now());
+  }
+
+  /** A call of search_minutes with those arguments, as the borrower sends it. */
+  private static String callBody(String arguments) {
+    return "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":"
+        + "\"search_minutes\",\"arguments\":"
+        + arguments
+        + "}}";
+  }
+
+  /** Arguments that many objects deep: {@code {"a":{"a":…{"a":1}…}}}. */
+  private static String nested(int depth) {
+    return "{\"a\":".repeat(depth) + "1" + "}".repeat(depth);
   }
 
   private static DoorRequest list() {

@@ -69,9 +69,10 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>A connector lends too, its tool server's read-only tools: steps 1 to 6 are the same, the
  * handshake answered from a door with no tool, asking nobody; its list and its calls go to {@link
- * ConnectorEntry}, which runs the connector's checks in its own order (for a call, the buffer and
- * the person's key, the person, the exchange, the tool server's list, the tool, the limit, the
- * call), and whose answers this controller writes as it writes its own.
+ * ConnectorEntry}, which runs the connector's checks in its own order (for a call, arguments its
+ * line could not hold, refused as step 3 refuses a body, then the buffer and the person's key, the
+ * person, the exchange, the tool server's list, the tool, the limit, the call), and whose answers
+ * this controller writes as it writes its own.
  *
  * <p>The lending airlock's {@code callers} and {@code toolCallers} are never read: the borrowing
  * airlock stands where they would. The secret never reaches a log line, a span, an exception or the
@@ -196,6 +197,9 @@ public class LendingController {
       case ConnectorEntry.Answer.Json json -> DoorHttp.answered(json.body());
       case ConnectorEntry.Answer.Error error ->
           DoorHttp.jsonRpc(HttpStatus.OK, request.id(), error.error());
+      // As step 3 refuses a body it cannot read: no id, no line
+      case ConnectorEntry.Answer.Malformed malformed ->
+          DoorHttp.jsonRpc(HttpStatus.BAD_REQUEST, null, malformed.error());
     };
   }
 

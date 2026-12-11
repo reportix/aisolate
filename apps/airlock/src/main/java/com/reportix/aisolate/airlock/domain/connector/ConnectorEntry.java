@@ -50,17 +50,19 @@ import tools.jackson.databind.json.JsonMapper;
  * stated version) and answers the handshake itself; this entry does the rest, in this order, each
  * refusal ending the request where it occurs.
  *
- * <p>A call: 3, the audit buffer and the person's key (503, nothing sent to anyone); 4, the person,
- * by role, and never a machine client (the connector's empty result, the same bytes as a server's
- * answer with nothing left, after a {@code refusal} line, reason {@code role} or {@code client});
- * 5, the exchange of the person's token, or the grant kept from an earlier one; 6, the server's
- * list, asked as the person at each request and never kept, so a tool that loses its mark stops at
- * the next; 7, the tool, which must be offered ({@code -32602}, one sentence for every cause, and a
- * {@code refusal} line, reason {@code tool}); 8, the person's limit, counted with their calls
- * through every borrower and the door ({@code -32000}, a {@code refusal} line, reason {@code
- * limit}); 9, the call and the conversion. A failure at 5, 6 or 9 is a failed call: one of the
- * entry's fixed sentences and a {@code tool_call} line with its word. Every line is written once
- * the call is over, sealed with the key step 3 took.
+ * <p>A call: first, arguments nested deeper than its line could hold, refused as the lending
+ * entry's reading refuses a body (400, {@code -32602}, nothing asked and no line), so no call is
+ * ever made or refused without its record; 3, the audit buffer and the person's key (503, nothing
+ * sent to anyone); 4, the person, by role, and never a machine client (the connector's empty
+ * result, the same bytes as a server's answer with nothing left, after a {@code refusal} line,
+ * reason {@code role} or {@code client}); 5, the exchange of the person's token, or the grant kept
+ * from an earlier one; 6, the server's list, asked as the person at each request and never kept, so
+ * a tool that loses its mark stops at the next; 7, the tool, which must be offered ({@code -32602},
+ * one sentence for every cause, and a {@code refusal} line, reason {@code tool}); 8, the person's
+ * limit, counted with their calls through every borrower and the door ({@code -32000}, a {@code
+ * refusal} line, reason {@code limit}); 9, the call and the conversion. A failure at 5, 6 or 9 is a
+ * failed call: one of the entry's fixed sentences and a {@code tool_call} line with its word. Every
+ * line is written once the call is over, sealed with the key step 3 took.
  *
  * <p>A list: 4, then 5 and 6, and the tools offered. No buffer and no key, since a list leaves no
  * line; a person not admitted is listed no tools and nobody is asked. A failure at 5 or 6 is {@code
@@ -147,6 +149,12 @@ public final class ConnectorEntry {
 
     /** A JSON-RPC error for the request's id. */
     record Error(JSONRPCError error) implements Answer {}
+
+    /**
+     * A request refused as the lending entry's reading refuses a body: 400, the error with no id,
+     * nothing asked and no line.
+     */
+    record Malformed(JSONRPCError error) implements Answer {}
   }
 
   /**
@@ -175,7 +183,7 @@ public final class ConnectorEntry {
   }
 
   /**
-   * Checks 3 to 9 (Decision 2).
+   * Checks 3 to 9 (Decision 2), after the one that keeps every call recordable.
    *
    * @param began when the request began, for its line
    * @throws AuditUnavailableException check 3: the buffer is full, or the pod seals and cannot have
@@ -188,11 +196,22 @@ public final class ConnectorEntry {
       Jwt jwt,
       DoorRequest request,
       Instant began) {
-    LentAdmission admitted = admission.admitConnectorCall(connector, jwt);
     Principal user = Principal.of(jwt.getClaims(), identity.rolesClaim());
-    Caller caller = new Caller(connector, admitted.admitted().sealingKey(), user, borrower, began);
     String tool = request.tool();
     Map<String, Object> arguments = request.arguments();
+    // First: a call whose line could not be written, its arguments nested deeper than the line
+    // holds, is never sent, nor refused with a line that could not be written either. It is
+    // refused as the reading refuses arguments that are no object, before anything is asked
+    if (!auditLog.holds(
+        line(
+            new Caller(connector, null, user, borrower, began),
+            ConnectorCallLine.Tool.failed(
+                tool, arguments, toolServer, null, ConnectorError.SERVER_FAILED),
+            AuditEvent.Outcome.ERROR))) {
+      return new Answer.Malformed(DoorErrors.INVALID_PARAMS);
+    }
+    LentAdmission admitted = admission.admitConnectorCall(connector, jwt);
+    Caller caller = new Caller(connector, admitted.admitted().sealingKey(), user, borrower, began);
     if (admitted.refused() != null) {
       // Judged before the exchange: the identity provider and the server never learn they tried
       refuse(caller, tool, arguments, admitted.refused());
@@ -395,23 +414,27 @@ public final class ConnectorEntry {
     AuditEvent.Outcome outcome =
         entry.error() == null ? AuditEvent.Outcome.ANSWERED : AuditEvent.Outcome.ERROR;
     tracing.finished(outcome.json(), null);
+    auditLog.record(line(caller, entry, outcome), caller.key());
+  }
+
+  /** The {@code tool_call} line of a call with that entry. */
+  private ConnectorCallLine line(
+      Caller caller, ConnectorCallLine.Tool entry, AuditEvent.Outcome outcome) {
     AirlockDefinition connector = caller.connector();
-    auditLog.record(
-        new ConnectorCallLine(
-            caller.began(),
-            tracing.traceId(),
-            connector.spaceId(),
-            connector.id(),
-            connector.version(),
-            connector.revision(),
-            caller.asker(),
-            caller.user().azp(),
-            caller.borrower(),
-            toolServer,
-            outcome,
-            List.of(entry),
-            caller.durationMs()),
-        caller.key());
+    return new ConnectorCallLine(
+        caller.began(),
+        tracing.traceId(),
+        connector.spaceId(),
+        connector.id(),
+        connector.version(),
+        connector.revision(),
+        caller.asker(),
+        caller.user().azp(),
+        caller.borrower(),
+        toolServer,
+        outcome,
+        List.of(entry),
+        caller.durationMs());
   }
 
   /** A call refused at the entry: one {@code refusal} line with its reason and what was asked. */

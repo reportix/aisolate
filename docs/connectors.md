@@ -78,6 +78,11 @@ The body is the tool's name and the arguments as the model wrote them.
   bounded as at any lending entry.
 - **The arguments are the model's, checked by the server alone.** AIsolate bounds their size and does not check them
   against the tool's input schema. A tool server that needs its arguments right must say so in its answer.
+- **No call without its record.** Arguments nested deeper than the call's audit line can hold (the line holds them one
+  level deeper than the request, and its JSON nests at most 500 levels) are refused first, as the lending entry
+  refuses a body it cannot read: 400 and `-32602` `Invalid params`, with no line, nothing asked of the identity
+  provider or the server and nothing taken of the person's limit. The bound is the line's in clear, whether the pod
+  seals or not, since a sealed line opens to its clear form.
 
 ## The identity provider
 

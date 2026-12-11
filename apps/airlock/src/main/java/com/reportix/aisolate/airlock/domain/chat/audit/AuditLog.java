@@ -162,6 +162,22 @@ public class AuditLog {
     return sink.enabled();
   }
 
+  /**
+   * Whether that line holds what it carries: built and written in clear as {@link #record} writes
+   * one, on any pod, nothing written, sent or counted. A sealed line opens to its clear form, so a
+   * line that could not be written in clear, its arguments nested deeper than Jackson writes, is no
+   * record on any pod; a caller that must not act without its record asks before it acts.
+   */
+  public boolean holds(ConnectorCallLine line) {
+    try {
+      jsonMapper.writeValueAsString(AuditSeal.clear(jsonMapper.valueToTree(line)));
+      return true;
+    } catch (RuntimeException unwritable) {
+      // Never logged: its message could quote what the line holds
+      return false;
+    }
+  }
+
   /** Whether a new question may be admitted: false while the sink fails closed on a full buffer. */
   public boolean accepting() {
     return sink.accepting();
