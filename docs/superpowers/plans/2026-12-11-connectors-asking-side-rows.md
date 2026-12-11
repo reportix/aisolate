@@ -82,14 +82,17 @@ confirm at approval**.
    Decision 2.
 4. **A connector's result is read in one form, or not at all.** The form is what `ConnectorResults` writes for rows
    (5.6): a JSON object; `entity` and `data_source` strings; `columns` an array of strings; `rows` an array of objects,
-   none with a member named `self` (whatever its value); `row_count` an integer equal to the number of rows;
+   none with a member named `self` or `row` (whatever its value); `row_count` an integer equal to the number of rows;
    `truncated` `true` or `false`; `labels`, `rule_version`, `rules`, `sql_hash`, `obligations_hash` and `passages`
    each absent or `null`. Other members are ignored, as a newer result's are today. Anything else from a lender of kind
    `connector` is an unreadable result: `failed`, the model told the fixed sentence, nothing of it shown, kept or
    logged. This is the stricter of the two readings of "the pod reads none [no mark] from a connector's row": a row
    that holds `self` is not shown to the model with the member the preamble defines, and no verifier is handed it. It
    also keeps plan T's line: until then a connector's result with passages is an unreadable result (it is read today
-   as k rows and none of them, which `docs/connectors.md` says).
+   as k rows and none of them, which `docs/connectors.md` says). **Ruled during execution:** `row`, the handle the model
+   cites a row by, is a key AIsolate reserves inside a row as `self` is (5.6), so `ConnectorResults` makes a record
+   holding it passages and both readers refuse a row holding it; and a member given twice, in any object, makes the
+   result unreadable in both readers, since two parses of one text must not disagree.
 5. **`more`.** Shown only for a connector's result, only when its `truncated` is `true`, as `"more": true` right
    after `row_count` and before `rows`, so the model reads it before the list: `{"evidence_id","row_count","more",
    "rows"}`. An airlock's result is shown as today whatever it holds (an airlock's tool server never writes
