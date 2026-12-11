@@ -36,11 +36,11 @@ import javax.net.ssl.SSLParameters;
 /**
  * An identity provider's token endpoint and discovery document for a connector's exchange: a JDK
  * server on 127.0.0.1 that either forwards each token request to the test Keycloak's users realm
- * and returns its answer, or answers what a test sets. It counts the requests and keeps, of each,
- * what a test asserts on: the form's parameter names, its {@code audience}, the header names and
- * the values of every header but {@code Authorization}. The form's other values and that header's
- * are kept only to be compared, never shown: nothing that holds a token or the secret is printed,
- * so a failed assertion cannot quote one.
+ * and returns its answer, until a test sets one, or answers what a test sets. It counts the
+ * requests and keeps, of each, what a test asserts on: the form's parameter names, its {@code
+ * audience}, the header names and the values of every header but {@code Authorization}. The form's
+ * other values and that header's are kept only to be compared, never shown: nothing that holds a
+ * token or the secret is printed, so a failed assertion cannot quote one.
  */
 public final class TokenEndpointStub implements AutoCloseable {
 
@@ -152,14 +152,18 @@ public final class TokenEndpointStub implements AutoCloseable {
   private final ExecutorService executor;
   private final String forwardTo;
   private final List<Received> received = new CopyOnWriteArrayList<>();
-  private volatile Answer answer = new Answer(500, "text/plain", "no answer set", null);
+  private volatile Answer answer;
   private volatile Answer discovery;
-  private volatile Duration delay = Duration.ZERO;
+  private volatile Duration delay;
+
+  /** Whether a token request is forwarded to Keycloak: one that forwards, until a test answers. */
+  private volatile boolean forwarding;
 
   private TokenEndpointStub(HttpServer server, ExecutorService executor, String forwardTo) {
     this.server = server;
     this.executor = executor;
     this.forwardTo = forwardTo;
+    defaults();
   }
 
   /** A stub that answers what a test sets; a 500 until it sets one. */
@@ -169,7 +173,8 @@ public final class TokenEndpointStub implements AutoCloseable {
 
   /**
    * A stub that forwards each token request to the test Keycloak's users realm, its body and its
-   * {@code Authorization} as received, and answers what Keycloak answered.
+   * {@code Authorization} as received, and answers what Keycloak answered; once a test sets an
+   * answer, that answer instead, until a {@link #reset()}.
    */
   public static TokenEndpointStub forwardingToKeycloak() {
     // Keycloak is read here alone: its class starts the container, which a stub that only answers
@@ -208,16 +213,37 @@ public final class TokenEndpointStub implements AutoCloseable {
     return answer(status, "application/json", body);
   }
 
-  /** Every token request answered with that status and that body of that type from now on. */
+  /**
+   * Every token request answered with that status and that body of that type from now on, by a stub
+   * that forwards too, until its {@link #reset()}.
+   */
   public TokenEndpointStub answer(int status, String contentType, String body) {
     answer = new Answer(status, contentType, body, null);
+    forwarding = false;
     return this;
   }
 
   /** Every token request answered 302, its {@code Location} that address, from now on. */
   public TokenEndpointStub redirect(URI location) {
     answer = new Answer(302, null, "", location);
+    forwarding = false;
     return this;
+  }
+
+  /**
+   * What it received is forgotten and every setting is back to its default: forwarding to Keycloak
+   * for a stub that forwards, a 500 for one that does not, its own discovery document, no delay.
+   */
+  public void reset() {
+    received.clear();
+    defaults();
+  }
+
+  private void defaults() {
+    answer = new Answer(500, "text/plain", "no answer set", null);
+    forwarding = forwardTo != null;
+    discovery = null;
+    delay = Duration.ZERO;
   }
 
   /**
@@ -292,7 +318,7 @@ public final class TokenEndpointStub implements AutoCloseable {
         Answer document = discovery;
         send(exchange, document != null ? document : namingItself());
       } else if (TOKEN_PATH.equals(path)) {
-        send(exchange, forwardTo != null ? forwarded(exchange, body) : answer);
+        send(exchange, forwarding ? forwarded(exchange, body) : answer);
       } else {
         exchange.sendResponseHeaders(404, -1);
       }

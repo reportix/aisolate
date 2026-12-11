@@ -4,6 +4,11 @@ metadata: {name: archive-v1}
 spec:
   airlock: archive
   version: v1
-  # The tool server's own tools, by its names; no model, prompt or code.
+  # The tool server's own tools, by its names: every tool the fake tool server lists, in its order;
+  # no model, prompt or code.
   connector: {toolServer: archive}
-  tools: [search_minutes]
+  tools: [
+    search_minutes, list_minutes, minute_record, read_minute, minute_pages, minute_scan, scan_only, nested_minutes,
+    own_minutes, many_minutes, wide_minutes, long_minute, failing_search, broken_search, slow_search, huge_search,
+    moved_search, asking_search, garbled_search, unmarked_search, writing_search, verbose_search, not_lent_search
+  ]
