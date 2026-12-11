@@ -33,7 +33,10 @@ public final class ExchangedTokens {
 
   /**
    * How long before a token's end its grant stops being handed out: a request given a grant at its
-   * last moment would reach the tool server with a token already expired.
+   * last moment would reach the tool server with a token already expired. It governs keeping alone:
+   * a grant exchanged just now whose end, less the margin, has already passed (a person's token
+   * within its last five seconds) still serves the one request it was exchanged for, and is not
+   * kept, so the next request exchanges anew.
    */
   public static final Duration MARGIN = Duration.ofSeconds(5);
 
