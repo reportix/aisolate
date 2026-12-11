@@ -40,14 +40,13 @@
 #
 # The borrower. By default the airlock run.sh applies, hr-space/hr-contracts, with its chat version v1 without code (the
 # AirlockVersion hr-contracts-v1, naming the stub model and a prompt): a Ready chat version of another airlock than the
-# run's, which the connector lends to and whose lending Secret the controller writes (The cluster says how to apply
-# it while run.sh writes no version). Requests to the lending port come from where a borrower's would: a short-lived
-# probe pod (the chart's helm test image, curlimages/curl, pinned by digest; non-root, seccomp RuntimeDefault, no
-# privilege escalation, every capability dropped, as the namespace's restricted Pod Security asks) that carries the
-# borrower's labels aisolate.dev/role: airlock, aisolate.dev/space, aisolate.dev/airlock and aisolate.dev/version, so
-# that the borrower's own NetworkPolicy governs its egress and the connector's ingress rule admits it. Its readiness
-# probe never passes, so the borrower's Service never sends it a request meant for the borrower. It is deleted after
-# the step, and dies by itself after ten minutes.
+# run's, which the connector lends to and whose lending Secret the controller writes. Requests to the lending port
+# come from where a borrower's would: a short-lived probe pod (the chart's helm test image, curlimages/curl, pinned by
+# digest; non-root, seccomp RuntimeDefault, no privilege escalation, every capability dropped, as the namespace's
+# restricted Pod Security asks) that carries the borrower's labels aisolate.dev/role: airlock, aisolate.dev/space,
+# aisolate.dev/airlock and aisolate.dev/version, so that the borrower's own NetworkPolicy governs its egress and the
+# connector's ingress rule admits it. Its readiness probe never passes, so the borrower's Service never sends it a
+# request meant for the borrower. It is deleted after the step, and dies by itself after ten minutes.
 #
 # The secrets. The tool server's clientSecret is made here and reaches the cluster on kubectl create's standard input,
 # never on a command line or in an annotation; the lending's secret is read from the borrower's lending Secret through
@@ -59,22 +58,12 @@
 # carrying its label e2e.aisolate.dev/run: connector, and says so; an object of its names without that label is not its
 # own, and the run refuses to start.
 #
-# The cluster. As of this writing, tests/e2e/run.sh --keep fails in three places on a machine with Helm 4 and no pull
-# credentials for the internal registry; the recorded run got past each so:
-#  - Helm 4 installs the chart's crds/ by server-side apply, which conflicts with run.sh's own kubectl apply of them
-#    (prepare_namespace): run a copy of run.sh whose helm upgrade --install also has --skip-crds.
-#  - The kind node cannot pull the chart's Keycloak image, pinned in the internal registry, without credentials: build
-#    docker/keycloak from this checkout (docker build -t aisolate/keycloak:e2e docker/keycloak), load it into the kind
-#    node as run.sh loads the controller's and the airlock's images (docker save, kind load image-archive), and give
-#    the copy's helm upgrade --install --set platform.keycloak.image.registry= --set
-#    platform.keycloak.image.repository=aisolate/keycloak --set platform.keycloak.image.tag=e2e --set
-#    platform.keycloak.image.digest=.
-#  - run.sh's deploy_airlock writes the Airlock hr-contracts with an llm and a prompt, which these resource definitions
-#    refuse, and writes no AirlockVersion: apply that Airlock by hand without them, and beside it the AirlockVersion
-#    hr-contracts-v1 (airlock: hr-contracts, version: v1, llm: stub, run.sh's prompt), then wait, as deploy_airlock
-#    does, for the discovery Deployment, the version Ready and its pod ready.
+# The cluster. The chart's tests/e2e/run.sh --keep (chart 0.2.31 or later) builds it: the kind cluster aisolate-e2e,
+# headless, with the chart's Keycloak, the stub model and the borrower, from the images aisolate/controller:local,
+# aisolate/airlock:local and aisolate/keycloak:local built from this checkout (the chart's README, End-to-end test).
+# The chart's resource definitions are its release's, which may be older than this checkout's: apply these after it.
 #
-#   (in the chart's repository) tests/e2e/run.sh --keep, or its copy, with the three above
+#   (in the chart's repository) tests/e2e/run.sh --keep
 #   kind get kubeconfig --name aisolate-e2e > /tmp/aisolate-e2e.kubeconfig
 #   KUBECONFIG=/tmp/aisolate-e2e.kubeconfig kubectl apply --server-side --force-conflicts -f crds/
 #   KUBECONFIG=/tmp/aisolate-e2e.kubeconfig uv run scripts/e2e-connector.py
