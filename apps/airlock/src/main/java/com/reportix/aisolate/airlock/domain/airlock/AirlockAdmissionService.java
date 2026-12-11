@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -29,9 +30,10 @@ import org.springframework.stereotype.Service;
  * no role among them, and for a draft its testers after those; the tool server repeats it on its
  * own reading of the token. The door to a version's tools is admitted in the same order by {@link
  * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers; the lending
- * entry by {@link Principal#lendingAdmissionFailure}, the lending in the place of both lists.
- * Discovery shows each token the airlocks whose chat or door would admit it, with the versions it
- * may use, and names a version's door only to a token the door would admit.
+ * entry by {@link Principal#lendingAdmissionFailure}, the lending in the place of both lists; a
+ * connector's entry by {@link Principal#connectorAdmissionFailure}, a person by role and never a
+ * machine client. Discovery shows each token the airlocks whose chat or door would admit it, with
+ * the versions it may use, and names a version's door only to a token the door would admit.
  */
 @Service
 @RequiredArgsConstructor
@@ -198,35 +200,81 @@ public class AirlockAdmissionService {
    *     seals and cannot have the person's key and fails closed. Nothing is relayed
    */
   public LentAdmission admitLentCall(AirlockDefinition lender, Jwt userToken) {
+    return admitCall(
+        lender,
+        userToken,
+        user -> lentFailure(lender, user).map(AirlockAdmissionService::lentReason));
+  }
+
+  /**
+   * Check 4 of a connector's entry alone, for a list, which leaves no line: whether the connector
+   * admits the token by its form ({@link Principal#connectorAdmissionFailure}). No buffer, no key,
+   * no line. A token it does not admit is listed no tools, and neither the identity provider nor
+   * the tool server is asked.
+   *
+   * @param connector the connector this pod serves
+   */
+  public boolean admitsConnector(AirlockDefinition connector, Jwt userToken) {
+    return connectorFailure(connector, Principal.of(userToken.getClaims(), properties.rolesClaim()))
+        .isEmpty();
+  }
+
+  /**
+   * A call at a connector's entry, as {@link #admitLentCall}: the buffer (503), the person's audit
+   * key (503), then check 4 ({@link Principal#connectorAdmissionFailure}): a role the connector's
+   * space or airlock lists, and never a machine client's token. All three come before the exchange,
+   * so neither the identity provider nor the tool server learns that a person the connector does
+   * not admit tried. No line is written here: the entry writes the refusal's, which names the tool.
+   *
+   * @param connector the connector this pod serves
+   * @return the connector with the key its lines are sealed with, and why the person is refused:
+   *     null when admitted, else {@code role} or {@code client}
+   * @throws AuditUnavailableException the pod cannot keep another line: its buffer is full, or it
+   *     seals and cannot have the person's key and fails closed. Nothing is asked of anyone
+   */
+  public LentAdmission admitConnectorCall(AirlockDefinition connector, Jwt userToken) {
+    return admitCall(
+        connector,
+        userToken,
+        user -> connectorFailure(connector, user).map(AirlockAdmissionService::connectorReason));
+  }
+
+  /**
+   * A call the lending entry or a connector's admitted or refused for the person.
+   *
+   * @param refused null when admitted; else a reason the entry's line takes: {@code role} or {@code
+   *     tester} at the lending entry, {@code role} or {@code client} at a connector's
+   */
+  public record LentAdmission(Admitted admitted, String refused) {}
+
+  /**
+   * A call at an entry that lends, the one sequence: the buffer, the person's key, then the person
+   * by the entry's form, whose reason the span takes when it refuses.
+   *
+   * @param refusal the entry's reason for refusing the person, empty when it admits them
+   */
+  private LentAdmission admitCall(
+      AirlockDefinition version, Jwt userToken, Function<Principal, Optional<String>> refusal) {
     return tracing.admission(span -> {
       if (!auditLog.accepting()) {
         throw new AuditUnavailableException();
       }
       Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
-      span.asked(lender, user.azp());
+      span.asked(version, user.azp());
       SealingKey key;
       try {
         // The person is the token's sub: an e-mail can change hands, a sub cannot
-        key = auditLog.sealingKey(lender.spaceId(), lender.id(), lender.version(), user.sub());
+        key = auditLog.sealingKey(version.spaceId(), version.id(), version.version(), user.sub());
       } catch (AuditKeyUnavailableException unavailable) {
         throw new AuditUnavailableException();
       }
-      String refused =
-          lentFailure(lender, user).map(AirlockAdmissionService::lentReason).orElse(null);
+      String refused = refusal.apply(user).orElse(null);
       if (refused != null) {
         span.refused(refused);
       }
-      return new LentAdmission(new Admitted(lender, key), refused);
+      return new LentAdmission(new Admitted(version, key), refused);
     });
   }
-
-  /**
-   * A call the lending entry admitted or refused for the person.
-   *
-   * @param refused null when admitted; else {@code role} or {@code tester}, a reason the lending
-   *     entry's line takes
-   */
-  public record LentAdmission(Admitted admitted, String refused) {}
 
   /** The lending form of gate 2: the lending stands where callers and toolCallers would. */
   private static Optional<Principal.AdmissionFailure> lentFailure(
@@ -244,6 +292,24 @@ public class AirlockAdmissionService {
       case ROLE -> "role";
       case TESTER -> "tester";
       case CLIENT -> throw new IllegalStateException("the lending form of gate 2 refused a client");
+    };
+  }
+
+  /** A connector's form: its space's roles and its airlock's, and its airlock's machine clients. */
+  private static Optional<Principal.AdmissionFailure> connectorFailure(
+      AirlockDefinition connector, Principal user) {
+    return user.connectorAdmissionFailure(connector.access().roles(), connector.access().clients());
+  }
+
+  /**
+   * The line's reason, of a connector's entry's closed set: a connector is no draft, so it never
+   * refuses a tester, and a reason outside the set would be no line the schema has.
+   */
+  private static String connectorReason(Principal.AdmissionFailure failure) {
+    return switch (failure) {
+      case ROLE -> "role";
+      case CLIENT -> "client";
+      case TESTER -> throw new IllegalStateException("a connector's form refused a tester");
     };
   }
 

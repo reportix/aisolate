@@ -17,11 +17,13 @@ import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.Documents;
+import com.reportix.aisolate.airlock.support.Observations;
 import com.reportix.aisolate.airlock.support.SealOpener;
 import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.URI;
@@ -30,6 +32,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -530,10 +533,15 @@ class AirlockAdmissionServiceTest {
   }
 
   private static AirlockAdmissionService service(AuditLog auditLog, AirlockCatalog catalog) {
+    return service(auditLog, catalog, ObservationRegistry.NOOP);
+  }
+
+  private static AirlockAdmissionService service(
+      AuditLog auditLog, AirlockCatalog catalog, ObservationRegistry observations) {
     IdentityProperties properties =
         new IdentityProperties("https://aisolate.example", Principal.DEFAULT_ROLES_CLAIM, null);
     return new AirlockAdmissionService(
-        catalog, properties, auditLog, new ExchangeTracing(ObservationRegistry.NOOP));
+        catalog, properties, auditLog, new ExchangeTracing(observations));
   }
 
   private static Map<String, Object> token(String email, String... roles) {
@@ -1306,8 +1314,8 @@ class AirlockAdmissionServiceTest {
 
   /**
    * An airlock of hr-acme listing employee, asked through the Acme chat, whose tools agents reaches
-   * through the door, lending v1 to workforce-cost: its v1 a connector of its tool server, its chat
-   * a chat version beside it.
+   * through the door and which a workflow tool asks as itself, lending v1 to workforce-cost: its v1
+   * a connector of its tool server, its chat a chat version beside it.
    */
   private static final String ARCHIVE =
       """
@@ -1318,7 +1326,7 @@ class AirlockAdmissionServiceTest {
       spec:
         space: hr-acme
         displayName: Archive
-        access: {roles: [employee], callers: [acme-chat], toolCallers: [agents]}
+        access: {roles: [employee], callers: [acme-chat], toolCallers: [agents], clients: [workflow-tool]}
         toolServers:
           - {id: archive, url: "https://archive.internal.example/mcp", audience: archive-api, secretRef: hr-acme-archive-ts-archive-k3x9pa}
         lending:
@@ -1418,6 +1426,188 @@ class AirlockAdmissionServiceTest {
     // Assert: the airlock's lending entry relays to an MCP server, which a connector has none of,
     // so its pod lends nothing until a connector has an entry of its own
     assertThat(lender).isEmpty();
+  }
+
+  /** The connector's pod: archive's v1 alone, its admission spans recorded in {@code spans}. */
+  private static AirlockAdmissionService connectorPod(
+      AuditLog auditLog, List<Observation.Context> spans) {
+    return service(
+        auditLog,
+        new DocumentsAirlockCatalog(Documents.parseWith(ARCHIVE), "archive", "v1"),
+        Observations.recording(spans));
+  }
+
+  /** archive's v1, the connector its pod serves. */
+  private static AirlockDefinition archiveConnector() {
+    return new DocumentsAirlockCatalog(Documents.parseWith(ARCHIVE), "archive", "v1")
+        .served()
+        .getFirst();
+  }
+
+  /** workflow-tool's own token: no e-mail, and archive's role. */
+  private static Jwt workflowTool() {
+    return jwt(
+        Map.of(
+            "sub",
+            "sa-1",
+            "azp",
+            "workflow-tool",
+            "realm_access",
+            Map.of("roles", List.of("employee"))));
+  }
+
+  /** The tags of the one span recorded: admission's, since no exchange is open around it here. */
+  private static Map<String, String> admissionSpan(List<Observation.Context> spans) {
+    assertThat(spans)
+        .extracting(Observation.Context::getContextualName)
+        .containsExactly("admission");
+    Map<String, String> tags = new HashMap<>();
+    spans
+        .getFirst()
+        .getHighCardinalityKeyValues()
+        .forEach(tag -> tags.put(tag.getKey(), tag.getValue()));
+    return tags;
+  }
+
+  @Test
+  void givenAFullBuffer_whenAConnectorCallIsAdmitted_thenAuditUnavailableAndNoKeyAsked()
+      throws Exception {
+    // Arrange: failing closed, and one line fills the buffer; eric holds archive's role
+    AuditSink full = sink(1, true);
+    full.offer("{}");
+    AirlockAdmissionService service = connectorPod(sealing(full, true), new ArrayList<>());
+    Jwt eric = through("planning-chat", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown = catchThrowable(() -> service.admitConnectorCall(archiveConnector(), eric));
+
+    // Assert: the call's line could not be kept, so nothing is sent and its key is not worth asking
+    assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
+    assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"employee", "intern"})
+  void givenAKeyThatCannotBeHadFailingClosed_whenAConnectorCallIsAdmitted_thenAuditUnavailable(
+      String role) throws Exception {
+    // Arrange: archive admits employee and refuses intern; the backend makes no key now
+    backend.answerKeys(503, "");
+    AirlockAdmissionService service =
+        connectorPod(sealing(sink(1024, true), true), new ArrayList<>());
+    Jwt asker = through("planning-chat", "u@example.com", role);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> service.admitConnectorCall(archiveConnector(), asker));
+
+    // Assert: before the person is judged, whom a refusal's line would have been sealed for
+    assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+  }
+
+  @Test
+  void givenAPersonWithoutARole_whenAConnectorCallIsAdmitted_thenRefusedRoleWithTheKey()
+      throws Exception {
+    // Arrange: an intern, whose role neither archive's space nor archive lists
+    List<Observation.Context> spans = new ArrayList<>();
+    AirlockAdmissionService service = connectorPod(sealing(sink(1024, true), true), spans);
+    Jwt intern = through("planning-chat", "u@example.com", "intern");
+
+    // Act
+    AirlockAdmissionService.LentAdmission admission =
+        service.admitConnectorCall(archiveConnector(), intern);
+
+    // Assert: refused, with the key of the token's sub that the entry seals the refusal's line
+    // with; the entry writes that line, naming the tool, so nothing is written here
+    assertThat(admission.refused()).isEqualTo("role");
+    assertThat(admission.admitted().sealingKey().keyId()).isEqualTo(AuditBackendStub.KEY_ID);
+    assertThat(backend.keyRequests()).hasSize(1);
+    JsonNode asked = backend.keyRequests().getFirst().body();
+    assertThat(asked.path("subject").asString()).isEqualTo("u-1");
+    assertThat(asked.path("airlock").asString()).isEqualTo("archive");
+    assertThat(asked.path("version").asString()).isEqualTo("v1");
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(admissionSpan(spans))
+        .containsEntry("aisolate.admitted", "false")
+        .containsEntry("aisolate.reason", "role");
+  }
+
+  @Test
+  void givenAMachineClient_whenAConnectorCallIsAdmitted_thenRefusedClient() throws Exception {
+    // Arrange: workflow-tool, one of archive's machine clients, holds archive's role too: archive's
+    // chat would admit it
+    List<Observation.Context> spans = new ArrayList<>();
+    AirlockAdmissionService service = connectorPod(sealing(sink(1024, true), true), spans);
+
+    // Act
+    AirlockAdmissionService.LentAdmission admission =
+        service.admitConnectorCall(archiveConnector(), workflowTool());
+
+    // Assert: a connector asks for a token as the person, and a machine client's names none,
+    // whatever its roles; refused with its key, as a person is, and nothing written here
+    assertThat(admission.refused()).isEqualTo("client");
+    assertThat(admission.admitted().sealingKey().keyId()).isEqualTo(AuditBackendStub.KEY_ID);
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(admissionSpan(spans))
+        .containsEntry("aisolate.admitted", "false")
+        .containsEntry("aisolate.reason", "client");
+  }
+
+  @Test
+  void givenAPersonWithARole_whenAConnectorCallIsAdmitted_thenAdmitted() throws Exception {
+    // Arrange: eric holds archive's role and comes through planning's chat, which archive does not
+    // list among its callers: the lending stands where they would
+    List<Observation.Context> spans = new ArrayList<>();
+    AirlockAdmissionService service = connectorPod(sealing(sink(1024, true), true), spans);
+    Jwt eric = through("planning-chat", "eric@example.com", "employee");
+
+    // Act
+    AirlockAdmissionService.LentAdmission admission =
+        service.admitConnectorCall(archiveConnector(), eric);
+
+    // Assert
+    assertThat(admission.refused()).isNull();
+    assertThat(admission.admitted().airlock())
+        .extracting(AirlockDefinition::id, AirlockDefinition::version)
+        .containsExactly("archive", "v1");
+    assertThat(admission.admitted().sealingKey().keyId()).isEqualTo(AuditBackendStub.KEY_ID);
+    assertThat(audit.lines()).isEmpty();
+    assertThat(admissionSpan(spans))
+        .containsEntry("aisolate.admitted", "true")
+        .doesNotContainKey("aisolate.reason");
+  }
+
+  static Stream<Arguments> tokensAtArchivesList() {
+    return Stream.of(
+        arguments(
+            named(
+                "a person with its role", through("planning-chat", "eric@example.com", "employee")),
+            true),
+        arguments(
+            named("a person without one", through("planning-chat", "u@example.com", "intern")),
+            false),
+        arguments(named("its machine client", workflowTool()), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tokensAtArchivesList")
+  void givenAList_whenAdmitted_thenNoBufferAndNoKeyAsked(Jwt token, boolean admitted)
+      throws Exception {
+    // Arrange: failing closed, with a full buffer and no key to be had, so a call would be
+    // refused 503; a list leaves no line, so neither is looked at
+    backend.answerKeys(503, "");
+    AuditSink full = sink(1, true);
+    full.offer("{}");
+    AirlockAdmissionService service = connectorPod(sealing(full, true), new ArrayList<>());
+
+    // Act
+    boolean admits = service.admitsConnector(archiveConnector(), token);
+
+    // Assert
+    assertThat(admits).isEqualTo(admitted);
+    assertThat(backend.keyRequests()).isEmpty();
   }
 
   /** Where a chat client posts to tools-desk's {@code version}. */
