@@ -112,7 +112,7 @@ class ConnectorConfigTest {
     List<String> problems = ConnectorConfig.problems(List.of(CONNECTOR), every(null, 262_144), OWN);
 
     // Assert
-    assertThat(problems).isEmpty();
+    assertThat(shown(problems)).isEmpty();
   }
 
   static Stream<Arguments> withoutAVariable() {
@@ -139,14 +139,10 @@ class ConnectorConfigTest {
     List<String> problems = ConnectorConfig.problems(List.of(CONNECTOR), properties, OWN);
 
     // Assert: the variable, and none of the values given
-    assertThat(problems)
-        .singleElement()
-        .satisfies(problem ->
-            assertThat(problem)
-                .startsWith(variable + " ")
-                .doesNotContain(SECRET)
-                .doesNotContain(URL)
-                .doesNotContain(AUDIENCE));
+    assertThat(shown(problems)).singleElement().asString().startsWith(variable + " ");
+    assertThat(problems.getFirst().contains(SECRET)).as("the secret in the problem").isFalse();
+    assertThat(problems.getFirst().contains(URL)).as("the address in the problem").isFalse();
+    assertThat(problems.getFirst().contains(AUDIENCE)).as("the audience in the problem").isFalse();
   }
 
   @Test
@@ -159,14 +155,13 @@ class ConnectorConfigTest {
     List<String> problems = ConnectorConfig.problems(List.of(CONNECTOR), properties, OWN);
 
     // Assert
-    assertThat(problems)
+    assertThat(shown(problems))
         .singleElement()
-        .satisfies(problem ->
-            assertThat(problem)
-                .startsWith("AISOLATE_CONNECTOR_TOOL_SERVER ")
-                .contains("\"ledger\"")
-                .contains("\"archive\"")
-                .doesNotContain(SECRET));
+        .asString()
+        .startsWith("AISOLATE_CONNECTOR_TOOL_SERVER ")
+        .contains("\"ledger\"")
+        .contains("\"archive\"");
+    assertThat(problems.getFirst().contains(SECRET)).as("the secret in the problem").isFalse();
   }
 
   @ParameterizedTest
@@ -177,12 +172,11 @@ class ConnectorConfigTest {
         ConnectorConfig.problems(List.of(CONNECTOR), every(null, maxAnswerBytes), OWN);
 
     // Assert
-    assertThat(problems)
+    assertThat(shown(problems))
         .singleElement()
-        .satisfies(problem ->
-            assertThat(problem)
-                .startsWith("AISOLATE_CONNECTOR_MAX_ANSWER_BYTES ")
-                .doesNotContain(String.valueOf(maxAnswerBytes)));
+        .asString()
+        .startsWith("AISOLATE_CONNECTOR_MAX_ANSWER_BYTES ")
+        .doesNotContain(String.valueOf(maxAnswerBytes));
   }
 
   @Test
@@ -197,13 +191,12 @@ class ConnectorConfigTest {
         ConnectorConfig.problems(List.of(CONNECTOR), every("aisolate", 262_144), audiences);
 
     // Assert
-    assertThat(problems)
+    assertThat(shown(problems))
         .singleElement()
-        .satisfies(problem ->
-            assertThat(problem)
-                .startsWith("AISOLATE_CONNECTOR_CLIENT_ID ")
-                .doesNotContain("aisolate-reports"));
-    assertThat(named).isEmpty();
+        .asString()
+        .startsWith("AISOLATE_CONNECTOR_CLIENT_ID ")
+        .doesNotContain("aisolate-reports");
+    assertThat(shown(named)).isEmpty();
   }
 
   static Stream<Arguments> aConnectorsVariable() {
@@ -243,8 +236,10 @@ class ConnectorConfigTest {
 
     // Assert: no pod but a connector's is given a tool server's variables, so no other pod builds
     // a connector's entry, and none holds its secret
-    assertThat(problems).hasSize(1);
-    assertThat(problems.getFirst()).startsWith(variable + " is given to a pod that serves no");
+    assertThat(shown(problems))
+        .singleElement()
+        .asString()
+        .startsWith(variable + " is given to a pod that serves no");
     assertThat(problems.getFirst().contains(value))
         .as("the variable's value in the problem")
         .isFalse();
@@ -258,7 +253,7 @@ class ConnectorConfigTest {
             List.of(CHAT), new ConnectorProperties(null, null, null, null, "", null, 262_144), OWN);
 
     // Assert
-    assertThat(problems).isEmpty();
+    assertThat(shown(problems)).isEmpty();
   }
 
   @Test
@@ -278,8 +273,10 @@ class ConnectorConfigTest {
     chat.run(started -> {
       assertThat(started).hasFailed();
       Throwable cause = NestedExceptionUtils.getMostSpecificCause(started.getStartupFailure());
-      assertThat(cause).isInstanceOf(IllegalStateException.class);
-      assertThat(cause.getMessage())
+      assertThat(cause instanceof IllegalStateException)
+          .as("the start check's IllegalStateException, not %s", cause.getClass().getName())
+          .isTrue();
+      assertThat(shown(String.valueOf(cause.getMessage())))
           .startsWith("AISOLATE_CONNECTOR_TOOL_SERVER is given to a pod that serves no connector")
           .contains(
               "; AISOLATE_CONNECTOR_CLIENT_SECRET is given to a pod that serves no connector");
@@ -301,7 +298,21 @@ class ConnectorConfigTest {
     String printed = every("aisolate", 262_144).toString();
 
     // Assert: what a log line could hold of them, the secret's presence alone
-    assertThat(printed).doesNotContain(SECRET).contains("archive").contains(URL);
+    assertThat(printed.contains(SECRET)).as("the secret in the printed properties").isFalse();
+    assertThat(shown(printed)).contains("archive").contains(URL);
+  }
+
+  /**
+   * The problems as a failed assertion may print them: the secret, should one hold it, replaced, so
+   * that a test failing because the secret leaked does not print it. Its absence is asserted apart,
+   * as a boolean.
+   */
+  private static List<String> shown(List<String> problems) {
+    return problems.stream().map(ConnectorConfigTest::shown).toList();
+  }
+
+  private static String shown(String text) {
+    return text.replace(SECRET, "<the secret>");
   }
 
   private static ConnectorProperties every(String clientId, long maxAnswerBytes) {

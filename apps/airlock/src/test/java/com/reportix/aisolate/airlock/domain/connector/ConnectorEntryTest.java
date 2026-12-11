@@ -487,7 +487,7 @@ class ConnectorEntryTest {
     // sent and the tool as it was listed
     JsonNode result = result(answer);
     assertThat(result.path("isError").asBoolean()).isTrue();
-    assertThat(result.path("content").path(0).path("text").asString()).isEqualTo(error.sentence());
+    assertTheSentence(result, error);
     assertThat(((Answer.Json) answer).body().contains(SERVER_ERROR_TEXT)).isFalse();
     JsonNode call = failedCall(error);
     assertThat(call.path("args")).isEqualTo(JSON.readTree("{\"query\":\"budget\"}"));
@@ -521,14 +521,15 @@ class ConnectorEntryTest {
     // Assert: the call keeps its record, unreadable, with what was sent and the tool as listed
     JsonNode result = result(answer);
     assertThat(result.path("isError").asBoolean()).isTrue();
-    assertThat(result.path("content").path(0).path("text").asString())
-        .isEqualTo(ConnectorError.UNREADABLE.sentence());
+    assertTheSentence(result, ConnectorError.UNREADABLE);
     JsonNode call = failedCall(ConnectorError.UNREADABLE);
     assertThat(call.path("args")).isEqualTo(JSON.readTree("{\"query\":\"budget\"}"));
     assertThat(call.path("description_hash").asString()).isEqualTo(hashOf(LISTED.getFirst()));
     assertThat(outcomeOf("tool search_minutes")).isEqualTo(ConnectorError.UNREADABLE.json());
     // What broke is named by its type alone: its message may quote the server's text
-    assertThat(output.getAll()).contains("IllegalStateException");
+    assertThat(output.getAll().contains("IllegalStateException"))
+        .as("what broke, by its type, in the log")
+        .isTrue();
     assertThat(output.getAll().contains(SERVER_ERROR_TEXT))
         .as("the server's text in the log")
         .isFalse();
@@ -647,9 +648,20 @@ class ConnectorEntryTest {
     return JSON.readTree(((Answer.Json) answer).body()).path("result");
   }
 
+  /**
+   * The answer's text is the entry's fixed sentence for that word: compared as a boolean, since a
+   * text that is not the sentence may be what the server wrote, which a failure must not print.
+   */
+  private static void assertTheSentence(JsonNode result, ConnectorError error) {
+    assertThat(result.path("content").path(0).path("text").asString().equals(error.sentence()))
+        .as("the answer's text is the fixed sentence for %s", error.json())
+        .isTrue();
+  }
+
   /** The one line, a failed call's, with that word: its call's entry. */
   private JsonNode failedCall(ConnectorError error) {
-    assertThat(audit.events()).hasSize(1);
+    // A count, never the lines: a line that should not be there may hold what the server wrote
+    assertThat(audit.events().size()).as("lines written").isEqualTo(1);
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("event").asString()).isEqualTo("tool_call");
     assertThat(line.path("outcome").asString()).isEqualTo("error");

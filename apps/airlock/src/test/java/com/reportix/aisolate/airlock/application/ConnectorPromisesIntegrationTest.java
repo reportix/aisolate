@@ -147,7 +147,8 @@ class ConnectorPromisesIntegrationTest {
     // One token of its own, from the pod's one exchange, on every request; paul's on none, in no
     // header and no body
     List<String> accepted = SERVER.acceptedTokens();
-    assertThat(accepted).hasSize(1);
+    // A count, never the list: printed, it would show every token the server accepted
+    assertThat(accepted.size()).as("tokens the server accepted").isEqualTo(1);
     assertThat(accepted.contains(paul)).as("paul's own token accepted").isFalse();
     String bearer = "Bearer " + accepted.getFirst();
     assertThat(
@@ -193,7 +194,7 @@ class ConnectorPromisesIntegrationTest {
 
     // Assert: what was measured ran as staged: sessions given and carried, every hostile answer
     // and both failed exchanges recorded with their words, the pod's log captured
-    assertThat(SERVER.sessionIds()).isNotEmpty();
+    assertThat(SERVER.sessionIds().isEmpty()).as("no session given").isFalse();
     assertThat(
             SERVER.received().stream()
                 .anyMatch(request -> request.headers().containsKey("mcp-session-id")))
@@ -207,13 +208,20 @@ class ConnectorPromisesIntegrationTest {
                 .map(line -> line.path("tools").path(0).path("error").asString()))
         .contains(
             ConnectorError.EXCHANGE_REFUSED.json(), ConnectorError.EXCHANGE_UNREACHABLE.json());
-    assertThat(output.getAll())
-        .contains("the tool server's tools/call ended server_error")
-        .contains("the connector's exchange ended exchange_refused")
-        .contains("the connector's exchange ended exchange_unreachable");
+    // Booleans, never the log itself: it is the text under suspicion
+    String log = output.getAll();
+    assertThat(log.contains("the tool server's tools/call ended server_error"))
+        .as("the pod's warning of the call that ended server_error, in the captured log")
+        .isTrue();
+    assertThat(log.contains("the connector's exchange ended exchange_refused"))
+        .as("the pod's warning of the refused exchange, in the captured log")
+        .isTrue();
+    assertThat(log.contains("the connector's exchange ended exchange_unreachable"))
+        .as("the pod's warning of the late exchange, in the captured log")
+        .isTrue();
     // Nothing secret anywhere: named by what it is, never shown
     Map<String, String> secrets = secrets(paul, refused, late);
-    assertThat(foundIn(output.getAll(), secrets)).as("in the pod's log and stdout").isEmpty();
+    assertThat(foundIn(log, secrets)).as("in the pod's log and stdout").isEmpty();
     assertThat(foundIn(spansText(), secrets)).as("in the spans").isEmpty();
     assertThat(foundIn(String.join("\n", audit.lines()), secrets))
         .as("in the audit lines")
@@ -272,8 +280,10 @@ class ConnectorPromisesIntegrationTest {
       // at the second address, so the token stays where the airlock sent it
       JsonNode result = JSON.readTree(response.body()).path("result");
       assertThat(result.path("isError").asBoolean()).isTrue();
-      assertThat(result.path("content").path(0).path("text").asString())
-          .isEqualTo(error.sentence());
+      // A boolean: an answer that is not the sentence may hold what the server wrote
+      assertThat(result.path("content").path(0).path("text").asString().equals(error.sentence()))
+          .as("the answer's text is the fixed sentence for %s", error.json())
+          .isTrue();
       assertThat(callWords()).containsExactly(Map.entry(tool, error.json()));
       assertThat(asked.get()).containsExactlyElementsOf(once);
       assertThat(second.received()).isEmpty();
@@ -394,7 +404,9 @@ class ConnectorPromisesIntegrationTest {
   /** Every finished span: its name, its attributes, its events and its status. */
   private String spansText() {
     List<SpanData> finished = finishedSpans();
-    assertThat(finished.stream().map(SpanData::getName)).contains("token exchange");
+    assertThat(finished.stream().anyMatch(span -> span.getName().equals("token exchange")))
+        .as("a token exchange span among those finished")
+        .isTrue();
     StringBuilder text = new StringBuilder();
     for (SpanData span : finished) {
       text.append(span.getName()).append(' ').append(span.getAttributes()).append('\n');
