@@ -333,6 +333,65 @@ class DocumentFormsTest {
     assertThat(errors).containsExactly(expected);
   }
 
+  static Stream<Arguments> givenAProjectVersionWithAConnectorBlock_whenScanned_thenRefused() {
+    return Stream.of(
+        arguments(named("a block", "{toolServer: archive}")),
+        // The key alone makes a connector, to the loader as here
+        arguments(named("an empty block", "{}")),
+        arguments(named("the key alone", "")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenAProjectVersionWithAConnectorBlock_whenScanned_thenRefused(String block) {
+    // Arrange
+    String yaml = PROJECT.replace("  version: v1\n", "  version: v1\n  connector: " + block + "\n");
+
+    // Act
+    InvalidFormException thrown =
+        catchThrowableOfType(InvalidFormException.class, () -> DocumentForms.scan(yaml, VARIABLES));
+
+    // Assert: a deploy brings code, which a connector never runs
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getErrors())
+        .containsExactly(
+            "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.connector: a connector takes no"
+                + " code; create it in the AIsolate UI or through the API");
+  }
+
+  static Stream<Arguments>
+      givenAProjectAirlockWithToolServers_whenScanned_thenRefusedAndNothingDropped() {
+    return Stream.of(
+        arguments(
+            named(
+                "a tool server",
+                "[{id: archive, url: \"https://archive.internal.example/mcp\", audience:"
+                    + " archive-api}]")),
+        // Read, each would withdraw every tool server the airlock defines: the key alone is refused
+        arguments(named("no tool server", "[]")),
+        arguments(named("the key alone", "")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenAProjectAirlockWithToolServers_whenScanned_thenRefusedAndNothingDropped(String block) {
+    // Arrange
+    String yaml =
+        PROJECT.replace(
+            "spec:\n  dataSources:", "spec:\n  toolServers: " + block + "\n  dataSources:");
+
+    // Act
+    InvalidFormException thrown =
+        catchThrowableOfType(InvalidFormException.class, () -> DocumentForms.scan(yaml, VARIABLES));
+
+    // Assert: refused before any form, so no airlock is saved without the tool servers it wrote
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getErrors())
+        .containsExactly(
+            "aisolate.yaml: Airlock hr-assistant: spec.toolServers: a deploy does not write an"
+                + " airlock's tool servers");
+  }
+
   @Test
   void givenAirlockDocumentWritingSomeFields_whenToAirlockForm_thenTheyReplaceAndTheRestStays() {
     // Arrange: the stored airlock lists employee and acme-batch; the file writes a name and roles
