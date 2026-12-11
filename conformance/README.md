@@ -1991,7 +1991,16 @@ The form, member by member:
   `not-json`, `NaN` in a row among them, `nan-in-a-row`), nested no deeper than the readers' 500 levels:
   `nested-too-deep` nests a member `note` 600 arrays deep, which Jackson's default limit refuses in Java and the Python
   reader's own limit refuses past 500 levels. A number of more than 1,000 digits is refused too, by Jackson's own limit
-  and the Python reader's (`a-number-of-1001-digits-in-a-row`).
+  and the Python reader's (`a-number-of-1001-digits-in-a-row`). A number outside the rows is never read as a value,
+  whatever its exponent (`an-exponent-past-every-decimal-outside-the-rows`), while a decimal in a row, nested or one a
+  member given twice replaces, is read as Jackson 3.3 reads a `BigDecimal`, with FastDoubleParser (measured), so the
+  Python reader keeps each decimal as its source text until then: the exponent's digits added up until the sum reaches
+  2^31 − 1 and any after dropped, then the fraction's digits taken off, and a result not above −2^31 or past 2^31 − 1
+  refuses the whole result (`an-exponent-…-scale-…`, `a-negative-exponent-…`, `a-fraction-…`, `digits-before-the-dot-…`,
+  `zero-past-the-largest-scale-in-a-row`, `a-long-decimal-…`, `a-decimal-of-251-digits-…`,
+  `a-row-member-twice-the-first-past-the-largest-scale`, `rows-twice-the-first-past-the-largest-scale`,
+  `an-exponent-past-every-decimal-in-a-row`), so that `1e21474836470` reads as `1E+2147483647`
+  (`an-exponent-whose-last-digit-is-dropped-…`).
 - `entity` and `data_source`: strings.
 - `columns`: an array of strings.
 - `rows`: an array of objects, none with a member named `self`, whatever its value (`true`, `false`, `null`): `self`

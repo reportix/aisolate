@@ -204,3 +204,28 @@ def test_given_a_value_deeper_than_the_interpreter_recurses_when_its_depth_is_me
 
     # Assert
     assert measured == 5_000
+
+
+def test_given_decimals_and_integers_when_read_keeping_decimals_then_each_decimal_its_source_text() -> None:
+    # Arrange: a decimal no Decimal holds, which read_text refuses, and one in a member given twice
+    text = '{"a":1e1000000000000000000,"b":[78000.00,41000],"c":1.5,"c":2}'
+
+    # Act
+    read = jsonw.read_text_keeping_decimals(text, lambda pairs: pairs)
+
+    # Assert: the pairs as written, a name given twice with each value, and an integer still an int
+    assert [name for name, _ in read] == ["a", "b", "c", "c"]
+    a, b, first_c, last_c = (value for _, value in read)
+    assert isinstance(a, jsonw.Number) and a.text == "1e1000000000000000000"
+    assert b[0].text == "78000.00" and type(b[1]) is int and b[1] == 41000
+    assert first_c.text == "1.5" and type(last_c) is int and last_c == 2
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param('{"a":NaN}', id="NaN"), pytest.param('{"a":' + "1" * 1001 + "}", id="a number of 1001 digits"),
+    pytest.param("[" * 501 + "]" * 501, id="501 levels"), pytest.param("{} {}", id="a second value"),
+])
+def test_given_a_text_read_text_refuses_when_read_keeping_decimals_then_refused_alike(text) -> None:
+    # Act, Assert
+    with pytest.raises(ValueError):
+        jsonw.read_text_keeping_decimals(text)

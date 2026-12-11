@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import decimal
+import re
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -102,16 +103,92 @@ class OutsideRows:
 
 def outside_rows(text: str | None) -> OutsideRows | None:
     """The rows of the text when it is a connector's; None for any other text, one that is no JSON or nests past the
-    reader's depth included. Never raises, never logs: everything it reads is a lender's text."""
+    reader's depth included, or whose rows hold a decimal Java's evidence refuses (:func:`_decimal`). Never raises,
+    never logs: everything it reads is a lender's text."""
     if not isinstance(text, str):
         return None
     try:
-        node = jsonw.read_text(text)
-    except (ValueError, decimal.InvalidOperation):
-        # What read_text raises, its depth included (it turns a RecursionError into a ValueError), and a number whose
-        # exponent no Decimal holds, which Java's BigDecimal refuses too: a text of no connector's form like any other
+        # Decimals as written: Java converts only the rows' (ToolEvidence.read), and never a member it skips
+        node = jsonw.read_text_keeping_decimals(text, _object)
+    except ValueError:
+        # Its depth included: the reader turns a RecursionError into a ValueError
         return None
-    return OutsideRows(ToolEvidence.of(node), node["truncated"]) if _of_a_connector(node) else None
+    if not _of_a_connector(node) or not _rows_read(node):
+        return None
+    return OutsideRows(ToolEvidence.of(node), node["truncated"])
+
+
+class _Twice(dict):
+    """An object with a name given twice: each name's last value, as both readers take it, and in ``replaced`` the
+    names and values the last ones replaced, which Jackson converts all the same where it binds them."""
+
+    replaced: list[tuple[str, Any]]
+
+
+def _object(pairs: list[tuple[str, Any]]) -> dict:
+    read = dict(pairs)
+    if len(read) == len(pairs):
+        return read
+    twice = _Twice(read)
+    last = {name: at for at, (name, _) in enumerate(pairs)}
+    twice.replaced = [(name, value) for at, (name, value) in enumerate(pairs) if last[name] != at]
+    return twice
+
+
+def _rows_read(node: dict) -> bool:
+    """The rows' decimals, nested ones included, made ``Decimal``s in place, and every object a plain dict; False when
+    one is a decimal Java refuses. Checked too: each value a member given twice replaced, in a row or as a copy of
+    ``rows``, since Jackson converts every value it binds, a replaced one as much as the last."""
+    pending: list = [node["rows"], *(value for name, value in getattr(node, "replaced", ()) if name == "rows")]
+    while pending:
+        held = pending.pop()
+        if isinstance(held, jsonw.Number):
+            if _decimal(held.text) is None:
+                return False
+            continue
+        if isinstance(held, dict):
+            pending.extend(value for _, value in getattr(held, "replaced", ()))
+            places = held.keys()
+        elif isinstance(held, list):
+            places = range(len(held))
+        else:
+            continue
+        for place in places:
+            value = held[place]
+            if isinstance(value, jsonw.Number):
+                value = _decimal(value.text)
+                if value is None:
+                    return False
+            elif isinstance(value, _Twice):
+                pending.extend(replaced for _, replaced in value.replaced)
+                value = dict(value)
+            if isinstance(value, (dict, list)):
+                pending.append(value)
+            held[place] = value
+    return True
+
+
+# A JSON decimal as the parser has checked it: sign, digits before the dot, after it, the exponent's sign and digits
+_DECIMAL = re.compile(r"(-?)(\d+)(?:\.(\d+))?(?:[eE]([-+]?)(\d+))?")
+# BigDecimal's scale is a Java int
+_SCALE = 2**31
+
+
+def _decimal(written: str) -> decimal.Decimal | None:
+    """A decimal of a row as the Java airlock's evidence holds it: Jackson 3.3 reads a BigDecimal with FastDoubleParser
+    (``USE_FAST_BIG_NUMBER_PARSER``, on by default), which adds the exponent's digits up until the sum reaches
+    2^31 - 1, drops any after, then takes the fraction's digits off; None unless that is above -2^31 and at most
+    2^31 - 1, which it refuses. The value is ``Decimal(written)``'s wherever no digit was dropped (measured on
+    Jackson 3.3.0: conformance/cases/lending/outside-rows.json)."""
+    sign, whole, fraction, negative, digits = _DECIMAL.fullmatch(written).groups()
+    exponent = 0
+    for digit in digits or "":
+        if exponent < _SCALE - 1:
+            exponent = 10 * exponent + int(digit)
+    exponent = (-exponent if negative == "-" else exponent) - len(fraction or "")
+    if not -_SCALE < exponent < _SCALE:
+        return None
+    return decimal.Decimal(f"{sign}{whole}{fraction or ''}E{exponent}")
 
 
 def _of_a_connector(node: Any) -> bool:

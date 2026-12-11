@@ -158,10 +158,21 @@ def read_text(text: str):
     ValueError for a text it refuses (no JSON, a second value, NaN or Infinity, or past one of the reader's limits on
     depth, a number's digits and a name), a decimal as a ``Decimal`` and an integer as an ``int``, so that a value
     keeps what was sent. A byte-order mark is no JSON text, as there."""
+    return _read_text(text, lambda digits: decimal.Decimal(_digits(digits)))
+
+
+def read_text_keeping_decimals(text: str, pairs=None):
+    """:func:`read_text`, refusing the same texts, but each decimal kept as its source text, a :class:`Number`, for a
+    reader that converts only the values Jackson binds (``evidence.outside_rows``): Jackson never converts a member it
+    skips, and a ``Decimal`` refuses an exponent it takes. An integer is still an ``int``, which no conversion refuses.
+    ``pairs``, when given, makes each object from its names and values as written, a name given twice with each."""
+    return _read_text(text, lambda digits: Number(_digits(digits)), pairs)
+
+
+def _read_text(text: str, decimal_of, pairs=None):
     try:
-        value = json.loads(text, parse_int=lambda digits: int(_digits(digits)),
-                           parse_float=lambda digits: decimal.Decimal(_digits(digits)),
-                           parse_constant=_not_a_number)
+        value = json.loads(text, parse_int=lambda digits: int(_digits(digits)), parse_float=decimal_of,
+                           parse_constant=_not_a_number, object_pairs_hook=pairs)
     except RecursionError:
         raise ValueError("nested deeper than the reader takes") from None
     _walk(value, _utf16_length, strings=False)
@@ -169,9 +180,10 @@ def read_text(text: str):
 
 
 class Number:
-    """A number of the open's answer, as its source text: never a ``str``, so that it is never mistaken for one, and
-    never converted, since Jackson's reader takes a value that neither a ``Decimal`` nor a float holds
-    (``1e9999999999999999999``), and a conversion would refuse the answer for it."""
+    """A number of the open's answer, or a decimal of a connector's result before its rows are read, as its source
+    text: never a ``str``, so that it is never mistaken for one, and never converted, since Jackson's reader takes a
+    value that neither a ``Decimal`` nor a float holds (``1e9999999999999999999``), and a conversion would refuse the
+    answer for it."""
 
     __slots__ = ("text",)
 
