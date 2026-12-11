@@ -34,8 +34,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * refuses itself on that port, by its error page, and so is every request to a pod that lends from
  * no version ({@link AirlockAdmissionService#lender}): it serves none, several, a gateway or a
  * version that is a connector. All of it exists when the controller names a lending directory,
- * which it does for every chat version and every connector and for no gateway; without one the
- * pod opens no such port.
+ * which it does for every chat version and every connector and for no gateway; without one the pod
+ * opens no such port.
  */
 @Configuration
 @Conditional(LendingPort.DirectorySet.class)
