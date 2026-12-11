@@ -288,8 +288,9 @@ kept.** Where the design leaves a reading to the plan, or the code gives a reaso
 - Produces, in the test realm `acme`:
   - `aisolate`: a confidential client, `secret` `aisolate-exchange-secret`, every flow off (standard, implicit, direct
     access grants, service accounts), `attributes {"standard.token.exchange.enabled": "true"}`, its
-    `defaultClientScopes` the realm's defaults (`web-origins`, `acr`, `profile`, `roles`, `basic`, `email`) and
-    `archive-api`;
+    `defaultClientScopes` the realm's seven defaults (`web-origins`, `acr`, `profile`, `roles`, `basic`, `email`,
+    `aisolate`, as a client made in Keycloak's console gets them: without `aisolate` the exchange with no `audience`
+    names no AIsolate audience, and the design measured that it does) and `archive-api`;
   - `aisolate-closed`: the same without the attribute, `secret` `aisolate-closed-secret`;
   - `archive-api` and `ledger-api`: confidential clients with every flow off, which nobody signs in to (the tool
     servers);
