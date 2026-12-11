@@ -1,6 +1,7 @@
 package com.reportix.aisolate.airlock.support;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSObject;
@@ -65,9 +66,12 @@ public final class TestIssuer implements AutoCloseable {
   public List<String> properties() {
     return List.of(
         "spring.security.oauth2.resourceserver.jwt.issuer-uri=" + ISSUER,
-        "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://127.0.0.1:"
-            + server.getAddress().getPort()
-            + "/certs");
+        "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=" + jwkSetUri());
+  }
+
+  /** Where its keys are served. */
+  public String jwkSetUri() {
+    return "http://127.0.0.1:" + server.getAddress().getPort() + "/certs";
   }
 
   /**
@@ -91,11 +95,21 @@ public final class TestIssuer implements AutoCloseable {
     all.put("aud", "aisolate");
     all.put("iat", now);
     all.put("exp", now + 3600);
+    return signed(null, all);
+  }
+
+  /**
+   * Exactly these claims, nothing added, signed with the issuer's key: a token a check must refuse
+   * for its type or its times alone.
+   *
+   * @param type the header's {@code typ}; null for none
+   */
+  public String signed(JOSEObjectType type, Map<String, Object> claims) {
     try {
       JWSObject jws =
           new JWSObject(
-              new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
-              new Payload(all));
+              new JWSHeader.Builder(JWSAlgorithm.RS256).type(type).keyID(key.getKeyID()).build(),
+              new Payload(claims));
       jws.sign(new RSASSASigner(key));
       return jws.serialize();
     } catch (JOSEException e) {

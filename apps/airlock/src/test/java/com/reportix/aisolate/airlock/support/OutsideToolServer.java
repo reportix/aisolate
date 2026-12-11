@@ -33,6 +33,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
@@ -56,9 +57,12 @@ import tools.jackson.databind.node.ObjectNode;
  * JSON-RPC 2.0 message, no batch (400). After the handshake, every request carries the {@code
  * MCP-Protocol-Version} the server answered (400) and, while it gives sessions, the session it gave
  * (400 without one, 404 for one it forgot or never gave); an {@code initialize} carries none (400).
- * A notification is answered 202; a response, 202 when it answers a request of the server's own,
- * 400 otherwise. An unknown method is answered {@code -32601}; an unknown tool, a call without a
- * name, arguments that are no object and a cursor it never gave, {@code -32602}.
+ * A session is its opener's: another bearer naming it is answered 404, as for a session it never
+ * gave. On a session, no request but a {@code ping} comes before its {@code
+ * notifications/initialized} (400). A notification is answered 202; a response, 202 when it answers
+ * a request of the server's own, 400 otherwise. An unknown method is answered {@code -32601}; an
+ * unknown tool, a call without a name, arguments that are no object and a cursor it never gave,
+ * {@code -32602}.
  *
  * <p>It never prints what it holds: no token, no session id, no header value. {@link Received}
  * prints the names of the headers alone; the tokens it accepted and the sessions it gave are handed
@@ -80,6 +84,9 @@ public final class OutsideToolServer implements AutoCloseable {
    * seconds, so that a tool named slow is slow.
    */
   private static final Duration SLOW = Duration.ofSeconds(20);
+
+  /** Where an endless answer stops all the same: 64 MiB, far past any bound a test sets. */
+  private static final long ENDLESS = 64L * 1024 * 1024;
 
   private static final String PATH = "/mcp";
 
@@ -147,9 +154,12 @@ public final class OutsideToolServer implements AutoCloseable {
     public static TokenCheck keycloak(
         String jwkSetUri, String issuer, String audience, String client) {
       NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
-      // No clock skew: a token past its exp is refused however recently it ended, as the
+      // Spring's own checks, the token's type among them, which a validator set alone would drop;
+      // and no clock skew: a token past its exp is refused however recently it ended, as the
       // connector must never send one
-      decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
+      decoder.setJwtValidator(
+          JwtValidators.createDefaultWithValidators(
+              List.of(new JwtTimestampValidator(Duration.ZERO))));
       return new TokenCheck(decoder, issuer, audience, client);
     }
 
@@ -206,7 +216,8 @@ public final class OutsideToolServer implements AutoCloseable {
    *     otherwise, and always under {@link TokenCheck#anyBearer()}
    * @param audience that token's {@code aud}; empty otherwise
    * @param client that token's {@code azp}
-   * @param refused its token failed the check, and it was answered 401
+   * @param refused its token failed the check, and it was answered 401; or it named a session
+   *     another bearer opened, and it was answered 404
    */
   public record Received(
       String method,
@@ -247,6 +258,13 @@ public final class OutsideToolServer implements AutoCloseable {
   private final Set<String> accepted = Collections.synchronizedSet(new LinkedHashSet<>());
   private final List<String> given = new CopyOnWriteArrayList<>();
   private final Set<String> live = ConcurrentHashMap.newKeySet();
+
+  /** The sessions whose {@code notifications/initialized} came. */
+  private final Set<String> initialized = ConcurrentHashMap.newKeySet();
+
+  /** Each session given, with the token that opened it: never printed. */
+  private final Map<String, String> openers = new ConcurrentHashMap<>();
+
   private final Set<String> unmarked = ConcurrentHashMap.newKeySet();
 
   /** The ids of the server's own requests not yet answered, as JSON text. */
@@ -263,11 +281,15 @@ public final class OutsideToolServer implements AutoCloseable {
   private volatile int listStatus;
   private volatile String protocolVersion;
   private volatile boolean eventStream;
+  private volatile boolean streamCutShort;
+  private volatile boolean endless;
 
   private OutsideToolServer(HttpServer server, ExecutorService executor, TokenCheck check) {
     this.server = server;
     this.executor = executor;
     this.check = check;
+    // Not among the defaults: a reset keeps it, as it keeps the sessions given
+    this.sessions = true;
     defaults();
   }
 
@@ -311,8 +333,10 @@ public final class OutsideToolServer implements AutoCloseable {
   }
 
   /**
-   * What it received and accepted is forgotten and every setting is back to its default; the
-   * sessions it gave stay live, so that a pod holding one goes on after another test's reset.
+   * What it received and accepted is forgotten and every setting is back to its default but {@link
+   * #sessions}, which stays as it was; the sessions it gave stay live, so that a pod holding one
+   * goes on after another test's reset, and a fake shared by tests that give none goes on giving
+   * none.
    */
   public void reset() {
     received.clear();
@@ -322,6 +346,7 @@ public final class OutsideToolServer implements AutoCloseable {
 
   /**
    * Whether {@code initialize} gives a session, and later requests must carry it: by default, yes.
+   * A {@link #reset()} keeps it.
    */
   public void sessions(boolean give) {
     sessions = give;
@@ -330,6 +355,7 @@ public final class OutsideToolServer implements AutoCloseable {
   /** Every session given so far answers 404 from now on, as a server that restarted. */
   public void forgetSessions() {
     live.clear();
+    initialized.clear();
   }
 
   /** That tool is listed without its annotations from now on, as a server that dropped its mark. */
@@ -388,6 +414,24 @@ public final class OutsideToolServer implements AutoCloseable {
     eventStream = on;
   }
 
+  /**
+   * Whether every answer sent as a stream ends before its response, the events before it sent: by
+   * default, no. {@code asking_search}'s stream then holds its request and its notification alone,
+   * and a stream of one response holds nothing.
+   */
+  public void streamCutShort(boolean on) {
+    streamCutShort = on;
+  }
+
+  /**
+   * Whether {@code huge_search}'s answer never ends: by default, no. As JSON, one text that never
+   * closes; as a stream ({@link #eventStream}), notifications that never stop, each small, so that
+   * only a bound on the whole answer stops them. It goes on until the client leaves.
+   */
+  public void endless(boolean on) {
+    endless = on;
+  }
+
   /** Releases every waiting answer, then stops. */
   @Override
   public void close() {
@@ -396,7 +440,6 @@ public final class OutsideToolServer implements AutoCloseable {
   }
 
   private void defaults() {
-    sessions = true;
     pageSize = Integer.MAX_VALUE;
     repeatCursor = false;
     delay = SLOW;
@@ -405,6 +448,8 @@ public final class OutsideToolServer implements AutoCloseable {
     listStatus = 200;
     protocolVersion = PROTOCOL_VERSION;
     eventStream = false;
+    streamCutShort = false;
+    endless = false;
     unmarked.clear();
   }
 
@@ -431,6 +476,10 @@ public final class OutsideToolServer implements AutoCloseable {
             : null;
     String token = bearer(headers);
     Verdict verdict = check.verdict(token);
+    String session = single(headers, "Mcp-Session-Id");
+    String opener = session == null ? null : openers.get(session);
+    // Another person's bearer on a session: it is not theirs to go on with
+    boolean stranger = opener != null && !opener.equals(token);
     received.add(
         new Received(
             method,
@@ -440,10 +489,15 @@ public final class OutsideToolServer implements AutoCloseable {
             verdict.subject(),
             verdict.audience(),
             verdict.client(),
-            !verdict.accepted()));
+            !verdict.accepted() || stranger));
     if (!verdict.accepted()) {
       exchange.getResponseHeaders().add("WWW-Authenticate", "Bearer");
       status(exchange, 401);
+      return;
+    }
+    if (stranger) {
+      // As for a session it never gave: the answer tells the stranger nothing of it
+      status(exchange, 404);
       return;
     }
     accepted.add(token);
@@ -473,7 +527,6 @@ public final class OutsideToolServer implements AutoCloseable {
       return;
     }
     boolean initialize = "initialize".equals(method) && body.has("id");
-    String session = single(headers, "Mcp-Session-Id");
     if (initialize) {
       if (session != null || headers.containsKey("Mcp-Session-Id")) {
         status(exchange, 400);
@@ -495,6 +548,9 @@ public final class OutsideToolServer implements AutoCloseable {
     }
     if (method != null) {
       if (!body.has("id")) {
+        if ("notifications/initialized".equals(method) && session != null) {
+          initialized.add(session);
+        }
         status(exchange, 202);
         return;
       }
@@ -503,7 +559,15 @@ public final class OutsideToolServer implements AutoCloseable {
         status(exchange, 400);
         return;
       }
-      request(exchange, method, id, params, headers.getFirst("Authorization"));
+      if (!initialize
+          && !"ping".equals(method)
+          && session != null
+          && !initialized.contains(session)) {
+        // The client has not said it is ready: the lifecycle allows it a ping alone
+        status(exchange, 400);
+        return;
+      }
+      request(exchange, method, id, params, token);
       return;
     }
     boolean response = body.has("id") && (body.has("result") != body.has("error"));
@@ -511,18 +575,18 @@ public final class OutsideToolServer implements AutoCloseable {
   }
 
   private void request(
-      HttpExchange exchange, String method, JsonNode id, JsonNode params, String authorization)
+      HttpExchange exchange, String method, JsonNode id, JsonNode params, String token)
       throws IOException, InterruptedException {
     switch (method) {
-      case "initialize" -> initialize(exchange, id, params);
+      case "initialize" -> initialize(exchange, id, params, token);
       case "ping" -> respond(exchange, id, JSON.createObjectNode());
       case "tools/list" -> list(exchange, id, params);
-      case "tools/call" -> call(exchange, id, params, authorization);
+      case "tools/call" -> call(exchange, id, params, token);
       default -> error(exchange, id, -32601, "Method not found");
     }
   }
 
-  private void initialize(HttpExchange exchange, JsonNode id, JsonNode params)
+  private void initialize(HttpExchange exchange, JsonNode id, JsonNode params, String token)
       throws IOException, InterruptedException {
     Thread.sleep(listDelay);
     if (!params.path("protocolVersion").isString()
@@ -542,6 +606,7 @@ public final class OutsideToolServer implements AutoCloseable {
       String session = HexFormat.of().formatHex(bytes);
       live.add(session);
       given.add(session);
+      openers.put(session, token);
       exchange.getResponseHeaders().add("Mcp-Session-Id", session);
     }
     respond(exchange, id, result);
@@ -593,7 +658,7 @@ public final class OutsideToolServer implements AutoCloseable {
     return listed;
   }
 
-  private void call(HttpExchange exchange, JsonNode id, JsonNode params, String authorization)
+  private void call(HttpExchange exchange, JsonNode id, JsonNode params, String token)
       throws IOException, InterruptedException {
     if (!params.path("name").isString()
         || (params.has("arguments") && !params.get("arguments").isObject())) {
@@ -645,12 +710,18 @@ public final class OutsideToolServer implements AutoCloseable {
               exchange,
               id,
               -32603,
-              SERVER_ERROR_TEXT + ": the old search service refused " + authorization);
+              SERVER_ERROR_TEXT + ": the old search service refused Bearer " + token);
       case "slow_search" -> {
         Thread.sleep(delay);
         respond(exchange, id, texts(ordinary(name)));
       }
-      case "huge_search" -> respond(exchange, id, texts(repeated(HUGE_LINE, 300_000)));
+      case "huge_search" -> {
+        if (endless) {
+          endless(exchange, id);
+        } else {
+          respond(exchange, id, texts(repeated(HUGE_LINE, 300_000)));
+        }
+      }
       case "moved_search" -> {
         URI other = redirectTo;
         exchange.getResponseHeaders().add("Location", (other != null ? other : url()).toString());
@@ -728,16 +799,56 @@ public final class OutsideToolServer implements AutoCloseable {
     exchange.getResponseBody().write(bytes);
   }
 
-  /** Each message one event, flushed as it is written, the stream ended after the last. */
-  private static void stream(HttpExchange exchange, List<ObjectNode> messages) throws IOException {
+  /**
+   * Each message one event, flushed as it is written, the stream ended after the last; or, cut
+   * short, before the first response.
+   */
+  private void stream(HttpExchange exchange, List<ObjectNode> messages) throws IOException {
     exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
     exchange.getResponseHeaders().add("Cache-Control", "no-cache");
     exchange.sendResponseHeaders(200, 0);
     OutputStream out = exchange.getResponseBody();
     for (ObjectNode message : messages) {
-      out.write(
-          ("event: message\ndata: " + JSON.writeValueAsString(message) + "\n\n").getBytes(UTF_8));
+      if (streamCutShort && !message.has("method")) {
+        return;
+      }
+      out.write(event(message));
       out.flush();
+    }
+  }
+
+  private static byte[] event(ObjectNode message) {
+    return ("event: message\ndata: " + JSON.writeValueAsString(message) + "\n\n").getBytes(UTF_8);
+  }
+
+  /**
+   * {@code huge_search}'s answer without end, until the client leaves: a write then fails, which
+   * ends the exchange. It stops at {@link #ENDLESS} all the same, so that a client that reads on
+   * cannot keep the fake writing past the test.
+   */
+  private void endless(HttpExchange exchange, JsonNode id) throws IOException {
+    OutputStream out = exchange.getResponseBody();
+    byte[] each;
+    if (eventStream) {
+      exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+      exchange.sendResponseHeaders(200, 0);
+      ObjectNode progress = JSON.createObjectNode();
+      progress.put("jsonrpc", "2.0");
+      progress.put("method", "notifications/message");
+      progress.putObject("params").put("level", "info").put("data", HUGE_LINE);
+      each = event(progress);
+    } else {
+      exchange.getResponseHeaders().add("Content-Type", "application/json");
+      exchange.sendResponseHeaders(200, 0);
+      out.write(
+          ("{\"jsonrpc\":\"2.0\",\"id\":"
+                  + JSON.writeValueAsString(id)
+                  + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"")
+              .getBytes(UTF_8));
+      each = HUGE_LINE.getBytes(UTF_8);
+    }
+    for (long written = 0; written < ENDLESS; written += each.length) {
+      out.write(each);
     }
   }
 

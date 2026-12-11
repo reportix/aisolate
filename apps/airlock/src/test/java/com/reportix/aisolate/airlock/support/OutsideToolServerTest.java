@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.nimbusds.jose.JOSEObjectType;
 import com.reportix.aisolate.airlock.infrastructure.http.ServerSentEvents;
 import com.reportix.aisolate.airlock.support.OutsideToolServer.Received;
 import com.reportix.aisolate.airlock.support.OutsideToolServer.TokenCheck;
@@ -13,12 +14,15 @@ import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -36,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -128,7 +133,7 @@ class OutsideToolServerTest {
           assertThat(received.audience()).contains("aisolate").doesNotContain(ARCHIVE_API);
           assertThat(received.client()).isEqualTo("acme-chat");
         });
-    assertThat(server.acceptedTokens()).isEmpty();
+    assertThat(server.acceptedTokens().isEmpty()).as("no token accepted").isTrue();
   }
 
   @Test
@@ -211,7 +216,75 @@ class OutsideToolServerTest {
     // Assert
     assertThat(response.statusCode()).isEqualTo(401);
     assertThat(server.received()).singleElement().satisfies(r -> assertThat(r.refused()).isTrue());
-    assertThat(server.acceptedTokens()).isEmpty();
+    assertThat(server.acceptedTokens().isEmpty()).as("no token accepted").isTrue();
+  }
+
+  /** A token of the test's own issuer, for archive-api, and the status the server answers it. */
+  record Checked(UnaryOperator<Map<String, Object>> claims, JOSEObjectType type, int status) {}
+
+  static Stream<Arguments> tokensTheChecksJudge() {
+    return Stream.of(
+        arguments(
+            named(
+                "a token of its issuer for it, the case that shows the check can accept",
+                new Checked(claims -> claims, JOSEObjectType.JWT, 200))),
+        arguments(
+            named(
+                "a token that ended a second ago",
+                new Checked(
+                    claims -> {
+                      claims.put("exp", Instant.now().getEpochSecond() - 1);
+                      return claims;
+                    },
+                    JOSEObjectType.JWT,
+                    401))),
+        arguments(
+            named(
+                "a token not valid for thirty seconds more",
+                new Checked(
+                    claims -> {
+                      claims.put("nbf", Instant.now().getEpochSecond() + 30);
+                      return claims;
+                    },
+                    JOSEObjectType.JWT,
+                    401))),
+        arguments(
+            named(
+                "a token of another type, a logout token's",
+                new Checked(claims -> claims, new JOSEObjectType("logout+jwt"), 401))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tokensTheChecksJudge")
+  void givenATokenSpringsDefaultChecksJudge_whenSent_thenAnsweredAsTheyJudgeIt(Checked checked) {
+    // Arrange: an issuer of the test's own, whose tokens may hold any times and any type; Spring's
+    // checks with no clock skew judge them, as they judge the realm's
+    try (TestIssuer issuer = TestIssuer.start()) {
+      server =
+          OutsideToolServer.start(
+              TokenCheck.keycloak(issuer.jwkSetUri(), TestIssuer.ISSUER, ARCHIVE_API, CLIENT));
+      long now = Instant.now().getEpochSecond();
+      Map<String, Object> claims = new LinkedHashMap<>();
+      claims.put("iss", TestIssuer.ISSUER);
+      claims.put("sub", "eric-subject");
+      claims.put("aud", ARCHIVE_API);
+      claims.put("azp", CLIENT);
+      claims.put("iat", now);
+      claims.put("exp", now + 60);
+      String token = issuer.signed(checked.type(), checked.claims().apply(claims));
+
+      // Act
+      HttpResponse<String> response = post(initialize(1), handshakeHeaders(token));
+
+      // Assert
+      assertThat(response.statusCode()).isEqualTo(checked.status());
+      assertThat(server.received())
+          .singleElement()
+          .satisfies(r -> assertThat(r.refused()).isEqualTo(checked.status() == 401));
+      assertThat(server.acceptedTokens().contains(token))
+          .as("the token accepted")
+          .isEqualTo(checked.status() == 200);
+    }
   }
 
   @Test
@@ -257,7 +330,9 @@ class OutsideToolServerTest {
 
     // Assert
     assertThat(initialized.statusCode()).isEqualTo(200);
-    assertThat(initialized.headers().firstValue("Mcp-Session-Id")).isEmpty();
+    assertThat(initialized.headers().firstValue("Mcp-Session-Id").isEmpty())
+        .as("no session given")
+        .isTrue();
     assertThat(listed).isEqualTo(200);
     assertThat(server.sessionIds()).isEmpty();
   }
@@ -722,6 +797,7 @@ class OutsideToolServerTest {
     String session = initialized.headers().firstValue("Mcp-Session-Id").orElse("");
     Map<String, String> asNegotiated = headers(session);
     asNegotiated.put("MCP-Protocol-Version", "2025-03-26");
+    post(notification("notifications/initialized"), asNegotiated);
     int listed = post(request(2, "tools/list", null), asNegotiated).statusCode();
     int called = post(call(3, "minute_record"), asNegotiated).statusCode();
 
@@ -753,6 +829,140 @@ class OutsideToolServerTest {
     assertThat(server.received()).hasSize(1);
     assertThat(server.acceptedTokens()).containsExactly(ANY);
     assertThat(server.sessionIds()).hasSize(1);
+  }
+
+  @Test
+  void givenSessionsOff_whenReset_thenStillOff() {
+    // Arrange
+    server = OutsideToolServer.start(TokenCheck.anyBearer());
+    server.sessions(false);
+
+    // Act
+    server.reset();
+    HttpResponse<String> initialized = post(initialize(1), handshakeHeaders(ANY));
+
+    // Assert: a fake shared by tests that give no session goes on giving none
+    assertThat(initialized.statusCode()).isEqualTo(200);
+    assertThat(initialized.headers().firstValue("Mcp-Session-Id").isEmpty())
+        .as("no session given")
+        .isTrue();
+    assertThat(server.sessionIds()).isEmpty();
+  }
+
+  @Test
+  void givenAHandshakeWithoutItsInitializedNotification_whenRequestsFollow_thenRefusedButAPing() {
+    // Arrange: an initialize answered, its notification not yet sent
+    server = OutsideToolServer.start(TokenCheck.anyBearer());
+    String session =
+        post(initialize(1), handshakeHeaders(ANY))
+            .headers()
+            .firstValue("Mcp-Session-Id")
+            .orElse("");
+
+    // Act
+    int early = post(request(2, "tools/list", null), headers(session)).statusCode();
+    int ping = post(request(3, "ping", null), headers(session)).statusCode();
+    int notified = post(notification("notifications/initialized"), headers(session)).statusCode();
+    int ready = post(request(4, "tools/list", null), headers(session)).statusCode();
+
+    // Assert
+    assertThat(List.of(early, ping, notified, ready)).containsExactly(400, 200, 202, 200);
+  }
+
+  @Test
+  void givenASessionOneBearerOpened_whenAnotherBearerNamesIt_then404AndRecordedRefused() {
+    // Arrange
+    server = OutsideToolServer.start(TokenCheck.anyBearer());
+    String session = handshake();
+    Map<String, String> stranger = headers(session);
+    stranger.put("Authorization", "Bearer outside-other-token");
+
+    // Act
+    int strangers = post(request(2, "tools/list", null), stranger).statusCode();
+    int openers = post(request(3, "tools/list", null), headers(session)).statusCode();
+
+    // Assert: the session stays its opener's
+    assertThat(List.of(strangers, openers)).containsExactly(404, 200);
+    List<Received> received = server.received();
+    assertThat(received.get(received.size() - 2).refused()).isTrue();
+    assertThat(received.getLast().refused()).isFalse();
+    assertThat(server.acceptedTokens()).containsExactly(ANY);
+  }
+
+  static Stream<Arguments> streamsCutShort() {
+    return Stream.of(
+        arguments(
+            named("asking_search, its request and its notification sent", "asking_search"),
+            false,
+            List.of("sampling/createMessage", "notifications/message")),
+        arguments(
+            named("a stream of one response, as every answer streams", "minute_record"),
+            true,
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("streamsCutShort")
+  void givenStreamsCutShort_whenAToolsAnswerStreams_thenItEndsBeforeItsResponse(
+      String tool, boolean eventStream, List<String> methods) throws IOException {
+    // Arrange: the handshake made first, its answer whole
+    server = OutsideToolServer.start(TokenCheck.anyBearer());
+    String session = handshake();
+    server.eventStream(eventStream);
+    server.streamCutShort(true);
+
+    // Act
+    HttpResponse<String> response = post(call(5, tool), headers(session));
+
+    // Assert: the events before the response, and nothing after them
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.headers().firstValue("Content-Type")).hasValue("text/event-stream");
+    List<JsonNode> events = events(response.body());
+    assertThat(events.stream().map(event -> event.path("method").asString()))
+        .containsExactlyElementsOf(methods);
+    assertThat(events.stream().noneMatch(event -> event.has("result") || event.has("error")))
+        .as("no response in the stream")
+        .isTrue();
+  }
+
+  @ParameterizedTest(name = "as a stream: {0}")
+  @ValueSource(booleans = {false, true})
+  void givenEndlessAnswers_whenTheHugeToolIsCalled_thenItsAnswerGoesOnPastAnyBound(
+      boolean eventStream) throws IOException, InterruptedException {
+    // Arrange: a client of the test's own, which it can abort with the answer unread, where
+    // closing one would wait for the answer's end
+    server = OutsideToolServer.start(TokenCheck.anyBearer());
+    String session = handshake();
+    server.eventStream(eventStream);
+    server.endless(true);
+    int far = 4 * 262_144;
+    HttpClient client = HttpClient.newHttpClient();
+
+    // Act: four times platform.connectors.maxAnswerBytes' default read, then the client leaves
+    HttpResponse<InputStream> response;
+    byte[] read;
+    try {
+      response =
+          client.send(
+              postRequest(call(5, "huge_search"), headers(session)),
+              HttpResponse.BodyHandlers.ofInputStream());
+      try (InputStream body = response.body()) {
+        read = body.readNBytes(far);
+      }
+    } finally {
+      client.shutdownNow();
+    }
+
+    // Assert: a stream holds no response among its events, however far it is read
+    assertThat(response.headers().firstValue("Content-Type"))
+        .hasValue(eventStream ? "text/event-stream" : "application/json");
+    assertThat(read).hasSize(far);
+    String text = new String(read, UTF_8);
+    if (eventStream) {
+      assertThat(text).doesNotContain("\"result\"").contains("notifications/message");
+    } else {
+      assertThat(text).startsWith("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\"");
+    }
   }
 
   @Test
