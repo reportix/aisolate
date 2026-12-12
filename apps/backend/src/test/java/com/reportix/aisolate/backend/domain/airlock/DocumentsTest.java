@@ -376,7 +376,9 @@ class DocumentsTest {
                 [{"id":"archive","url":"https://archive.internal.example/mcp",
                   "audience":"archive-api","secretRef":"hr-space-hr-contracts-ts-archive-k3x9pa"}]
                 """));
-    assertThat(yaml).doesNotContain("s3cret-Value-7", "clientSecret", "clientId");
+    assertThat(yaml.contains("s3cret-Value-7")).as("the client secret in the document").isFalse();
+    assertThat(yaml.contains("clientSecret")).as("clientSecret in the document").isFalse();
+    assertThat(yaml.contains("clientId")).as("clientId in the document").isFalse();
     assertThat(
             ConfigurationLoader.parse(
                     Map.of(

@@ -266,7 +266,8 @@ class AuditKeyIntegrationTest {
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(403);
-    assertThat(response.body()).doesNotContain(subject, presented);
+    assertThat(response.body().contains(presented)).as("the token in the answer").isFalse();
+    assertThat(response.body()).doesNotContain(subject);
     assertThat(rowsOf(subject)).isZero();
   }
 
@@ -369,7 +370,8 @@ class AuditKeyIntegrationTest {
     // Assert: no row for the subject, nor for whatever else the body could have been read as
     assertThat(response.statusCode()).isEqualTo(400);
     assertThat(JSON.readTree(response.body()).path("detail").asString()).contains(named);
-    assertThat(response.body()).doesNotContain(subject, token);
+    assertThat(response.body().contains(token)).as("the token in the answer").isFalse();
+    assertThat(response.body()).doesNotContain(subject);
     assertThat(rowsOf(subject)).isZero();
     assertThat(rows()).isEqualTo(stored);
   }

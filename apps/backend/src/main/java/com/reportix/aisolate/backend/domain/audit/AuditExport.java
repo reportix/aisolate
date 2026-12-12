@@ -156,9 +156,10 @@ public class AuditExport {
         // line does
         String borrower = airlock(line.path("borrower"));
         if (borrower != null) pdf.field("Borrower", borrower);
-        // A connector's call went to an outside tool server, which only the line names
+        // A connector's call went to an outside tool server, which only the line names; an empty
+        // name names none
         String toolServer = text(line.path("tool_server"));
-        if (toolServer != null) pdf.field("Tool server", toolServer);
+        if (!blank(toolServer)) pdf.field("Tool server", toolServer);
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
@@ -294,13 +295,25 @@ public class AuditExport {
   private static String returned(JsonNode tool) {
     JsonNode passages = tool.path("passages");
     if (passages.isIntegralNumber()) {
-      return passages.asLong() + (passages.asLong() == 1 ? " passage" : " passages");
+      return count(passages, "passage");
     }
     JsonNode rows = tool.path("rows");
     if (rows.isIntegralNumber()) {
-      return rows.asLong() + (rows.asLong() == 1 ? " row" : " rows");
+      return count(rows, "row");
     }
     return null;
+  }
+
+  /**
+   * "1 row", "3 rows": a whole number and what it counts. A pod's line is stored unchecked, so a
+   * count beyond a long, which no long can be read from, is printed as its digits.
+   */
+  private static String count(JsonNode whole, String noun) {
+    if (!whole.canConvertToLong()) {
+      return whole.bigIntegerValue() + " " + noun + "s";
+    }
+    long n = whole.asLong();
+    return n + " " + noun + (n == 1 ? "" : "s");
   }
 
   /**

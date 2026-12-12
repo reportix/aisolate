@@ -94,7 +94,9 @@ class UserTokensTest {
         .isExactlyInstanceOf(IdentityProviderUnavailableException.class)
         .hasMessage("identity provider unavailable");
     for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
-      assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
+      assertThat(String.valueOf(cause.getMessage()).contains(token))
+          .as("the token in a cause's message")
+          .isFalse();
     }
   }
 
@@ -130,7 +132,9 @@ class UserTokensTest {
         .isGreaterThanOrEqualTo(UserTokens.WAIT)
         .isLessThan(UserTokens.WAIT.plusSeconds(1));
     for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
-      assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
+      assertThat(String.valueOf(cause.getMessage()).contains(token))
+          .as("the token in a cause's message")
+          .isFalse();
     }
   }
 
@@ -213,7 +217,9 @@ class UserTokensTest {
         .isExactlyInstanceOf(UserTokenRefusedException.class)
         .hasMessage("user token refused");
     for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
-      assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
+      assertThat(String.valueOf(cause.getMessage()).contains(token))
+          .as("the token in a cause's message")
+          .isFalse();
     }
   }
 

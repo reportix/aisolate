@@ -183,7 +183,7 @@ class CredentialRevealIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(body).doesNotContain("hunter2");
+    assertThat(body.contains("hunter2")).as("the password in the answer").isFalse();
     CredentialRepository.Event last = rows.events(REF).getLast();
     assertThat(last.action()).isEqualTo("reveal_refused");
     assertThat(last.reason()).isEqualTo("stale_login");
@@ -206,7 +206,7 @@ class CredentialRevealIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(body).doesNotContain("hunter2");
+    assertThat(body.contains("hunter2")).as("the password in the answer").isFalse();
     assertThat(rows.events(REF).getLast().reason()).isEqualTo("wrong_client");
   }
 
@@ -308,7 +308,7 @@ class CredentialRevealIntegrationTest {
     // Assert
     String body =
         result.andExpect(status().isForbidden()).andReturn().getResponse().getContentAsString();
-    assertThat(body).doesNotContain(CLIENT_SECRET);
+    assertThat(body.contains(CLIENT_SECRET)).as("the client secret in the answer").isFalse();
     assertThat(rows.events(TS_REF)).hasSize(before);
   }
 
@@ -331,7 +331,7 @@ class CredentialRevealIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(body).doesNotContain(CLIENT_SECRET);
+    assertThat(body.contains(CLIENT_SECRET)).as("the client secret in the answer").isFalse();
     CredentialRepository.Event last = rows.events(TS_REF).getLast();
     assertThat(last.action()).isEqualTo("reveal_refused");
     assertThat(last.reason()).isEqualTo("stale_login");

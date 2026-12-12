@@ -727,7 +727,8 @@ class DeployIntegrationTest {
         .containsExactly(
             "Airlock hr-assistant: data_sources[0].password: no cluster is configured to keep it"
                 + " in a Secret");
-    assertThat(response.body()).doesNotContain("hunter2").doesNotContain("reader");
+    assertThat(response.body().contains("hunter2")).as("the password in the answer").isFalse();
+    assertThat(response.body().contains("reader")).as("the username in the answer").isFalse();
     assertThat(revision()).isEqualTo(4);
   }
 

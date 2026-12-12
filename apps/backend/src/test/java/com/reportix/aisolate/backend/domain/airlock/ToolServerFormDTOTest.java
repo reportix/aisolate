@@ -42,8 +42,10 @@ class ToolServerFormDTOTest {
     // Assert: read in, never written out, so neither a stored definition nor an answer nor a log
     // line holds it
     assertThat(row.clientSecret()).isEqualTo("s3cret-Value-7");
-    assertThat(written).doesNotContain("s3cret-Value-7", "client_secret");
-    assertThat(logged).doesNotContain("s3cret-Value-7", "client_secret");
+    assertThat(written.contains("s3cret-Value-7")).as("the client secret written").isFalse();
+    assertThat(written.contains("client_secret")).as("client_secret written").isFalse();
+    assertThat(logged.contains("s3cret-Value-7")).as("the client secret logged").isFalse();
+    assertThat(logged.contains("client_secret")).as("client_secret logged").isFalse();
     assertThat(logged).startsWith("ToolServerFormDTO{").contains("\"client_id\":\"aisolate\"");
   }
 

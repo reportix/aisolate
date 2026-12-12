@@ -49,8 +49,9 @@ class LlmFormDTOTest {
     assertThat(errors).isEmpty();
     assertThat(row.bringsCredentials()).isTrue();
     assertThat(row.secretData()).containsExactly(Map.entry("apiKey", "sk-s3cret"));
-    assertThat(stored).doesNotContain("sk-s3cret", "api_key");
-    assertThat(row.toString()).doesNotContain("sk-s3cret");
+    assertThat(stored.contains("sk-s3cret")).as("the API key stored").isFalse();
+    assertThat(stored.contains("api_key")).as("api_key stored").isFalse();
+    assertThat(row.toString().contains("sk-s3cret")).as("the API key printed").isFalse();
     assertThat(row.toLlm().secretRef()).isNull();
   }
 
@@ -78,9 +79,12 @@ class LlmFormDTOTest {
             Map.of("accessKeyId", "AKIDT3ST81", "secretAccessKey", "aws-s3cret-82"));
     assertThat(row.credentialField()).isEqualTo("access_key_id");
     assertThat(row.secretKind()).isEqualTo("llm");
-    assertThat(stored)
-        .doesNotContain("AKIDT3ST81", "aws-s3cret-82", "access_key_id", "secret_access_key");
-    assertThat(row.toString()).doesNotContain("AKIDT3ST81", "aws-s3cret-82");
+    assertThat(stored.contains("AKIDT3ST81")).as("the access key id stored").isFalse();
+    assertThat(stored.contains("aws-s3cret-82")).as("the secret key stored").isFalse();
+    assertThat(stored.contains("access_key_id")).as("access_key_id stored").isFalse();
+    assertThat(stored.contains("secret_access_key")).as("secret_access_key stored").isFalse();
+    assertThat(row.toString().contains("AKIDT3ST81")).as("the access key id printed").isFalse();
+    assertThat(row.toString().contains("aws-s3cret-82")).as("the secret key printed").isFalse();
     assertThat(row.toLlm().secretRef()).isNull();
   }
 
@@ -178,6 +182,6 @@ class LlmFormDTOTest {
 
     // Assert
     assertThat(errors).singleElement().asString().startsWith("llms[0].url: carries");
-    assertThat(errors.getFirst()).doesNotContain("hunter2");
+    assertThat(errors.getFirst().contains("hunter2")).as("the password in the error").isFalse();
   }
 }

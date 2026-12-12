@@ -92,8 +92,12 @@ class AirlockFormDTOTest {
     assertThat(written.path("roles").valueStream().map(JsonNode::asString))
         .containsExactly("employee");
     assertThat(written.path("data_sources").path(0).path("secret_ref").asString()).isEmpty();
-    assertThat(written.toString()).doesNotContain("s3cret", "reader", "username", "password");
-    assertThat(form.toString()).doesNotContain("s3cret", "reader");
+    assertThat(written.toString().contains("s3cret")).as("the password written").isFalse();
+    assertThat(written.toString().contains("reader")).as("the username written").isFalse();
+    assertThat(written.toString().contains("username")).as("username written").isFalse();
+    assertThat(written.toString().contains("password")).as("password written").isFalse();
+    assertThat(form.toString().contains("s3cret")).as("the password printed").isFalse();
+    assertThat(form.toString().contains("reader")).as("the username printed").isFalse();
   }
 
   @Test

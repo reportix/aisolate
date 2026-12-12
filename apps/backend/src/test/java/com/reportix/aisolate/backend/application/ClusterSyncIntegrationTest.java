@@ -259,8 +259,8 @@ class ClusterSyncIntegrationTest {
     HttpResponse<String> response = put(AIRLOCK_PATH, form("Again.", "n3w-pass"));
 
     // Assert
+    assertThat(response.body().contains("n3w-pass")).as("the new password in the answer").isFalse();
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-    assertThat(response.body()).doesNotContain("n3w-pass");
     String renewed = secretRefOf(resource(AIRLOCKS, "cluster-assistant"));
     assertThat(renewed).isNotEqualTo(old);
     assertThat(decode(client.secrets().inNamespace("aisolate").withName(renewed).get(), "password"))
@@ -318,7 +318,7 @@ class ClusterSyncIntegrationTest {
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(200);
-    assertThat(response.body()).doesNotContain("d0cs");
+    assertThat(response.body().contains("d0cs")).as("the password in the answer").isFalse();
     String secretRef =
         JSON.readTree(response.body()).path("data_sources").path(0).path("secret_ref").asString();
     assertThat(secretRef).matches("cluster-lab-ds-hr-documents-[a-z0-9]{6}");
@@ -361,7 +361,9 @@ class ClusterSyncIntegrationTest {
 
     // Assert
     CredentialRepository.Row row = rows.find(ref).orElseThrow();
-    assertThat(new String(row.ciphertext(), StandardCharsets.ISO_8859_1)).doesNotContain(password);
+    assertThat(new String(row.ciphertext(), StandardCharsets.ISO_8859_1).contains(password))
+        .as("the password in the sealed row")
+        .isFalse();
     assertThat(row.keyId()).matches("[0-9a-f]{8}");
     assertThat(row.nonce()).hasSize(12);
     assertThat(row.ownerKind()).isEqualTo("space");
@@ -433,7 +435,7 @@ class ClusterSyncIntegrationTest {
     // Assert
     assertThat(response.statusCode()).isEqualTo(403);
     assertThat(JSON.readTree(response.body()).path("reason").asString()).isEqualTo("no_auth_time");
-    assertThat(response.body()).doesNotContain("r3veal-me");
+    assertThat(response.body().contains("r3veal-me")).as("the password in the answer").isFalse();
     assertThat(rows.events(ref).getLast().action()).isEqualTo("reveal_refused");
   }
 
@@ -1028,9 +1030,10 @@ class ClusterSyncIntegrationTest {
     HttpResponse<String> freed = admin("DELETE", "/v1/data-sources/acme_hr", "", null);
 
     // Assert
+    assertThat(created.body().contains("l3dger")).as("the password in the answer").isFalse();
+    assertThat(created.body().contains("auditor")).as("the username in the answer").isFalse();
     assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
     assertThat(created.headers().firstValue("AIsolate-Cluster")).contains("applied");
-    assertThat(created.body()).doesNotContain("l3dger", "auditor");
     assertThat(secretRef).matches("aisolate-ds-ledger-[a-z0-9]{6}");
     assertThat(decode(secret, "password")).isEqualTo("l3dger");
     assertThat(secret.getMetadata().getOwnerReferences())
@@ -1086,7 +1089,7 @@ class ClusterSyncIntegrationTest {
     assertThat(secret.getMetadata().getOwnerReferences())
         .singleElement()
         .satisfies(owner -> assertThat(owner.getKind()).isEqualTo("Airlock"));
-    assertThat(updated.body()).doesNotContain("hunter2");
+    assertThat(updated.body().contains("hunter2")).as("the password in the answer").isFalse();
   }
 
   @Test
@@ -1129,8 +1132,8 @@ class ClusterSyncIntegrationTest {
     HttpResponse<String> deleted = admin("DELETE", "/v1/llms/gpt", "", null);
 
     // Assert: the key in a Secret of the Global's, named in its document, never in a response
+    assertThat(created.body().contains("sk-l1ve-k3y")).as("the API key in the answer").isFalse();
     assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
-    assertThat(created.body()).doesNotContain("sk-l1ve-k3y");
     assertThat(secretRef).matches("aisolate-llm-gpt-[a-z0-9]{6}");
     assertThat(decode(secret, "apiKey")).isEqualTo("sk-l1ve-k3y");
     assertThat(secret.getMetadata().getOwnerReferences())
@@ -1168,8 +1171,8 @@ class ClusterSyncIntegrationTest {
     HttpResponse<String> response = put(SPACE_PATH, JSON.writeValueAsString(space));
 
     // Assert
+    assertThat(response.body().contains("sk-sp4ce-k3y")).as("the API key in the answer").isFalse();
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-    assertThat(response.body()).doesNotContain("sk-sp4ce-k3y");
     JsonNode gpt = JSON.readTree(response.body()).path("llms").get(1);
     assertThat(gpt.path("id").asString()).isEqualTo("gpt");
     String secretRef = gpt.path("secret_ref").asString();
@@ -1210,8 +1213,11 @@ class ClusterSyncIntegrationTest {
     HttpResponse<String> moved = put(SPACE_PATH, JSON.writeValueAsString(again));
 
     // Assert: both keys in a Secret of the Space's, named in its document, never in a response
+    assertThat(saved.body().contains("AKIDCLUSTER81"))
+        .as("the access key id in the answer")
+        .isFalse();
+    assertThat(saved.body().contains("aws-s3cret-82")).as("the secret key in the answer").isFalse();
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
-    assertThat(saved.body()).doesNotContain("AKIDCLUSTER81", "aws-s3cret-82");
     assertThat(claude.path("id").asString()).isEqualTo("claude");
     assertThat(secretRef).matches("cluster-lab-llm-claude-[a-z0-9]{6}");
     assertThat(decode(secret, "accessKeyId")).isEqualTo("AKIDCLUSTER81");
@@ -1226,7 +1232,10 @@ class ClusterSyncIntegrationTest {
     assertThat(moved.statusCode()).isEqualTo(400);
     assertThat(JSON.readTree(moved.body()).path("errors").get(0).asString())
         .isEqualTo("llms[0].access_key_id: required again with a new url");
-    assertThat(moved.body()).doesNotContain("AKIDCLUSTER81", "aws-s3cret-82");
+    assertThat(moved.body().contains("AKIDCLUSTER81"))
+        .as("the access key id in the answer")
+        .isFalse();
+    assertThat(moved.body().contains("aws-s3cret-82")).as("the secret key in the answer").isFalse();
   }
 
   @Test
@@ -1253,7 +1262,9 @@ class ClusterSyncIntegrationTest {
     assertThat(refused.statusCode()).isEqualTo(400);
     assertThat(JSON.readTree(refused.body()).path("errors").valueStream().map(JsonNode::asString))
         .containsExactly("llms[0].access_key_id: required again with a new provider");
-    assertThat(refused.body()).doesNotContain("bedrock-api-k3y");
+    assertThat(refused.body().contains("bedrock-api-k3y"))
+        .as("the API key in the answer")
+        .isFalse();
   }
 
   @Test
@@ -1422,7 +1433,7 @@ class ClusterSyncIntegrationTest {
         .isEqualTo(
             "Airlock cluster-assistant: data_sources[0].password: the cluster did not take the"
                 + " credentials; nothing was saved");
-    assertThat(refused.body()).doesNotContain("hunter2");
+    assertThat(refused.body().contains("hunter2")).as("the password in the answer").isFalse();
     assertThat(stored.statusCode()).isEqualTo(200);
     JsonNode cluster = JSON.readTree(stored.body()).path("cluster");
     assertThat(cluster.path("applied").asBoolean()).isFalse();

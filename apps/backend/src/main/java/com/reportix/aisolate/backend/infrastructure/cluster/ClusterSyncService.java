@@ -30,6 +30,7 @@ import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,8 +75,9 @@ public class ClusterSyncService implements AutoCloseable {
   public static final Duration PODS_PATIENCE = Duration.ofSeconds(45);
 
   /**
-   * How long {@link #statusOf} waits for the API server, to connect and for its answer. A page
-   * waits for that read, and its answer goes on without the state.
+   * How long {@link #statusOf} waits for the API server to connect, and as long again for its
+   * answer: a read gives up within about twice this, 4 s. A page waits for that read, and its
+   * answer goes on without the state.
    */
   static final Duration GLANCE_PATIENCE = Duration.ofSeconds(2);
 
@@ -624,11 +626,12 @@ public class ClusterSyncService implements AutoCloseable {
   /**
    * The state the controller last reported on the AirlockVersion of that name for the spec it
    * holds: its {@code status.phase} and {@code status.problems}, read with one {@code GET}, which
-   * the backend's Role allows, not tried again and given up after {@link #GLANCE_PATIENCE}. Empty
-   * without a cluster, when the cluster holds no such resource, when the controller has written no
-   * status on it yet or none for its spec since the last save ({@link #ofTheCurrentSpec}), and when
-   * the read fails: the state is an addition to an answer, which goes on without it. A failure is
-   * logged naming the resource and the answer's code, never its body.
+   * the backend's Role allows, not tried again, and given up after {@link #GLANCE_PATIENCE} to
+   * connect or as long again for the answer, about 4 s at most. Empty without a cluster, when the
+   * cluster holds no such resource, when the controller has written no status on it yet or none for
+   * its spec since the last save ({@link #ofTheCurrentSpec}), and when the read fails: the state is
+   * an addition to an answer, which goes on without it. A failure is logged naming the resource and
+   * the answer's code, or without an answer the class of what failed, never its body.
    *
    * @param name the AirlockVersion's {@code metadata.name}, {@code <airlock>-<version>}
    */
@@ -645,13 +648,14 @@ public class ClusterSyncService implements AutoCloseable {
               .withName(name)
               .get();
     } catch (RuntimeException failed) {
-      // The exception's message may quote what the API server answered: its code alone is logged.
+      // The exception's message may quote what the API server answered: its code alone is logged,
+      // else the class of what failed, which the client wraps in its own exception (a timeout).
       log.warn(
           "the state of AirlockVersion {} could not be read: {}",
           name,
           failed instanceof KubernetesClientException answered && answered.getCode() > 0
               ? "HTTP " + answered.getCode()
-              : failed.getClass().getSimpleName());
+              : Objects.requireNonNullElse(failed.getCause(), failed).getClass().getSimpleName());
       return Optional.empty();
     }
     if (resource == null

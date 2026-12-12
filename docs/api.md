@@ -333,8 +333,8 @@ lending first`).
 version's `GET` also carries `cluster_status: {phase, problems}`, the state the controller reported on the version:
 `phase` is `Pending`, `Ready` or `Invalid`, and `problems` its sentences. It is carried by that `GET` alone, for a
 connector alone: it is `null` on any other version, in a list, on the answer of a create and of an update, without a
-cluster, when the one read (no retry, two seconds) fails, and while the controller has not yet reported on the
-version's current spec (its `observedGeneration` is below the spec's `generation`).
+cluster, when the one read (no retry; two seconds to connect and two for the answer) fails, and while the controller
+has not yet reported on the version's current spec (its `observedGeneration` is below the spec's `generation`).
 
 **The marks.** `borrowed[].outside` and the Build route's `tools[].outside` are `true` when the airlock a borrowed name
 names lends that tool to this airlock now from a connector. The answer document's `evidence` carries `outside` too

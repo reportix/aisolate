@@ -922,6 +922,6 @@ class VersionFormDTOTest {
 
     // Assert
     assertThat(errors).singleElement().asString().startsWith("llms[0].url: carries");
-    assertThat(errors.getFirst()).doesNotContain("hunter2");
+    assertThat(errors.getFirst().contains("hunter2")).as("the password in the error").isFalse();
   }
 }

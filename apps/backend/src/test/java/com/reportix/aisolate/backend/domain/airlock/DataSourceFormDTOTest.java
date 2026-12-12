@@ -36,8 +36,12 @@ class DataSourceFormDTOTest {
     // Assert
     assertThat(errors).isEmpty();
     assertThat(row.bringsCredentials()).isTrue();
-    assertThat(stored).doesNotContain("reader", "s3cret", "username", "password");
-    assertThat(row.toString()).doesNotContain("reader", "s3cret");
+    assertThat(stored.contains("reader")).as("the username stored").isFalse();
+    assertThat(stored.contains("s3cret")).as("the password stored").isFalse();
+    assertThat(stored.contains("username")).as("username stored").isFalse();
+    assertThat(stored.contains("password")).as("password stored").isFalse();
+    assertThat(row.toString().contains("reader")).as("the username printed").isFalse();
+    assertThat(row.toString().contains("s3cret")).as("the password printed").isFalse();
     assertThat(row.toDataSource().secretRef()).isNull();
   }
 
@@ -84,7 +88,7 @@ class DataSourceFormDTOTest {
 
     // Assert
     assertThat(errors).singleElement().asString().startsWith("data_sources[0].url: carries");
-    assertThat(errors.getFirst()).doesNotContain("hunter2");
+    assertThat(errors.getFirst().contains("hunter2")).as("the password in the error").isFalse();
   }
 
   @Test

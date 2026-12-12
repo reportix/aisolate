@@ -850,8 +850,10 @@ class ClusterSyncServiceTest {
   }
 
   @Test
-  void givenAnApiServerSlowToAnswer_whenTheStateIsRead_thenGivenUpWithinItsPatience() {
-    // Arrange: an answer that comes after the client's own request timeout
+  void givenAnApiServerSlowToAnswer_whenTheStateIsRead_thenGivenUpWithinItsPatience(
+      CapturedOutput output) {
+    // Arrange: an answer that comes after the client's own request timeout; the reading client
+    // built and connected before the clock starts, by a read of a resource the cluster lacks
     createWithStatus("archive-v1", reported(1L, "Ready"));
     server
         .expect()
@@ -861,6 +863,7 @@ class ClusterSyncServiceTest {
         .andReturn(200, inCluster("archive-v1"))
         .always();
     ClusterSyncService sync = syncOver(client);
+    assertThat(sync.statusOf("warm-up")).isEmpty();
 
     // Act
     long started = System.nanoTime();
@@ -868,9 +871,14 @@ class ClusterSyncServiceTest {
     Duration waited = Duration.ofNanos(System.nanoTime() - started);
 
     // Assert: before the answer comes, which the shared client, patient for 10 seconds, would wait
-    // for
+    // for; at most its patience to connect and as long again for the answer. The log names what
+    // gave up, not the client's wrapper of it
     assertThat(status).isEmpty();
-    assertThat(waited).isLessThan(Duration.ofSeconds(4));
+    assertThat(waited).isLessThan(ClusterSyncService.GLANCE_PATIENCE.multipliedBy(2));
+    assertThat(output)
+        .containsPattern(
+            "the state of AirlockVersion archive-v1 could not be read: \\w*Timeout\\w*Exception")
+        .doesNotContain("could not be read: KubernetesClientException");
   }
 
   // The controller reports on the spec it last saw, and says which with observedGeneration: a state
@@ -901,11 +909,35 @@ class ClusterSyncServiceTest {
     Optional<AirlockVersion.ClusterStatus> state = sync.statusOf("archive-v1");
 
     // Assert
-    if (read) {
-      assertThat(state).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(PROBLEM)));
-    } else {
-      assertThat(state).isEmpty();
-    }
+    assertThat(state)
+        .isEqualTo(
+            read
+                ? Optional.of(new AirlockVersion.ClusterStatus("Invalid", List.of(PROBLEM)))
+                : Optional.empty());
+  }
+
+  // An API server keeps a generation on every resource; one without it says nothing of which spec
+  // its status reports on, so the status is taken as it is rather than dropped.
+  @Test
+  void givenAResourceWithoutAGeneration_whenItsStatusIsRead_thenItsStateAsWritten() {
+    // Arrange: the resource as an API server that keeps no generation would answer it, its status
+    // without observedGeneration
+    createWithStatus("archive-v1", reported(null, "Invalid"));
+    GenericKubernetesResource withoutGeneration = inCluster("archive-v1");
+    withoutGeneration.getMetadata().setGeneration(null);
+    server
+        .expect()
+        .get()
+        .withPath(VERSIONS + "/archive-v1")
+        .andReturn(200, withoutGeneration)
+        .always();
+    ClusterSyncService sync = syncOf();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> state = sync.statusOf("archive-v1");
+
+    // Assert
+    assertThat(state).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(PROBLEM)));
   }
 
   /**

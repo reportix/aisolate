@@ -10,6 +10,7 @@ import com.reportix.aisolate.backend.infrastructure.crypto.AuditTextOpener;
 import com.reportix.aisolate.backend.support.SealedLines;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Instant;
@@ -52,6 +53,9 @@ class AuditExportTest {
   /** The person the vectors' gateway lines are about, a subject an identity was asserted for. */
   private static final String GATEWAY_USER =
       JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
+
+  /** A whole number no long holds, as a pod's line could give a count. */
+  private static final BigInteger BEYOND_A_LONG = new BigInteger("98765432109876543210");
 
   private final AuditExport export =
       new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32", ""));
@@ -606,7 +610,9 @@ class AuditExportTest {
 
     // Assert: the tool server right after the borrower, on the connector's lines alone
     assertThat(text).contains(printed);
-    if (!printed.getFirst().startsWith("Borrower")) assertThat(text).doesNotContain("Tool server");
+    assertThat(text.split("Tool server", -1).length - 1)
+        .as("the Tool server fields printed")
+        .isEqualTo(printed.getFirst().startsWith("Borrower") ? 1 : 0);
   }
 
   // The ingest stores a readable field as the pod wrote it, unchecked: a tool server that is not
@@ -625,6 +631,25 @@ class AuditExportTest {
                 connectorCall(line -> {}, line -> line.put("tool_server", 7))),
             "Tools search_minutes (3 rows)",
             "Tool server"),
+        arguments(
+            named(
+                "tool_server empty",
+                connectorCall(line -> {}, line -> line.put("tool_server", ""))),
+            "Tools search_minutes (3 rows)",
+            "Tool server"),
+        // A count beyond a long, which no pod writes and the ingest stores unchecked: its digits
+        arguments(
+            named(
+                "passages beyond a long",
+                connectorCall(call -> call.putNull("rows").put("passages", BEYOND_A_LONG))),
+            "Tools search_minutes (" + BEYOND_A_LONG + " passages)",
+            "failed"),
+        arguments(
+            named(
+                "rows beyond a long",
+                connectorCall(call -> call.put("rows", BEYOND_A_LONG.negate()))),
+            "Tools search_minutes (" + BEYOND_A_LONG.negate() + " rows)",
+            "failed"),
         arguments(
             named(
                 "passages a decimal, beside no rows",

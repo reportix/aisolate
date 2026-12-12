@@ -215,7 +215,9 @@ class DocumentFormsTest {
                 "",
                 "preparator",
                 "d0cs"));
-    assertThat(project.airlockDocument().toString()).doesNotContain("s3cret", "d0cs");
+    String airlockDocument = project.airlockDocument().toString();
+    assertThat(airlockDocument.contains("s3cret")).as("the password in the document").isFalse();
+    assertThat(airlockDocument.contains("d0cs")).as("the other password in the document").isFalse();
   }
 
   static Stream<Arguments> givenNotOneVersionAndAtMostItsAirlock_whenScan_thenRefused() {

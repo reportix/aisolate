@@ -617,7 +617,8 @@ class AirlockIntegrationTest {
             "llms[1].api_key: a version's model takes no API key; define the model on its airlock",
             "tools: must not contain a blank name")
         .anySatisfy(e -> assertThat(e).startsWith("llms[0].url: carries a password"));
-    assertThat(response.body()).doesNotContain("hunter2", "sk-nope");
+    assertThat(response.body().contains("hunter2")).as("the password in the answer").isFalse();
+    assertThat(response.body().contains("sk-nope")).as("the API key in the answer").isFalse();
     assertThat(JSON.readTree(get(jasmine, AIRLOCK).body()).path("versions").asInt()).isEqualTo(2);
   }
 
@@ -697,7 +698,7 @@ class AirlockIntegrationTest {
             e ->
                 assertThat(e)
                     .isEqualTo("data_sources[0].secret_ref: not a Secret of this airlock"));
-    assertThat(response.body()).doesNotContain("hunter2");
+    assertThat(response.body().contains("hunter2")).as("the password in the answer").isFalse();
   }
 
   @Test
@@ -719,7 +720,9 @@ class AirlockIntegrationTest {
     assertThat(errors(response))
         .containsExactly(
             "tool_servers[0].client_secret: no cluster is configured to keep it in a Secret");
-    assertThat(response.body()).doesNotContain("ts-n0-cluster-Q7");
+    assertThat(response.body().contains("ts-n0-cluster-Q7"))
+        .as("the client secret in the answer")
+        .isFalse();
     assertThat(get(jasmine, SPACE + "/airlocks/hr-archive").statusCode()).isEqualTo(404);
   }
 

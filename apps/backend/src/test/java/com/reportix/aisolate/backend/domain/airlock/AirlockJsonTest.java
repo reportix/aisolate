@@ -227,7 +227,10 @@ class AirlockJsonTest {
     assertThat(json.get("tool_servers")).hasSize(1);
     assertThat(json.get("tool_servers").get(0)).isEqualTo(expected);
     assertThat(json.get("form").get("tool_servers").get(0)).isEqualTo(expected);
-    assertThat(answer).doesNotContain("s3cret-Value-7", "client_secret");
-    assertThat(withToolServer.toString()).doesNotContain("s3cret-Value-7");
+    assertThat(answer.contains("s3cret-Value-7")).as("the client secret in the answer").isFalse();
+    assertThat(answer.contains("client_secret")).as("client_secret in the answer").isFalse();
+    assertThat(withToolServer.toString().contains("s3cret-Value-7"))
+        .as("the client secret printed")
+        .isFalse();
   }
 }

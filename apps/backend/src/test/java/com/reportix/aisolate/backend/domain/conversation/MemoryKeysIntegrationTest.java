@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.Callable;
@@ -630,11 +631,15 @@ class MemoryKeysIntegrationTest {
     String printed = inUse.toString();
 
     // Assert: nor the key's hash code, which its bytes make and which a record prints by default
-    assertThat(printed)
-        .contains(inUse.keyId())
-        .doesNotContainIgnoringCase(HexFormat.of().formatHex(bytes))
-        .doesNotContain(Base64.getEncoder().encodeToString(bytes))
-        .doesNotContain(Arrays.toString(bytes))
-        .doesNotContainIgnoringCase("@" + Integer.toHexString(inUse.key().hashCode()));
+    String lower = printed.toLowerCase(Locale.ROOT);
+    assertThat(lower.contains(HexFormat.of().formatHex(bytes))).as("the key in hex").isFalse();
+    assertThat(printed.contains(Base64.getEncoder().encodeToString(bytes)))
+        .as("the key in Base64")
+        .isFalse();
+    assertThat(printed.contains(Arrays.toString(bytes))).as("the key's bytes").isFalse();
+    assertThat(lower.contains("@" + Integer.toHexString(inUse.key().hashCode())))
+        .as("the key's hash code")
+        .isFalse();
+    assertThat(printed).contains(inUse.keyId());
   }
 }
