@@ -53,6 +53,7 @@ import type {
   OpenedVersion,
   Space,
   SpaceForm,
+  ToolServerInput,
   VersionEvent,
   VersionInput,
 } from "./types";
@@ -185,6 +186,26 @@ function llmBody(row: LlmInput): LlmInput {
   return body;
 }
 
+/**
+ * A tool server row as a save sends it, as dataSourceBody does: trimmed, a blank client id as none
+ * (AIsolate's own client), and the client's secret only when typed. A typed secret makes a new
+ * Secret, so it travels alone; without one the row names its stored Secret, which keeps it.
+ */
+function toolServerBody(row: ToolServerInput): Partial<ToolServerInput> {
+  const body: Partial<ToolServerInput> = {
+    id: row.id.trim(),
+    url: row.url.trim(),
+    audience: row.audience.trim(),
+    client_id: row.client_id?.trim() || null,
+  };
+  // Trimmed as a model's API key is: no identity provider's secret starts or ends with a space,
+  // and one pasted with a newline would fail every exchange.
+  const secret = row.client_secret?.trim() ?? "";
+  if (secret) body.client_secret = secret;
+  else if (row.secret_ref) body.secret_ref = row.secret_ref;
+  return body;
+}
+
 /** An audit export's body and the name the backend gives it; a stand-in when the header is not exposed. */
 async function file(res: Response, format: ExportFormat) {
   const named = /filename="?([^";]+)/.exec(res.headers.get("Content-Disposition") ?? "");
@@ -197,6 +218,12 @@ const bodyOf = <T extends { llms: LlmInput[]; data_sources: DataSourceInput[] }>
   ...form,
   llms: form.llms.map(llmBody),
   data_sources: form.data_sources.map(dataSourceBody),
+});
+
+/** An airlock save: a space's, and its tool servers as toolServerBody sends them. */
+const airlockBody = (form: AirlockForm) => ({
+  ...bodyOf(form),
+  tool_servers: form.tool_servers.map(toolServerBody),
 });
 
 /** A version save: the form as the version page read it; its models go through llmBody too. */
@@ -362,9 +389,12 @@ export const api = {
       call<ConversationStats>(t, "GET", `${airlock(spaceId, id)}/conversations/stats`),
     /** Its versions come from `aisolate deploy`, or from its page. */
     create: (t: string, spaceId: string, form: AirlockForm) =>
-      call<Airlock>(t, "POST", `${space(spaceId)}/airlocks`, { ...bodyOf(form), id: undefined }),
+      call<Airlock>(t, "POST", `${space(spaceId)}/airlocks`, {
+        ...airlockBody(form),
+        id: undefined,
+      }),
     update: (t: string, spaceId: string, form: AirlockForm, readAt: string) =>
-      call<Airlock>(t, "PUT", airlock(spaceId, form.id), bodyOf(form), ifMatch(readAt)),
+      call<Airlock>(t, "PUT", airlock(spaceId, form.id), airlockBody(form), ifMatch(readAt)),
   },
   /**
    * What an airlock lends, read by the admin, the auditor and a developer of its space; its block

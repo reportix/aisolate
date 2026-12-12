@@ -15,6 +15,27 @@ export type DataSource = {
 export type DataSourceInput = DataSource & { username?: string; password?: string };
 
 /**
+ * An outside tool server an airlock's connectors offer the tools of, by id: the organisation's own
+ * server of the Model Context Protocol. Only an airlock defines one. Its client's secret sits in a
+ * Secret AIsolate keeps, under the key `clientSecret`; it is never returned, only the Secret's name.
+ */
+export type ToolServer = {
+  /** The name a connector gives it: lowercase letters, digits, _ or -. */
+  id: string;
+  /** Its address: https, or http for a service inside the cluster. */
+  url: string;
+  /** The audience the server's tokens name. */
+  audience: string;
+  /** The identity provider's client that exchanges the person's token; null for AIsolate's own. */
+  client_id: string | null;
+  /** Read-only: the Secret holding the client's secret; "" while none is stored. */
+  secret_ref: string;
+};
+
+/** A tool server row as a save carries it: the client's secret, write-only, when typed. */
+export type ToolServerInput = ToolServer & { client_secret?: string };
+
+/**
  * A model server and the model it serves, by id: the same entry chats or embeds, as far as its
  * model can. AIsolate, a space and an airlock each define their own; the same id nearer the
  * airlock replaces the farther one.
@@ -110,9 +131,9 @@ export type Lending = {
 
 /**
  * An airlock: its name, which roles may ask it, the LLMs and data sources it defines over the
- * space's for its versions, and how many versions it has. It runs nothing itself: each version
- * does, on its own endpoint. A save from the UI sends the identity, roles and catalogs
- * ({@link AirlockForm}).
+ * space's for its versions, its own tool servers, and how many versions it has. It runs nothing
+ * itself: each version does, on its own endpoint. A save from the UI sends the identity, roles,
+ * catalogs and tool servers ({@link AirlockForm}).
  */
 export type Airlock = {
   id: string;
@@ -139,6 +160,12 @@ export type Airlock = {
   lending: Lending | null;
   llms: Llm[];
   data_sources: DataSource[];
+  /**
+   * The outside tool servers its connectors take their tools from; maybe none. A save that leaves
+   * them out, or sends null, takes every one off, so every save from the UI sends them back
+   * ({@link AirlockForm}).
+   */
+  tool_servers: ToolServer[];
   /** Counts its saves, the UI's and the deploys'. */
   revision: number;
   /** How many versions it has, not the versions themselves. */
@@ -155,13 +182,14 @@ export type AirlockForm = Omit<
   | "space_id"
   | "llms"
   | "data_sources"
+  | "tool_servers"
   | "revision"
   | "versions"
   | "created_by"
   | "created_by_name"
   | "created_at"
   | "updated_at"
-> & { llms: LlmInput[]; data_sources: DataSourceInput[] };
+> & { llms: LlmInput[]; data_sources: DataSourceInput[]; tool_servers: ToolServerInput[] };
 
 /** The pipeline stage a handler runs in. */
 export type Stage = "context_prep" | "memory" | "verifier";

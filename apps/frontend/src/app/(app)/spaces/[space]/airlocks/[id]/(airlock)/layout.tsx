@@ -18,14 +18,17 @@ import { AirlockContext } from "@/lib/useAirlock";
 import { useLoad } from "@/lib/useLoad";
 import { subscribeOverview } from "@/lib/useOverview";
 
-/** One airlock: its header, then Overview | Models | Data sources over one load of it; its versions have pages of their own. */
+/**
+ * One airlock: its header, then Overview | Models | Data sources | Tool servers over one load of
+ * it; its versions have pages of their own.
+ */
 export default function AirlockLayout({ children }: { children: ReactNode }) {
   const { space: spaceId, id } = useParams<{ space: string; id: string }>();
   // The layout stays across the tabs, so the open tab is read from the path on every render.
   const pathname = usePathname();
   const [editing, setEditing] = useState(false);
-  // A tab's save (models, data sources) changes the airlock under this header: every save
-  // calls reloadOverview(), so the airlock is read again after each.
+  // A tab's save (models, data sources, tool servers) changes the airlock under this header:
+  // every save calls reloadOverview(), so the airlock is read again after each.
   const [saves, setSaves] = useState(0);
   useEffect(() => subscribeOverview(() => setSaves((n) => n + 1)), []);
   const { data, setData, banner, setBanner } = useLoad(
@@ -64,6 +67,7 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
     { href: base, label: "Overview" },
     { href: `${base}/llms`, label: "Models" },
     { href: `${base}/data-sources`, label: "Data sources" },
+    { href: `${base}/tool-servers`, label: "Tool servers" },
   ];
   // A section's add or edit page keeps its tab open, as the rail keeps its row lit.
   const open = tabs.find((t) => t.href !== base && pathname.startsWith(`${t.href}/`))?.href;

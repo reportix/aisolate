@@ -21,6 +21,8 @@ import type {
   Origin,
   Space,
   SpaceForm,
+  ToolServer,
+  ToolServerInput,
 } from "./types";
 import { useLoad } from "./useLoad";
 import { reloadOverview } from "./useOverview";
@@ -45,11 +47,12 @@ export const emptySpaceForm = (): SpaceForm => ({
 });
 
 /**
- * A new airlock: no roles or machine clients of its own, no tool callers, no lending, and any client
- * may call it. Every key here is sent on a save, so the clients, the tool callers, the
- * conversations setting and the lending made by a deploy survive a save in the UI: a form without
- * `conversations` reads as keeping none, one without `lending` as lending nothing, which withdraws
- * every tool the airlock lends to another team.
+ * A new airlock: no roles or machine clients of its own, no tool callers, no tool servers, no
+ * lending, and any client may call it. Every key here is sent on a save, so the clients, the tool
+ * callers, the conversations setting, the lending made by a deploy and the tool servers survive a
+ * save in the UI: a form without `conversations` reads as keeping none, one without `lending` as
+ * lending nothing, which withdraws every tool the airlock lends to another team, and one without
+ * `tool_servers` as having none, which takes each off with its Secret.
  */
 export const emptyAirlockForm = (): AirlockForm => ({
   ...emptyParts(),
@@ -57,6 +60,7 @@ export const emptyAirlockForm = (): AirlockForm => ({
   callers: ["*"],
   clients: [],
   tool_callers: [],
+  tool_servers: [],
   conversations: { keep: false, retention_days: null },
   lending: null,
 });
@@ -203,7 +207,10 @@ export function useScope() {
 }
 
 /** Where a list of models or data sources is, under its owner's address or AIsolate's. */
-export type Section = "llms" | "data-sources";
+export type CatalogSection = "llms" | "data-sources";
+
+/** Where a list of rows is: a catalog's, or an airlock's tool servers, which no other level has. */
+export type Section = CatalogSection | "tool-servers";
 
 /**
  * The add page of a list of models or data sources, or a row's edit page, whoever owns the list:
@@ -220,13 +227,14 @@ export type RowFormState<R> = {
   cancel: () => void;
 };
 
-/** A row of an owner's `field`, as a save carries it. */
-type RowOf = { llms: LlmInput; data_sources: DataSourceInput };
+/** A row of an owner's `field`, as a save carries it; only an airlock has tool servers. */
+type RowOf = { llms: LlmInput; data_sources: DataSourceInput; tool_servers: ToolServerInput };
 
 /**
- * The add page of a space's or an airlock's models or data sources (no `id`) or a row's edit page:
- * the owner's `field` rows with a `blank` one last on add. A save PUTs the whole owner with them as
- * typed, the backend naming errors by row (`llms[1].model`), then goes back to `${base}/${section}`.
+ * The add page of a space's or an airlock's models or data sources, or of an airlock's tool servers
+ * (no `id`), or a row's edit page: the owner's `field` rows with a `blank` one last on add. A save
+ * PUTs the whole owner with them as typed, the backend naming errors by row (`llms[1].model`), then
+ * goes back to `${base}/${section}`.
  */
 export function useScopeForm<F extends keyof RowOf>(
   section: Section,
@@ -238,7 +246,8 @@ export function useScopeForm<F extends keyof RowOf>(
   const router = useRouter();
   const { errors, busy, save } = useSave(scope.setBanner);
   const back = `${scope.base}/${section}`;
-  const own = scope.owner && (scope.owner[field] as RowOf[F][]);
+  // A space has no tool servers: their pages are an airlock's alone.
+  const own = scope.owner && ((scope.owner as Partial<Space & Airlock>)[field] as RowOf[F][]);
   const rows = own && (id ? own : [...own, blank]);
   const index = rows ? (id ? rows.findIndex((r) => r.id === id) : rows.length - 1) : -1;
   return {
@@ -259,36 +268,23 @@ export function useScopeForm<F extends keyof RowOf>(
 }
 
 /**
- * A space's or an airlock's LLMs or Data sources page: what it sees by id, nearest first (its own,
- * the space's on an airlock, AIsolate's `globals`), and the trash on its own rows: the whole owner
- * goes back without the row. A refused remove's message reads in the banner: there is no form.
+ * Edit and the trash on an owner's own rows of `field`, on its list page: Edit opens the row's form
+ * above the list, whose save PUTs the owner with its rows as typed; the trash PUTs it without the
+ * row. `errors` are the last save's; a refused remove's message reads in the page's banner, as
+ * there is no form.
  */
-export function useCatalog<F extends "llms" | "data_sources">(
+function useOwnRows<F extends keyof RowOf>(
+  scope: ReturnType<typeof useScope>,
   field: F,
-  globals: (t: string) => Promise<Global<F extends "llms" ? Llm : DataSource>[]>,
+  mine: RowOf[F][],
 ) {
-  type R = F extends "llms" ? Llm : DataSource;
-  const scope = useScope();
-  const { spaceId, airlockId, space, owner } = scope;
-  const section = field === "llms" ? "llms" : "data-sources";
-  const above = useLoad(
-    `globals/${field}`,
-    globals,
-    `Could not load the platform's ${field === "llms" ? "models" : "data sources"}`,
-  );
   const { errors, busy, save } = useSave(scope.setBanner);
-  const own: Origin = airlockId ? "airlock" : "space";
-  const mine = (owner?.[field] ?? []) as R[];
-  const levels: [Origin, R[]][] = [[own, mine]];
-  if (airlockId && space) levels.push(["space", space[field] as R[]]);
-  levels.push(["global", above.data ?? []]);
-  // Edit opens the row's form above the list: a save PUTs the owner with its rows as typed.
   const [editing, setEditing] = useState<string | null>(null);
   const index = editing ? mine.findIndex((r) => r.id === editing) : -1;
   const form: RowFormState<RowOf[F]> | null =
     index >= 0
       ? {
-          rows: mine as RowOf[F][],
+          rows: mine,
           index,
           banner: null, // the page's
           errors,
@@ -305,14 +301,8 @@ export function useCatalog<F extends "llms" | "data_sources">(
         }
       : null;
   return {
-    ...scope,
-    own,
-    rows: owner && space && above.data ? catalogOf(levels) : null,
-    owners: {
-      space: { name: space?.name ?? spaceId, href: `/spaces/${spaceId}/${section}` },
-    },
+    errors,
     busy,
-    problem: scope.banner ?? above.banner ?? (plainErrors(errors) || null),
     remove: (id: string) =>
       void save(
         (t) => scope.write(t, { [field]: mine.filter((r) => r.id !== id) }),
@@ -320,5 +310,57 @@ export function useCatalog<F extends "llms" | "data_sources">(
       ),
     edit: setEditing,
     form,
+  };
+}
+
+/**
+ * A space's or an airlock's LLMs or Data sources page: what it sees by id, nearest first (its own,
+ * the space's on an airlock, AIsolate's `globals`), and Edit and the trash on its own rows
+ * ({@link useOwnRows}).
+ */
+export function useCatalog<F extends "llms" | "data_sources">(
+  field: F,
+  globals: (t: string) => Promise<Global<F extends "llms" ? Llm : DataSource>[]>,
+) {
+  type R = F extends "llms" ? Llm : DataSource;
+  const scope = useScope();
+  const { spaceId, airlockId, space, owner } = scope;
+  const section = field === "llms" ? "llms" : "data-sources";
+  const above = useLoad(
+    `globals/${field}`,
+    globals,
+    `Could not load the platform's ${field === "llms" ? "models" : "data sources"}`,
+  );
+  const own: Origin = airlockId ? "airlock" : "space";
+  const mine = (owner?.[field] ?? []) as R[];
+  const { errors, ...edits } = useOwnRows(scope, field, mine as RowOf[F][]);
+  const levels: [Origin, R[]][] = [[own, mine]];
+  if (airlockId && space) levels.push(["space", space[field] as R[]]);
+  levels.push(["global", above.data ?? []]);
+  return {
+    ...scope,
+    ...edits,
+    own,
+    rows: owner && space && above.data ? catalogOf(levels) : null,
+    owners: {
+      space: { name: space?.name ?? spaceId, href: `/spaces/${spaceId}/${section}` },
+    },
+    problem: scope.banner ?? above.banner ?? (plainErrors(errors) || null),
+  };
+}
+
+/**
+ * An airlock's Tool servers page: its own rows alone, since a tool server is the airlock's and no
+ * other level has any (null until it loads), and Edit and the trash on each ({@link useOwnRows}).
+ */
+export function useToolServers() {
+  const scope = useScope();
+  const mine: ToolServer[] = scope.airlock?.tool_servers ?? [];
+  const { errors, ...edits } = useOwnRows(scope, "tool_servers", mine);
+  return {
+    ...scope,
+    ...edits,
+    rows: scope.airlock ? mine : null,
+    problem: scope.banner ?? (plainErrors(errors) || null),
   };
 }

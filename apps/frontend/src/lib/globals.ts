@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { Global } from "./types";
-import { type RowFormState, type Section, useSave } from "./scope";
+import { type CatalogSection, type RowFormState, useSave } from "./scope";
 import { plainErrors } from "./text";
 import { useLoad } from "./useLoad";
 
@@ -26,7 +26,7 @@ const NOUNS = { llms: "models", "data-sources": "data sources" };
  */
 export function useGlobalList<R extends { id: string }>(
   kind: Rows<R>,
-  section: Section,
+  section: CatalogSection,
   field: "llms" | "data_sources",
 ) {
   const { data, setData, banner, setBanner } = useLoad(
@@ -80,7 +80,7 @@ export function useGlobalList<R extends { id: string }>(
  */
 export function useGlobalForm<R extends { id: string }>(
   kind: Rows<R>,
-  section: Section,
+  section: CatalogSection,
   field: "llms" | "data_sources",
   id: string | undefined,
   blank: R,

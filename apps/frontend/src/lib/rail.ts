@@ -39,8 +39,18 @@ type Section = keyof typeof SECTIONS;
 const SPACE_SECTIONS: Section[] = ["airlocks", "llms", "data-sources"];
 const AIRLOCK_SECTIONS: Section[] = ["versions", "llms", "data-sources"];
 
+/**
+ * A tab of the airlock's page the rail lists no row for, by its path segment: its crumb's words.
+ * Only an airlock has tool servers.
+ */
+const TABS: Record<string, string> = { "tool-servers": "Tool servers" };
+
 /** What an add or edit page of a section is about: "Add model", "Edit data source". */
-const NOUNS: Partial<Record<Section, string>> = { llms: "model", "data-sources": "data source" };
+const NOUNS: Record<string, string> = {
+  llms: "model",
+  "data-sources": "data source",
+  "tool-servers": "tool server",
+};
 
 /**
  * Who is signed in: `admin`, `auditor` and `approver` from the realm's roles (the admin audits
@@ -303,10 +313,10 @@ export function trailOf(pathname: string, overview: Overview | null): Trail {
 
 /** A section's crumb under `base`, then its add or edit page's. */
 function sectionTrail(crumbs: Crumb[], base: string, segment: string, tail: string[]): Trail {
-  const label = SECTIONS[segment as Section]?.label ?? segment;
+  const label = SECTIONS[segment as Section]?.label ?? TABS[segment] ?? segment;
   const end = (last: string) => ({ crumbs: [...crumbs, { label: last }], heading: false });
   if (tail.length === 0) return end(label);
   crumbs = [...crumbs, { label, href: `${base}/${segment}` }];
-  const noun = NOUNS[segment as Section] ?? segment;
+  const noun = NOUNS[segment] ?? segment;
   return end(`${tail[0] === "new" ? "Add" : "Edit"} ${noun}`);
 }

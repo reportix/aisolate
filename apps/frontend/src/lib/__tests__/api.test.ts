@@ -20,6 +20,7 @@ import type {
   DataSourceInput,
   Lending,
   SpaceForm,
+  ToolServerInput,
   VersionInput,
 } from "../types";
 import { emptyVersionForm } from "../version";
@@ -81,6 +82,7 @@ const airlock: AirlockForm = {
   lending: null,
   llms: [],
   data_sources: [],
+  tool_servers: [],
 };
 
 /** A version as its page read it: its own model keyless, its Secret's name blank. */
@@ -669,6 +671,80 @@ describe("an airlock's lending", () => {
     // Assert
     const [, init] = call();
     expect(JSON.parse(init.body as string).lending).toStrictEqual(lending);
+  });
+});
+
+describe("an airlock's tool servers", () => {
+  /** A row whose client's secret a stored Secret holds: none typed. */
+  const STORED: ToolServerInput = {
+    id: "archive",
+    url: "https://archive.internal.example/mcp",
+    audience: "archive-api",
+    client_id: "aisolate",
+    secret_ref: "hr-acme-hr-assistant-ts-archive-k3x9pa",
+  };
+  // A stand-in, never a secret of any identity provider.
+  const TYPED = "typed-once-stand-in";
+
+  /** The row as the airlock's save sends it. */
+  async function sent(row: ToolServerInput) {
+    const call = stubFetch();
+    await api.airlocks.update("token", "hr-acme", { ...airlock, tool_servers: [row] }, READ_AT);
+    const [, init] = call();
+    return (JSON.parse(init.body as string) as AirlockForm).tool_servers[0];
+  }
+
+  it("given_a_typed_secret_when_sent_then_it_alone_and_no_secret_ref", async () => {
+    // Arrange: the Secret it replaces is still named on the row
+    const typed = { ...STORED, client_secret: TYPED };
+
+    // Act
+    const body = await sent(typed);
+
+    // Assert: a typed secret makes a new Secret; naming the old one beside it would keep that
+    expect(body).toStrictEqual({
+      id: "archive",
+      url: STORED.url,
+      audience: "archive-api",
+      client_id: "aisolate",
+      client_secret: TYPED,
+    });
+  });
+
+  it.each<[string, string | undefined]>([
+    ["none", undefined],
+    ["empty", ""],
+    ["blank", "  "],
+  ])("given_no_typed_secret_when_sent_then_the_secret_ref: %s", async (_, typed) => {
+    // Arrange: the field left as it was, or holding only spaces, which the backend reads as none
+    const row = { ...STORED, client_secret: typed };
+
+    // Act
+    const body = await sent(row);
+
+    // Assert: strict, so no `client_secret` key travels, not even an empty one
+    expect(body).toStrictEqual({
+      id: "archive",
+      url: STORED.url,
+      audience: "archive-api",
+      client_id: "aisolate",
+      secret_ref: STORED.secret_ref,
+    });
+  });
+
+  it.each<[string, string | null]>([
+    ["empty", ""],
+    ["blank", "  "],
+    ["none", null],
+  ])("given_a_blank_client_id_when_sent_then_null: %s", async (_, clientId) => {
+    // Arrange: a blank text of a form is none, and the client of the exchange AIsolate's own
+    const row = { ...STORED, client_id: clientId };
+
+    // Act
+    const body = await sent(row);
+
+    // Assert: null itself, not a missing key
+    expect(body).toHaveProperty("client_id", null);
   });
 });
 

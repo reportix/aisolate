@@ -33,6 +33,7 @@ export const airlockOf = (over: Partial<Airlock> = {}): Airlock => ({
   lending: null,
   llms: [],
   data_sources: [],
+  tool_servers: [],
   revision: 1,
   versions: 0,
   created_by: "seed",

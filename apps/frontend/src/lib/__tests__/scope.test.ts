@@ -9,7 +9,7 @@ import {
   writeOwner,
   type Part,
 } from "../scope";
-import type { Lending } from "../types";
+import type { Lending, ToolServer } from "../types";
 import { runtime } from "../env";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 import { testConfig } from "./config.fixture";
@@ -86,6 +86,7 @@ describe("writeOwner", () => {
       lending: null,
       llms: [],
       data_sources: [],
+      tool_servers: [],
     });
   });
 
@@ -165,6 +166,49 @@ describe("writeOwner", () => {
       // Assert
       const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
       expect(JSON.parse(init.body as string).lending).toStrictEqual(LENDING);
+    },
+  );
+
+  // The PUT reads a form without `tool_servers`, or with null, as having none: a save from any tab
+  // would take every tool server off the airlock, and a connector's with it. Each row goes back as
+  // read, naming its Secret and typing no secret, so the backend keeps the Secret and writes no
+  // credential event.
+  const TOOL_SERVERS: ToolServer[] = [
+    {
+      id: "archive",
+      url: "https://archive.internal.example/mcp",
+      audience: "archive-api",
+      client_id: "aisolate",
+      secret_ref: "acme-hr-ts-archive-k3x9pa",
+    },
+    {
+      id: "minutes",
+      url: "http://minutes.records.svc:8080/mcp",
+      audience: "minutes-api",
+      client_id: null,
+      secret_ref: "acme-hr-ts-minutes-p2m8qd",
+    },
+  ];
+  it.each<[string, Part]>([
+    // The Overview's Edit, the conversations among its fields, and the lending fields in it.
+    ["the roles", { roles: ["hr-lead"] }],
+    ["the conversations", { conversations: { keep: true, retention_days: 30 } }],
+    ["the lending", { lending: LENDING }],
+  ])(
+    "given_an_airlock_with_tool_servers_when_any_part_is_saved_then_they_go_back_as_read: %s",
+    async (_, part) => {
+      // Arrange
+      const serves = airlockOf({ tool_servers: TOOL_SERVERS });
+      const fetch = vi.fn(async () => Response.json(serves));
+      vi.stubGlobal("fetch", fetch);
+      const route = { spaceId: "acme", airlockId: "hr", space: SPACE, airlock: serves };
+
+      // Act
+      await writeOwner("token", route, part);
+
+      // Assert: strict, so no `client_secret` key travels, not even an empty one
+      const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(init.body as string).tool_servers).toStrictEqual(TOOL_SERVERS);
     },
   );
 
