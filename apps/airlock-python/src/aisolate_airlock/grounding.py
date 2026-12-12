@@ -2,6 +2,8 @@
 and written in by AIsolate, each claim checked, every number and fact value the model typed flagged.
 Deterministic, no model asked. A port of ``Grounding.java`` and ``GroundedAnswer.java``, method by method;
 the golden set (``conformance/cases/grounding``) is the contract. What it proves: docs/verification.md.
+A tool's passages, an outside tool server's through a connector, are quoted as a document is, and no
+figure cites them.
 """
 
 from __future__ import annotations
@@ -276,10 +278,13 @@ class Rows:
 
 @dataclass(frozen=True)
 class Passages:
-    """The passages of one evidence; index 1 is the first."""
+    """The passages of one evidence; index 1 is the first; ``outside`` an outside tool server's passages, through a
+    connector: a tool result that holds no row, quoted as a document is (design 6.1). Not ``outside``, a document's: a
+    context preparator's or a memory's."""
 
     evidence: str
     passages: list[Passage]
+    outside: bool = False
 
 
 class _Mismatch(Exception):
@@ -754,11 +759,12 @@ class Grounding:
     def _rows_of(self, evidence: str | None) -> Rows:
         result = self.rows.get(evidence)
         if result is None:
-            raise _Mismatch(
-                f"{evidence} is a document, not a tool result: quote it"
-                if evidence in self.passages
-                else f"there is no evidence {_s(evidence)} in this exchange"
-            )
+            held = self.passages.get(evidence)
+            if held is None:
+                raise _Mismatch(f"there is no evidence {_s(evidence)} in this exchange")
+            if held.outside:
+                raise _Mismatch(f"{evidence} holds passages, not rows: quote it")
+            raise _Mismatch(f"{evidence} is a document, not a tool result: quote it")
         return result
 
     def _row_of(self, result: Rows, handle: str) -> dict[str, Any]:
