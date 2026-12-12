@@ -187,6 +187,8 @@ class LendingServiceTest {
                             WORKFORCE_COST.space(), WORKFORCE_COST.airlock(), READ)))));
     when(airlocks.find(WORKFORCE_COST.airlock()))
         .thenReturn(Optional.of(airlock(WORKFORCE_COST.space(), WORKFORCE_COST.airlock(), null)));
+    // The lending version's kind, so that the Lent is one LendingState would give: LendingService
+    // never reads it
     when(lending.lent())
         .thenReturn(
             List.of(

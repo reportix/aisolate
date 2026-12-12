@@ -1109,7 +1109,7 @@ class DeployIntegrationTest {
     HttpResponse<String> past = deployCost("v1", ninth);
 
     // Assert: not lent, the one sentence and its face, whoever the lender is; lent, saved as
-    // written; past the limit, the connector counts as any lending airlock
+    // written; past the limit, the count is by name, so a connector's counts like any other
     assertThat(before.statusCode()).as(before.body()).isEqualTo(400);
     assertThat(errors(before))
         .containsExactly(COST_V1 + "spec.tools archive/search_minutes is not lent to this airlock");

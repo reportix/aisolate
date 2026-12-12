@@ -372,8 +372,9 @@ class LendingStateIntegrationTest {
   }
 
   /**
-   * A connector v2, as the AIsolate UI saves it: the tools of its airlock's tool server archive,
-   * and no code.
+   * A connector v2 offering those tools, as the AIsolate UI saves it, with no code. It names the
+   * tool server archive, which its airlock, as {@link #lender} inserts it, does not define: {@code
+   * LendingState} never reads an airlock's tool servers.
    */
   private void connector(String airlock, List<String> tools) {
     ObjectNode definition = JSON.createObjectNode();
