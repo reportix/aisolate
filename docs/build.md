@@ -71,6 +71,13 @@ that the tool was not available. Your **draft** calls a borrowed tool for its te
 Whoever asks still needs a role at the lending airlock for the borrowed tool to answer: a person it does not admit is
 offered none of its tools ([Lending](lending.md#borrow-a-tool)).
 
+One thing about a borrowed tool the Build page does tell you, in the positive alone. A tool the airlock that lends it
+lends now from a connector, an outside tool server, reads `lent by the airlock archive, an outside tool server`. It
+means that an outside server answers that tool, as the person asking, and that AIsolate's rules do not apply to its
+rows: the chat says beside a figure from it that whom, when and unit were not checked
+([Verification](verification.md#rows-from-an-outside-tool-server)). A tool without that line may be lent by an airlock
+or not lent at all, and the page never says that one is not.
+
 ## Testers and Try it
 
 A new version is a **draft**. A draft answers its testers alone, and only those the airlock admits anyway: a tester

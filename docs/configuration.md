@@ -369,6 +369,13 @@ A connector needs no backend. On an install without one, the controller holds th
 Secret its tool server names is absent or holds no `clientSecret`, and looks again every 30 seconds ([What the
 controller checks](release.md#what-the-controller-checks)).
 
+**With a backend nothing new is configured for a tool server or a connector.** The tool server's address, audience and
+client are set on the airlock, in the AIsolate UI's Tool servers tab or through the API, never by a variable or a chart
+value, and the client's secret is sealed under `AISOLATE_CREDENTIALS_KEY` and written into a Secret in
+`AISOLATE_CLUSTER_NAMESPACE` like any other credential
+([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)). The backend reads a connector's
+state from its AirlockVersion with the Role it already has. A deploy writes no tool server.
+
 ### Network and egress
 
 - **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are rendered

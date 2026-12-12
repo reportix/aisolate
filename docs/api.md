@@ -52,20 +52,20 @@ from your workflow](integrate.md).
 | `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key, access_key_id, secret_access_key}` (409 `id: a model granite already exists`), `provider` `ollama`, `openai` or `bedrock`; an `openai` one's `api_key`, optional, or a `bedrock` one's `access_key_id` and `secret_access_key`, both required, write-only (an admin may reveal them), become the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and keys, the id fixed, the stored keys kept while the `provider` and the `url` stay; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
 | `GET /data-sources`, `GET /data-sources/{id}` | backend | admin, developer of any space | The global data sources: `[{id, url, secret_ref, updated_at}]`, sorted by id; one, or 404 |
 | `POST /data-sources`, `PUT /data-sources/{id}`, `DELETE /data-sources/{id}` | backend | admin | Rows `{id, url, username, password}` as a space's data sources, the Secret `aisolate-ds-<id>-<6 chars>`; 409 `id: a data source hr already exists`; a delete is 400 when a version's code reads it and nothing nearer defines it |
-| `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key or data source login in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
+| `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key, data source login or tool server's client secret in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}`, `{values: {username, password}}` or `{values: {clientSecret}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
 | `GET /spaces/{space}` | backend | admin, developer of the space | The space with its `developers` (e-mails), its `builders` (e-mails) and `roles` (the roles that may ask every airlock of it), its own `llms` and `data_sources`, and `caller_role`, what the caller may do there: `admin` or `developer` |
 | `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer or builder yet if need be; edit its name, description, developers, builders, roles, LLMs and data sources ([The building routes](#the-building-routes)) |
 | `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; then every person's conversations with their exchanges, once the pods are gone (the answer counts `conversations`; the records of erasures, `conversation_events`, which hold persons' `sub`, survive: the table is append-only); last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). The record of building stays, and gains a `withdrawn` row, noted `the spaces were reset`, for each built version not withdrawn already. No confirmation and no undo: the install's clean slate. |
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
 | `GET /spaces/{space}/airlocks/{airlock}/conversations/stats` | backend | admin, developer of the space | An airlock's conversations counted, numbers alone: `{retention_days, conversations, people, exchanges, oldest}` ([below](#get-v1spacesspaceidairlocksairlockidconversationsstats)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
-| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `lending` (`{version, to: [{space, airlock, tools}]}`, `null` for an airlock with no block; a stored `{version, to: []}` comes back as written), `conversations`, own `llms` and `data_sources` |
-| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, lending, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them. `lending` is held to the rules in [Documents](documents.md#an-airlocks-lending), each refusal a 400 with its sentence; an edit without `lending`, or with `null`, withdraws every entry, so a client sends the block it read back ([Lending](lending.md#lend-a-tool)) |
+| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `lending` (`{version, to: [{space, airlock, tools}]}`, `null` for an airlock with no block; a stored `{version, to: []}` comes back as written), `conversations`, own `llms` and `data_sources`, and `tool_servers` ([Tool servers and connectors](#tool-servers-and-connectors)) |
+| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, lending, LLMs, data sources, tool servers and whether it keeps conversations (the id is generated, or pinned with `id`); edit them. `lending` is held to the rules in [Documents](documents.md#an-airlocks-lending), each refusal a 400 with its sentence; an edit without `lending`, or with `null`, withdraws every entry, so a client sends the block it read back ([Lending](lending.md#lend-a-tool)) |
 | `GET /spaces/{space}/airlocks/{airlock}/lending`, `GET …/lending/events` | backend | admin, auditor, developer of the space | An airlock's lending as its lending team reads it, and the record of it ([The lending endpoints](#the-lending-endpoints)) |
-| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code; each of the code's `tools` carries its `input_schema`, the JSON Schema of its arguments as the model sees it, `null` for code deployed before this release and for a plugin that gives none. Every version carries `borrowed`, `[{name, airlock, lent}]`: each borrowed tool its `tools` list (`hr-contracts/read_contract_terms`), the lending airlock's id and whether the tool is lent to this version's airlock now, `[]` for a version that borrows none; `lent` is `false` alike whether the other airlock does not exist, has no such tool, lends it to another airlock or names a version that cannot lend. The single version's answer also carries `borrowed_errors`, `[{airlock, errors: {<word>: <count>}}]`, the tool errors of the last 24 hours, and none from before the version was created, by lending airlock and error word (`not_lent`, `lender_unreachable`, `limit`, `failed`), read from its own exchange lines; it is `null` in a list of versions, and `null` when that read fails, which never makes an error of a save that took effect. A gateway's `form` holds `gateway: {models, on_behalf_of}` (`null` on a chat version) and none of the chat fields, its `main_llm` is `null`, and it carries `gateway_models`, each model as the controller resolves it (`{id, provider, url, model, from}`, in the gateway's order, the id alone when no level defines it); its `endpoint` is the OpenAI base URL. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
-| `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools of its own and no handlers until a deploy brings them; it may list a tool another airlock lends, written `<airlock>/<tool>`, which the form checks for its shape alone (`tools: hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`) and keeps as written; a save keeps the code the last deploy brought. A built version is changed on the Build page alone: a `PUT` of one, and a deploy that names one, are 400 `version: a built version is changed on the Build page`. A form with a `gateway` block creates a gateway: the chat fields stay empty (`llm: a gateway names no model that answers; it offers gateway.models`, and likewise `prompt`, `tools`, `context_preparators`, `memory_handlers` and `verifiers`), `gateway.models` names at least one model its airlock sees (`gateway.models: name at least one model of the catalogue`; `gateway.models: no model named gpt in this airlock's space or globally`), and a version that has code cannot take the block (`gateway: this version has code, and a gateway takes none; create the gateway as a version of its own`). A gateway cannot be opened for building (`opened: a gateway cannot be opened for building`) |
+| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code; each of the code's `tools` carries its `input_schema`, the JSON Schema of its arguments as the model sees it, `null` for code deployed before this release and for a plugin that gives none. Every version carries `borrowed`, `[{name, airlock, lent}]`: each borrowed tool its `tools` list (`hr-contracts/read_contract_terms`), the lending airlock's id and whether the tool is lent to this version's airlock now, `[]` for a version that borrows none; `lent` is `false` alike whether the other airlock does not exist, has no such tool, lends it to another airlock or names a version that cannot lend. Each entry also carries `outside`, `true` when the airlock the name names lends that tool to this version's airlock now from a connector and `false` otherwise (a tool that is not lent included), worked out from the lending side's rows alone ([Tool servers and connectors](#tool-servers-and-connectors)). The single version's answer also carries `borrowed_errors`, `[{airlock, errors: {<word>: <count>}}]`, the tool errors of the last 24 hours, and none from before the version was created, by lending airlock and error word (`not_lent`, `lender_unreachable`, `limit`, `failed`), read from its own exchange lines; it is `null` in a list of versions, and `null` when that read fails, which never makes an error of a save that took effect. A gateway's `form` holds `gateway: {models, on_behalf_of}` (`null` on a chat version) and none of the chat fields, its `main_llm` is `null`, and it carries `gateway_models`, each model as the controller resolves it (`{id, provider, url, model, from}`, in the gateway's order, the id alone when no level defines it); its `endpoint` is the OpenAI base URL. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
+| `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools of its own and no handlers until a deploy brings them; it may list a tool another airlock lends, written `<airlock>/<tool>`, which the form checks for its shape alone (`tools: hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`) and keeps as written; a save keeps the code the last deploy brought. A built version is changed on the Build page alone: a `PUT` of one, and a deploy that names one, are 400 `version: a built version is changed on the Build page`. A form with a `gateway` block creates a gateway: the chat fields stay empty (`llm: a gateway names no model that answers; it offers gateway.models`, and likewise `prompt`, `tools`, `context_preparators`, `memory_handlers` and `verifiers`), `gateway.models` names at least one model its airlock sees (`gateway.models: name at least one model of the catalogue`; `gateway.models: no model named gpt in this airlock's space or globally`), and a version that has code cannot take the block (`gateway: this version has code, and a gateway takes none; create the gateway as a version of its own`). A gateway cannot be opened for building (`opened: a gateway cannot be opened for building`). A form with a `connector` block creates a connector ([Tool servers and connectors](#tool-servers-and-connectors)) |
 | `PUT /spaces/{space}/airlocks/{airlock}/versions/{version}/opened` | backend | admin, developer of the space | `{"opened": true}` opens the version for building, `false` closes it; the version as it is. No save: its revision and `updated_at` stay and nothing is applied to the cluster. 400 for a version without code or a built version, `opened: required, true or false` without the field |
-| `GET /spaces/{space}/build/opened` | backend | admin, developer or builder of the space | The versions opened for building: `[{airlock_id, airlock_name, version, description, llm, prompt, tools: [{name, description, data_source, lender}], models: [{id, model}], max_prompt_chars}]`, by airlock then version. `tools` are those the version lists, a borrowed tool among them with `lender`, its lending airlock's id (`null` for an own tool), and never whether it is lent, `models` those a built version may choose, never with a URL, a provider or a secret |
+| `GET /spaces/{space}/build/opened` | backend | admin, developer or builder of the space | The versions opened for building: `[{airlock_id, airlock_name, version, description, llm, prompt, tools: [{name, description, data_source, lender, outside}], models: [{id, model}], max_prompt_chars}]`, by airlock then version. `tools` are those the version lists, a borrowed tool among them with `lender`, its lending airlock's id (`null` for an own tool), and never whether it is lent, except that `outside` is `true` for a tool its lending airlock lends now from a connector and `false` otherwise, which tells a builder a tool is lent now and never that one is not; `models` those a built version may choose, never with a URL, a provider or a secret |
 | `GET /spaces/{space}/build/versions?airlock=&state=` | backend | admin, developer or builder of the space | The versions built in the space: every one for the admin and a developer, a builder's own alone. `state`: `draft`, `awaiting_approval`, `published`, `stopped` or `withdrawn` |
 | `POST /spaces/{space}/build/versions` | backend | admin, developer or builder of the space | Build a draft from an opened version: 201 with the version. The caller is its builder and first tester |
 | `GET`, `PUT /spaces/{space}/build/versions/{airlock}/{version}` | backend | admin, developer or builder of the space | One built version; edit a draft in place, by its builder alone, with `If-Match` |
@@ -176,19 +176,19 @@ it only through the deploy call.
 
 ### `POST /v1/credentials/{secretRef}/reveal`
 
-An admin reads back a stored API key, Bedrock access key or data source login, named by the `secret_ref` a row
-carries. No body.
+An admin reads back a stored API key, Bedrock access key, data source login or tool server's client secret, named by
+the `secret_ref` a row carries. No body.
 
 ```
 POST /v1/credentials/aisolate-ds-hr-k3x9qa/reveal
 Authorization: Bearer <an admin's token>
 ```
 
-200 `{"values": {"username": "…", "password": "…"}}` (`{"values": {"apiKey": "…"}}` for an OpenAI-compatible
-model, `{"values": {"accessKeyId": "…", "secretAccessKey": "…"}}` for a Bedrock one), with
-`Cache-Control: no-store`. The token needs the realm role `aisolate-admin` and an `auth_time` no older than five
-minutes (`AISOLATE_CREDENTIALS_REVEAL_MAX_AGE`, `PT5M`), and a token from a script's or the CLI's direct grant has
-none: the AIsolate UI is the way. Refusals, checked in this order, each recorded in `credential_events` with a
+200 `{"values": {"username": "…", "password": "…"}}` (`{"values": {"apiKey": "…"}}` for an OpenAI-compatible model,
+`{"values": {"accessKeyId": "…", "secretAccessKey": "…"}}` for a Bedrock one, `{"values": {"clientSecret": "…"}}` for a
+tool server's), with `Cache-Control: no-store`. The token needs the realm role `aisolate-admin` and an `auth_time` no
+older than five minutes (`AISOLATE_CREDENTIALS_REVEAL_MAX_AGE`, `PT5M`), and a token from a script's or the CLI's direct
+grant has none: the AIsolate UI is the way. Refusals, checked in this order, each recorded in `credential_events` with a
 `reason` that the problem document carries too:
 
 | Status | `detail` | `reason` |
@@ -298,6 +298,56 @@ U+2028 or U+2029. Each is a 400 naming its field, as `description: at most 2000 
   builder who is neither a developer nor the admin reads the rows of their own versions alone, so never the opening
   or closing of a developer's version.
 
+## Tool servers and connectors
+
+An airlock's own tool servers and a connector version are written with the routes above; what each carries is here.
+
+**An airlock's `tool_servers`.** `GET` and `PUT` of an airlock carry `tool_servers: [{id, url, audience, client_id,
+secret_ref}]`. `client_id` is `null` for AIsolate's own client, and a blank one in the AIsolate UI's form is none.
+`client_secret` is accepted on a row and never answered, stored in a definition, printed or logged
+([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)). On a `PUT` the key is not optional:
+absent or `null`, it means no tool server, as `data_sources` does, so a client sends the rows it read back. A new row
+needs its secret (`tool_servers[0].client_secret: required`); a saved one keeps its Secret until a typed secret replaces
+it; a new `client_id` asks for it again (`tool_servers[0].client_secret: required again with a new client_id`), a new
+`url` or `audience` does not. Without a cluster a typed secret is 400 (`tool_servers[0].client_secret: no cluster is
+configured to keep it in a Secret`), and a `secret_ref` the backend did not give this airlock is 400
+(`tool_servers[0].secret_ref: not a Secret of this airlock`). The loader's sentences for a row come without `spec.`
+(`toolServers[0].audience is required`). A save that drops or renames a tool server a connector names is 400, once for
+each connector, with the form's other errors (`toolServers archive is used by the connector v1; take the version out
+first`). The secret becomes a Secret owned by the Airlock resource, under the key `clientSecret`.
+
+**A connector version.** A version's form carries `connector: {tool_server}`, the id of one of its airlock's tool
+servers, and `tools`, one or more of that server's tools by its own names. A connector is made with
+`POST …/versions` and changed with `PUT …/versions/{version}`, in the AIsolate UI or through the API, and never by a
+deploy. A save refuses, in the loader's words without `spec.`: `connector.toolServer is required`,
+`connector.toolServer minutes is no tool server of this airlock`, `connector: a connector has no llm` (and likewise
+`llms`, `prompt`, `preLLM`, `postLLM`, `jar`, `draft`, `gateway`), `tools: a connector lists at least one tool` and
+`tools: budget/read_budget is a borrowed tool: a connector borrows nothing`
+([Documents](documents.md#a-connectors-document)). A connector cannot be opened for building
+(`opened: a connector cannot be opened for building`). A connector may be its airlock's lending version, and the tools
+lent are checked against its `tools` (`lending.to[0].tools read_payroll is not a tool of version v2`); a save of it that
+drops a lent tool is refused (`tools: <t> is lent by this airlock's lending (lending.to[<i>]); take it out of the
+lending first`).
+
+**A connector's answer.** `endpoint`, `main_llm` and `gateway_models` are `null`, and `borrowed` is `[]`. The single
+version's `GET` also carries `cluster_status: {phase, problems}`, the state the controller reported on the version:
+`phase` is `Pending`, `Ready` or `Invalid`, and `problems` its sentences. It is carried by that `GET` alone, for a
+connector alone: it is `null` on any other version, in a list, on the answer of a create and of an update, without a
+cluster, when the one read (no retry, two seconds) fails, and while the controller has not yet reported on the
+version's current spec (its `observedGeneration` is below the spec's `generation`).
+
+**The marks.** `borrowed[].outside` and the Build route's `tools[].outside` are `true` when the airlock a borrowed name
+names lends that tool to this airlock now from a connector. The answer document's `evidence` carries `outside` too
+([The chat endpoint](#the-chat-endpoint)).
+
+**The reveal.** `POST /v1/credentials/{secretRef}/reveal` for a tool server's `secret_ref` answers
+`{"values": {"clientSecret": "…"}}`, under the same rules ([below](#post-v1credentialssecretrefreveal)).
+
+**The deploy.** A deploy writes no tool server and keeps the ones the airlock holds. `spec.toolServers` in a project's
+`Airlock` is 400 (`aisolate.yaml: Airlock <name>: spec.toolServers: a deploy does not write an airlock's tool
+servers`), and a project that names a stored connector is 400 before anything is saved (`AirlockVersion <name>:
+version: <airlock>/<v> is a connector, which takes no code`).
+
 ## The lending endpoints
 
 Two reads, under `/v1/spaces/{space}/airlocks/{airlock}/lending`, for the admin, the auditor and a developer of the
@@ -312,7 +362,8 @@ endpoint marks what a developer has read. What each shows the lending team: [Len
   "lending": {"version": "v2", "to": [{"space": "planning", "airlock": "workforce-cost", "tools": ["read_contract_terms"]}]},
   "borrowers": [
     {"space": "planning", "airlock": "workforce-cost", "tools": ["read_contract_terms"], "lends": true,
-     "versions": [{"version": "v1", "models": [{"id": "gpt", "provider": "openai", "model": "gpt-5.1"}]}]}
+     "versions": [{"version": "v1", "models": [{"id": "gpt", "provider": "openai", "model": "gpt-5.1"}],
+                   "connectors": []}]}
   ],
   "calls": [{"space": "planning", "airlock": "workforce-cost", "day": "2026-12-06", "calls": 14, "people": 3}],
   "moves": [{"version": "v3", "lacks": [{"tool": "read_contract_terms", "borrowers": [{"space": "planning", "airlock": "workforce-cost"}]}], "changed": []}]
@@ -324,7 +375,9 @@ endpoint marks what a developer has read. What each shows the lending team: [Len
 - `borrowers` has one entry per entry of the block, in its order. `lends` is true only when the entry lends now and its
   airlock exists in that space; an entry that lends nothing has no `versions`. A borrowing `version` is a running chat
   version that lists a tool the entry lends, with `models`: the model that answers it as `{id, provider, model}`, `[]`
-  when none resolves.
+  when none resolves, and `connectors`, `[{space, airlock}]` sorted by space then airlock: the lending airlocks that
+  lend that version a tool it lists now from a connector, this entry's own lender included when it is one, `[]` for
+  none.
 - `calls` are the lent calls to each borrowing airlock by UTC date, over the last 30 dates, today included: numbers
   alone, `people` the distinct people among them (a machine client's call, whose line names its token's `sub` as the
   user, counts as one person).
@@ -345,13 +398,14 @@ asks for the page after it.
 ```
 
 `event` is `lent`, `tools_changed`, `version_moved`, `withdrawn` or `borrower_version`, each with the fields
-[Lending](lending.md#the-lending-record) lists, the others `null`; `borrower` is `null` on `version_moved`. `actor` is
-`aisolate` for the backend's own and for a change the schedule found, and `null` on a `borrower_version` row for a
-developer of the lending space, whatever their token carries: the lending team is told the version and its models,
-never who of the borrowing team saved it (the lending airlock's own audit lines do name every person who asks). The
-admin and the auditor read every `actor` as stored, an auditor who also develops the space included (the auditor's role
-answers first), and read the record of an airlock that is gone, which outlives it; a developer reads it while the space
-exists.
+[Lending](lending.md#the-lending-record) lists, the others `null` (a `borrower_version` row carries `connectors`, the
+same `[{space, airlock}]` as above, `[]` for none, and `null` on the other events); `borrower` is `null` on
+`version_moved`. `actor` is `aisolate` for the backend's own and for a change the schedule found, and `null` on a
+`borrower_version` row for a developer of the lending space, whatever their token carries: the lending team is told the
+version and its models, never who of the borrowing team saved it (the lending airlock's own audit lines do name every
+person who asks). The admin and the auditor read every `actor` as stored, an auditor who also develops the space
+included (the auditor's role answers first), and read the record of an airlock that is gone, which outlives it; a
+developer reads it while the space exists.
 
 `unseen` is, for a developer of the space whose token carries an e-mail, whether the row is newer than the newest one
 they have been shown, and the first page marks its newest row seen (the greater of the stored mark and the new one). The

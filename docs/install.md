@@ -55,9 +55,9 @@ Two providers on one host share the egress peer `platform.identity.egress`. A se
 ## A connector's identity provider
 
 A connector ([Connectors](connectors.md)) exchanges the token of the person asking, at the identity provider of the
-application users, for one meant for its tool server. Until a connector is made AIsolate holds no credential there; this
-section is what the identity provider's admin sets, once, in the realm of the people who ask airlocks (the chart's
-`platform.identity`, not the operators' realm). The exchange is the standard one, RFC 8693.
+people who ask airlocks, for one meant for its tool server. Until a connector is made AIsolate holds no credential
+there; this section is what the identity provider's admin sets, once, in the realm of the people who ask airlocks (the
+chart's `platform.identity`, not the operators' realm). The exchange is the standard one, RFC 8693.
 
 | What the admin sets | In Keycloak's console | Why |
 |---|---|---|
@@ -79,7 +79,7 @@ CLIENT=$(kcadm.sh create clients -r acme -i \
   -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false \
   -s 'attributes."standard.token.exchange.enabled"=true')
 
-# its secret: type it in the airlock's form, where the tool server's Secret is made
+# its secret: an admin types it on the airlock's Tool servers tab, where the tool server's Secret is made
 kcadm.sh get clients/$CLIENT/client-secret -r acme --fields value
 
 # 4: the tool server as a client of its own, and a scope that puts its audience in a token
@@ -96,6 +96,13 @@ kcadm.sh create client-scopes/$SCOPE/protocol-mappers/models -r acme \
 # the scope is a default scope of the exchange client alone
 kcadm.sh update clients/$CLIENT/default-client-scopes/$SCOPE -r acme -n
 ```
+
+**Where the secret is typed.** The client's secret is typed once, by the team that owns the tool server, on the
+airlock's **Tool servers** tab in the AIsolate UI (Add, or Edit to replace it), or sent as `client_secret` through the
+API ([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)). The backend keeps it as a
+Secret in the release's namespace, and only an admin can read it back, with View on that tab, after signing in again.
+The identity provider's admin hands the secret to that team, and changes it at the identity provider alone only together
+with a new typing there: until then every call fails as `exchange_refused`. Nothing of it is a value of the chart.
 
 The tool server's audience is the airlock's `audience` for that server, and the client scope's audience must be the same
 text. Keep the scope out of the realm's default scopes: a person's token for the chat should not name the tool server.

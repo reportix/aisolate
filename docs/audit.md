@@ -398,6 +398,17 @@ the `Borrower` of a lent call's line, and the `Tool server` of a connector's. Th
 with and what changed is the airlock's **Lending** section, not the audit trail
 ([Lending](lending.md#what-each-side-sees)).
 
+**A connector's line on the page.** A connector's `tool_call` shows a **Tool server** row, its id, after **Lent to**;
+its refusal shows the tool server as a Details row. Under **Returned** it reads `3 rows` or `2 passages`, with `, cut`
+when the server's answer was cut to the bounds, and it shows the **Tool description hash**. A failed call tells its
+error by the word with its label: `exchange_refused`, "token exchange refused"; `exchange_unreachable`, "identity
+provider unreachable"; `server_unreachable`, "tool server unreachable"; `server_failed`, "tool server failed";
+`server_error`, "tool server answered an error"; `unreadable`, "answer unreadable"; `too_large`, "answer too large". On
+an exchange line of a borrowing airlock, a borrowed call that a connector lent reads `lent by records/archive/v1, an
+outside tool server`, and its count is under **Returned** (`3 rows` or `2 passages`). A connector's lines are opened as
+any lending entry's: the connector's team opens its own, the asking team its own. The same call on the trace page shows
+its tool server, its passages and whether it was cut ([Observability](observability.md#traces)).
+
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings

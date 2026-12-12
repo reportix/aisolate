@@ -110,6 +110,36 @@ The host of the `url` must be mapped in `platform.egress.hosts` (or proxied; map
 Residual risks](security.md#residual-risks)), and the address is `https`, or `http` for a service inside the cluster. A
 connector's versions differ in the tools they offer, and `lending.version` picks one.
 
+## The owning team in the AIsolate UI
+
+With a backend the owning team needs no documents. The airlock's page has a **Tool servers** tab after Data sources,
+and the connector is a version made on the new-version page.
+
+- **The Tool servers tab** lists each tool server with its Id, Address, Audience, Client (`AIsolate's own` for none) and
+  Secret (`Kept as a Secret`, or `none`). Add and Edit open the form. The client's secret is typed there once, in a
+  password field, and a typed secret is dropped from the page when its save comes back, refused or not. **View**, for an
+  admin, reveals the **Client secret**, after a sign-in within the window ([Security,
+  Credentials](security.md#credentials)). A tool server a connector names cannot be taken out of the list, or renamed:
+  the save says `toolServers archive is used by the connector v1; take the version out first`
+  ([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)).
+- **A connector is made on the new-version page,** which offers **Connector** as a third kind, beside a chat version and
+  a gateway: "Offers the tools of one of this airlock's tool servers, for other airlocks to borrow. It runs no model and
+  no code, and is never asked." It takes a name, a description, one of the airlock's tool servers and the tools, one per
+  line. The API makes the same with `POST …/versions` and `connector: {tool_server}`
+  ([API](api.md#tool-servers-and-connectors)). A deploy never makes one: a project's version that names a stored
+  connector is refused, and a project's `Airlock` that carries `spec.toolServers` is refused too. A deploy keeps the
+  tool servers and their Secrets the airlock holds.
+- **A connector's page** has no tabs. It shows the **Tool server** (Id, Address, Audience, Client), the **Tools**, and
+  the **State**: the phase the controller reported (`Pending`, `Ready` or `Invalid`) and each problem, `unknown` while
+  there is none, and whether its airlock lends from it ("Its airlock lends from this version", "Its airlock lends from
+  version <v>" or "Its airlock lends nothing"). Its header has **Edit** (the description, the tool server and the
+  tools), no Copy endpoint and no Open for building. In the airlock's table of versions its Endpoint is `—` and its
+  Model `tool server <id>`. The airlock's Lending field offers a connector among the versions it may name.
+- **A connector cannot be tried there.** The page says why: "A connector cannot be tried here: every request to its
+  server carries a person, and this page holds an operator's sign-in. Lend a tool to an airlock of your own and ask
+  there." To try it, lend one of its tools to an airlock the team owns, list the tool in a version of that airlock as
+  `<airlock>/<tool>`, and ask that airlock a question.
+
 ## Lending its tools
 
 The connector's airlock lends with its `lending` block as any airlock does ([Lending](lending.md#lend-a-tool)): the
@@ -169,31 +199,39 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
 
 - **Rows are read and cited.** The borrowing pod reads a connector's result by the `kind` its `borrowed.json` gives the
   lending version, never by what the result says. It reads it in the one form a connector writes rows: a JSON object
-  with `entity` and `data_source` as text, `columns` an array of text, `rows` an array of objects none holding `self`
-  or `row`, `row_count` the number of rows, `truncated` `true` or `false`, `labels`, `rule_version`, `rules`,
-  `sql_hash`, `obligations_hash` and `passages` absent or `null`, and no member given twice in any object. A connector's
-  rows are an evidence of the exchange under the documents' name, so a figure cites a cell and AIsolate writes the value
-  in, as for any rows.
-- **Whom, when and in what unit are not judged.** The rows carry no labels, so a claim of whom a figure is about (a
-  name or `self`), its period or its unit is neither confirmed nor refused. The row's own `self` member is never read,
-  and a row holding one never reaches grounding, since the pod refuses it first. The reference, the concept against the
+  with `entity` and `data_source` as text, `columns` an array of text, `rows` an array of objects none holding `self` or
+  `row`, `row_count` the number of rows, `truncated` `true` or `false`, `labels`, `rule_version`, `rules`, `sql_hash`,
+  `obligations_hash` and `passages` absent or `null`, and no member given twice in any object. A connector's rows are an
+  evidence of the exchange under the documents' name, so a figure cites a cell and AIsolate writes the value in, as for
+  any rows.
+- **Whom, when and in what unit are not judged.** The rows carry no labels, so a claim of whom a figure is about (a name
+  or `self`), its period or its unit is neither confirmed nor refused. The row's own `self` member is never read, and a
+  row holding one never reaches grounding, since the pod refuses it first. The reference, the concept against the
   column's name, the words beside the figure, a ranking, a table and a computation are checked as for any rows. A
   computation cannot tell mixed units. A value sent as text that looks like a number is text. A unit word beside an
   outside figure is shown as written and the figure stays sourced. A quote of a connector's rows is refused
   ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
-- **A cut result says so.** When `truncated` is `true`, the model is shown `"more": true` after `row_count`, so it
-  knows the rows are not all the server had.
+- **A cut result says so.** When `truncated` is `true`, the model is shown `"more": true` after `row_count`, so it knows
+  the rows are not all the server had.
 - **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
-  ([API](api.md#sse-events)); its rule fields are `null`.
+  ([API](api.md#sse-events)); its rule fields are `null`. The answer document's `evidence` has `outside` too, so a kept
+  answer keeps it ([API](api.md#the-chat-endpoint)).
 - **A result with passages is read as passages.** The pod reads them in the one form a connector writes them: a JSON
   object with `entity` and `data_source` as text, `passages` an array of text, `row_count` their number, `truncated`
   `true` or `false`, `columns`, `rows`, `labels`, `rule_version`, `rules`, `sql_hash` and `obligations_hash` absent or
-  `null`, and no member given twice in any object. It shows the model
-  `{"evidence_id", "passages": [{"index", "text"}]}`, with `"more": true` after `evidence_id` when the connector cut
-  them. A quote of them is checked as a document's is, and a figure, a table or a computation that cites one is refused
-  ([Verification, Passages from an outside tool server](verification.md#passages-from-an-outside-tool-server)). Any
-  result not in the form of rows or of passages is a failed call: the tool error is `failed` and the model is told "the
-  tool server returned an unreadable result"; nothing of the result is shown, kept or logged.
+  `null`, and no member given twice in any object. It shows the model `{"evidence_id", "passages": [{"index",
+  "text"}]}`, with `"more": true` after `evidence_id` when the connector cut them. A quote of them is checked as a
+  document's is, and a figure, a table or a computation that cites one is refused ([Verification, Passages from an
+  outside tool server](verification.md#passages-from-an-outside-tool-server)). Any result not in the form of rows or of
+  passages is a failed call: the tool error is `failed` and the model is told "the tool server returned an unreadable
+  result"; nothing of the result is shown, kept or logged.
+- **The marks.** The version's **Tools** page marks a tool lent from a connector in its From cell, `archive (outside
+  tool server)`. The Build page says `lent by the airlock archive, an outside tool server`, in the positive alone
+  ([Build](build.md#borrowed-tools)). The **Lending** section of the lending team has a **Connectors** column for each
+  borrowing version, `records/archive, …` or `none`, and the record's `borrower_version` row ends `, and borrows from
+  the connector records/archive` ([Lending](lending.md#the-lending-record)); the API's `connectors` carries the same
+  ([API](api.md#the-lending-endpoints)). In the chat, a note beside each figure and quote from an outside tool says what
+  was not checked ([Verification](verification.md#what-the-chat-says-beside-them)).
 - **A tool that stops being offered** (the server drops it, or its mark) is not offered from the next exchange, and the
   person is told it was not available.
 

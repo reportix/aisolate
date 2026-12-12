@@ -291,7 +291,9 @@ scripts/e2e-openai.py`. Lint it with `uvx ruff@0.17.6 check scripts/e2e-openai.p
 - Vocabulary: **airlock** (`hr-space/hr-contracts` in messages), **version** (what runs, with the name its developer chooses: `hr-space/hr-contracts/v1`; a project deploys one), **space**, **roles** (what admits: those a space lists may ask every airlock of it, those an airlock lists, that airlock alone), **developers** (the e-mails a space lists, who edit it in the AIsolate UI), **builders** (the e-mails a space lists, who build versions in the AIsolate UI from those a developer opened), **callers** (the OAuth clients an airlock admits), **data source** (a database the version's code reads, by
   id), **exchange** (one request and its answer), **gateway** (a version that answers OpenAI's chat completions for
   systems that are not airlocks, for the models its `gateway` block names), **conversation** (a person's exchanges
-  with one airlock under one id, the client's own), **AIsolate UI**. Not application, app or turn.
+  with one airlock under one id, the client's own), **tool server** (an outside server of the Model Context Protocol
+  an airlock defines, whose tools a connector offers), **connector** (a version that offers a tool server's read-only
+  tools for other airlocks to borrow), **AIsolate UI**. Not application, app or turn.
 - No new dependency for what a few lines do. Versions are pinned (`gradle.lockfile`,
   `package-lock.json`) and scanned in CI.
 
