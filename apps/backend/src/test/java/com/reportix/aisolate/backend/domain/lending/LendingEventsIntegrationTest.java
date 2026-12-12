@@ -249,7 +249,7 @@ class LendingEventsIntegrationTest {
     assertThat(events.seen(space, "hr-contracts", "eric@example.com")).isZero();
   }
 
-  // The reconciliation runs modelsSinceLent before each marked transaction commits, and its
+  // The reconciliation runs reachedSinceLent before each marked transaction commits, and its
   // subquery once for each borrower_version row: an entry's last lent row must be looked up in the
   // index, its event among the index's conditions, not sifted from the entry's rows in the table.
   // No plan's text shows whether event comes before id, which makes the lookup one descent: the
@@ -259,7 +259,7 @@ class LendingEventsIntegrationTest {
   // lastOfEachEntry is not asserted: on this record alone the planner read it through
   // lending_events_airlock, by a small margin of cost.
   @Test
-  void givenARecord_whenModelsSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
+  void givenARecord_whenReachedSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
     // Arrange, then Act, in one transaction that rolls back: the record and the setting end with it
     String space = unique("hr");
     List<String> plan =
@@ -271,7 +271,7 @@ class LendingEventsIntegrationTest {
           db.sql("SET LOCAL enable_seqscan = off").update();
 
           // Act
-          return db.sql("EXPLAIN (COSTS OFF) " + LendingEvents.MODELS_SINCE_LENT)
+          return db.sql("EXPLAIN (COSTS OFF) " + LendingEvents.REACHED_SINCE_LENT)
               .query(String.class)
               .list();
         });

@@ -60,11 +60,11 @@ public class LendingEvents {
           + " ORDER BY space, airlock, borrower_space, borrower, id DESC";
 
   /**
-   * {@link #modelsSinceLent}'s scan. Its subquery, run for each {@code borrower_version} row, finds
-   * the entry's last {@code lent} row with one lookup in {@code lending_events_entry} (V12). The
-   * outer columns are e's, its one table; the subquery names each of its own.
+   * {@link #reachedSinceLent}'s scan. Its subquery, run for each {@code borrower_version} row,
+   * finds the entry's last {@code lent} row with one lookup in {@code lending_events_entry} (V12).
+   * The outer columns are e's, its one table; the subquery names each of its own.
    */
-  static final String MODELS_SINCE_LENT =
+  static final String REACHED_SINCE_LENT =
       "SELECT DISTINCT ON (space, airlock, borrower_space, borrower, borrowing_version) "
           + COLUMNS
           + " FROM lending_events e WHERE event = 'borrower_version' AND id > COALESCE(("
@@ -209,8 +209,8 @@ public class LendingEvents {
    * {@code lent}, with its models and its connectors: an entry lent anew has seen neither yet, so
    * every version borrowing from it is written again.
    */
-  List<LendingEvent> modelsSinceLent() {
-    return db.sql(MODELS_SINCE_LENT).query(this::readRow).list();
+  List<LendingEvent> reachedSinceLent() {
+    return db.sql(REACHED_SINCE_LENT).query(this::readRow).list();
   }
 
   private String toJson(List<?> list) {

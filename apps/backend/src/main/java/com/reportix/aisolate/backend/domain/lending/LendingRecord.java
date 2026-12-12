@@ -274,7 +274,7 @@ public class LendingRecord {
       }
     }
     Map<Entry, Map<String, Reached>> reached = new HashMap<>();
-    for (LendingEvent row : events.modelsSinceLent()) {
+    for (LendingEvent row : events.reachedSinceLent()) {
       reached
           .computeIfAbsent(Entry.of(row), e -> new HashMap<>())
           .put(row.borrowingVersion(), new Reached(row.models(), row.connectors()));
