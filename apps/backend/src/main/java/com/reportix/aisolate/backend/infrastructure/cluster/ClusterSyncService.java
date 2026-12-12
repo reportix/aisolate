@@ -636,10 +636,11 @@ public class ClusterSyncService {
   }
 
   /**
-   * The cluster's half of the reset, after the database's: the Secrets the Spaces and Airlocks
-   * name, then every such resource and every AirlockVersion in the namespace; the controller's
-   * objects follow their owners. Waits for the airlock and tool-server pods, so a deploy right
-   * after does not meet the old Deployments on their way out.
+   * The cluster's half of the reset, after the database's: the Secrets the Spaces and Airlocks name
+   * (their data sources', LLMs' and tool servers'), then every such resource and every
+   * AirlockVersion in the namespace; the controller's objects follow their owners. Waits for the
+   * airlock and tool-server pods, so a deploy right after does not meet the old Deployments on
+   * their way out.
    */
   public SpacesDeletedDTO.Cluster clear(Duration patience) {
     String namespace = properties.namespace();
@@ -651,7 +652,7 @@ public class ClusterSyncService {
       for (ResourceDefinitionContext kind : kinds) {
         for (GenericKubernetesResource resource :
             k8s.genericKubernetesResources(kind).inNamespace(namespace).list().getItems()) {
-          for (String list : List.of("dataSources", "llms")) {
+          for (String list : List.of("dataSources", "llms", "toolServers")) {
             if (resource.get("spec", list) instanceof List<?> rows) {
               rows.stream()
                   .filter(Map.class::isInstance)
