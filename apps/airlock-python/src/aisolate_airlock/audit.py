@@ -57,6 +57,13 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(canonical_rows(rows).encode("utf-8")).hexdigest()
 
 
+def passages_hash(passages: list[str]) -> str:
+    """``RowsHash.ofPassages``: :func:`rows_hash` of the records ``{"text": <passage>}``, in order. The connector's
+    ``tool_call`` line holds this hash for a call whose result was passages, which the Java connector hashes alike, so
+    the asking airlock's exchange line and the connector's line of one call hold one hash and join on it."""
+    return rows_hash([{"text": passage} for passage in passages])
+
+
 @dataclass(frozen=True)
 class RequestFormat:
     """How a request reached the airlock, as its audit line names it (``RequestFormat``): on the chat endpoint, or in
