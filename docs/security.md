@@ -962,7 +962,10 @@ they return, keep every promise they had.
 | Combining never widens what a person sees | For an outside tool, as far as its server enforces it for the person |
 | Every figure's subject, period and unit are checked | For an outside row, the reference and the value alone |
 | A pod reaches its model, its data sources, its MCP server and the identity provider | A connector's pod reaches one outside host and the identity provider. A borrowing pod's reach is unchanged |
-| The backend reads no AirlockVersion's state | It reads a connector's status, with one `GET` of its AirlockVersion that its Role already allows, so the AIsolate UI can show the version's state; it reads no Secret, and no credential travels with it |
+
+One change is not the outside tool's: the backend reads a connector's status, with one `GET` of its AirlockVersion that
+its Role already allows, so that the AIsolate UI can show the version's state. It reads no Secret, and no credential
+travels with it.
 
 What does not change: a person needs a role on both sides, nothing is lent onward, an airlock's own tools read and
 never write, the model never sees an identity or a credential, and no call is served without its record.

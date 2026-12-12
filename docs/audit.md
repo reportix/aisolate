@@ -394,8 +394,8 @@ borrowed tools the exchange could not offer (`unavailable`) are listed under the
 <error>`. The page tells each error by a short label, as the version's **Tools** page counts them, not in the words the
 chat said to the asker at the time: `not_lent`, "not lent"; `lender_unreachable`, "lending airlock unreachable";
 `limit`, "call limit reached"; `failed`, "failed". A word the page does not know reads as `failed`. The PDF export names
-the `Borrower` of a lent call's line, and the `Tool server` of a connector's. The lending team's own view of who borrows its tools, which models they answer
-with and what changed is the airlock's **Lending** section, not the audit trail
+the `Borrower` of a lent call's line, and the `Tool server` of a connector's. The lending team's own view of who borrows
+its tools, which models they answer with and what changed is the airlock's **Lending** section, not the audit trail
 ([Lending](lending.md#what-each-side-sees)).
 
 **A connector's line on the page.** A connector's `tool_call` shows a **Tool server** row, its id, after **Lent to**;

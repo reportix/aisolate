@@ -1515,13 +1515,15 @@ For a gateway call `event` is the request line and `answer_event` (with `answer_
 none is stored; the trace page shows them side by side. A call whose request line is not stored (with
 `platform.audit.failClosed` off, a line the buffer did not keep) has its answer line as `event` and `answer_event`
 `null`: the trace page shows that line as the answer, with **No request recorded**. `event` is the audit line as
-`GET /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line in clear (stored before sealing,
-or a development install's) the question, the answer and the arguments, come from it, never from a span ([What never
-goes into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when nothing is left
-to show, because the store no longer holds the trace (Jaeger keeps traces for a while only) or holds no span of it that
-the caller may be shown, the two looking alike; or `unavailable` when the store did not answer. A trace that holds more
-than 2,000 spans, whose answer from the store passes 8 MiB, or whose tree of the spans the caller is shown is deeper
-than 200 levels is answered `gone`, never cut short; an exchange has tens of spans, a few levels deep.
+`GET /v1/audit/events/{id}` gives it. For a line in clear (stored before sealing, or a development install's) the
+question, the answer and the arguments come from it, never from a span ([What never goes into a
+span](observability.md#what-never-goes-into-a-span)); a call's rows or passages, and a connector's tool server, come
+from the call's span or, when the span lacks them, from the line, and whether a connector's answer was cut from the line
+alone ([A connector's calls](observability.md#a-connectors-calls)). `spans_status` is `held`; `gone` when nothing is
+left to show, because the store no longer holds the trace (Jaeger keeps traces for a while only) or holds no span of it
+that the caller may be shown, the two looking alike; or `unavailable` when the store did not answer. A trace that holds
+more than 2,000 spans, whose answer from the store passes 8 MiB, or whose tree of the spans the caller is shown is
+deeper than 200 levels is answered `gone`, never cut short; an exchange has tens of spans, a few levels deep.
 
 An exchange of an airlock that borrows tools joins the lending pod's spans to its trace, and the two airlocks may be in
 two spaces. The page reads at most 8 audit lines of the trace among the spaces the caller reads, and shows the

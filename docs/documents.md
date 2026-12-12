@@ -332,9 +332,9 @@ is never answered, stored in a definition, printed or logged ([Security, Credent
   server, as `data_sources` does. Every save from the AIsolate UI sends the stored rows back.
 - **The form's sentences are the loader's,** without `spec.`: `toolServers[0].audience is required`, and the rest of the
   list under [A connector's document](#a-connectors-document). What only the backend checks is in the API's words:
-  `tool_servers[0].client_secret: required`,
-  `tool_servers[0].client_secret: required again with a new client_id`, `tool_servers[0].client_secret: no cluster is
-  configured to keep it in a Secret` and `tool_servers[0].secret_ref: not a Secret of this airlock`.
+  `tool_servers[0].client_secret: required`, `tool_servers[0].client_secret: required again with a new client_id`,
+  `tool_servers[0].client_secret: no cluster is configured to keep it in a Secret` and `tool_servers[0].secret_ref: not
+  a Secret of this airlock`.
 - **A tool server a connector names cannot be taken out.** A save that drops, or renames, one is refused, once for each
   connector, with the form's other errors and before anything is written: `toolServers archive is used by the
   connector v1; take the version out first`.

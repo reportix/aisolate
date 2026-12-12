@@ -161,8 +161,9 @@ passage, so a trace says that a connector's call took the time it did and how it
 
 In the AIsolate UI, the trace page of an exchange shows a connector's call with its tool server, its passages and
 whether the server's answer was cut. The tool server and the passages come from the call's span or, when the span lacks
-them, its audit line; whether it was cut comes from the audit line alone ([In the AIsolate UI](#in-the-aisolate-ui)). The **Audit** page shows the same line with its tool description hash and, for a failed call,
-the word of its error ([Audit](audit.md#reading-it)).
+them, its audit line; whether it was cut comes from the audit line alone ([In the AIsolate UI](#in-the-aisolate-ui)).
+The **Audit** page shows the same line with its tool description hash and, for a failed call, the word of its error
+([Audit](audit.md#reading-it)).
 
 ### What a request in OpenAI's format shows
 

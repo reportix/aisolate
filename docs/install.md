@@ -79,7 +79,8 @@ CLIENT=$(kcadm.sh create clients -r acme -i \
   -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false \
   -s 'attributes."standard.token.exchange.enabled"=true')
 
-# its secret: an admin types it on the airlock's Tool servers tab, where the tool server's Secret is made
+# its secret: the admin or a developer of the space types it on the airlock's Tool servers tab, where the tool
+# server's Secret is made
 kcadm.sh get clients/$CLIENT/client-secret -r acme --fields value
 
 # 4: the tool server as a client of its own, and a scope that puts its audience in a token
@@ -97,12 +98,13 @@ kcadm.sh create client-scopes/$SCOPE/protocol-mappers/models -r acme \
 kcadm.sh update clients/$CLIENT/default-client-scopes/$SCOPE -r acme -n
 ```
 
-**Where the secret is typed.** The client's secret is typed once, by the team that owns the tool server, on the
-airlock's **Tool servers** tab in the AIsolate UI (Add, or Edit to replace it), or sent as `client_secret` through the
-API ([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)). The backend keeps it as a
-Secret in the release's namespace, and only an admin can read it back, with View on that tab, after signing in again.
-The identity provider's admin hands the secret to that team, and changes it at the identity provider alone only together
-with a new typing there: until then every call fails as `exchange_refused`. Nothing of it is a value of the chart.
+**Where the secret is typed.** The client's secret is typed once, by the admin or a developer of the space, whoever may
+save the airlock, on the airlock's **Tool servers** tab in the AIsolate UI (Add, or Edit to replace it), or sent as
+`client_secret` through the API ([Documents](documents.md#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)).
+The backend keeps it as a Secret in the release's namespace, and only an admin can read it back, with View on that tab,
+signed in within the last five minutes. The identity provider's admin hands the secret to whoever types it. When the
+secret is changed at the identity provider, every call fails with `exchange_refused` until the new secret is typed on
+the Tool servers tab. Nothing of it is a value of the chart.
 
 The tool server's audience is the airlock's `audience` for that server, and the client scope's audience must be the same
 text. Keep the scope out of the realm's default scopes: a person's token for the chat should not name the tool server.
