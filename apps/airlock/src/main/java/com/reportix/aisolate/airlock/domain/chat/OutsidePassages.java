@@ -53,6 +53,12 @@ record OutsidePassages(String entity, String dataSource, List<String> passages, 
     }
   }
 
+  /** Printed by its counts alone: the rest is the lender's text. */
+  @Override
+  public String toString() {
+    return "OutsidePassages[passages=" + passages.size() + ", more=" + more + "]";
+  }
+
   private static boolean ofAConnector(JsonNode result) {
     if (result == null || !result.isObject()) {
       return false;

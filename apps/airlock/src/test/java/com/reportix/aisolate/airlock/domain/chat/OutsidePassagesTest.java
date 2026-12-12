@@ -67,6 +67,20 @@ class OutsidePassagesTest {
   }
 
   @Test
+  void givenPassagesRead_whenPrinted_thenTheirCountsAloneAndNoText() {
+    // Arrange
+    OutsidePassages read = OutsidePassages.read(twoPassages().text());
+
+    // Act
+    String printed = read.toString();
+
+    // Assert: a log line or a message that prints it never carries the lender's text
+    assertThat(printed)
+        .isEqualTo("OutsidePassages[passages=2, more=false]")
+        .doesNotContain("The board met on 3 March 2025.", "Travel was discussed and approved.");
+  }
+
+  @Test
   void givenNoText_whenRead_thenItIsNotPassages() {
     // Act
     OutsidePassages read = OutsidePassages.read(null);
