@@ -1,5 +1,5 @@
 import { REGION_RULE, bedrockRegion } from "./bedrock";
-import type { DataSourceInput, LlmInput } from "./types";
+import type { DataSourceInput, LlmInput, ToolServerInput } from "./types";
 
 /** Same rule as the backend's for data sources and LLMs: a data source's id becomes part of its Secret's name. */
 const ENTRY_ID = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -37,6 +37,66 @@ export function validateDataSources(rows: DataSourceInput[]): string[] {
       errors.push(`${at}.password: required with url`);
     return errors;
   });
+}
+
+/** The backend's words for an id that breaks {@link ENTRY_ID}, as its loader says them. */
+const ENTRY_ID_RULE = "1 to 41 lowercase letters, digits, _ or -, starting with a letter or digit";
+
+/**
+ * A tool server's whole address, as the loader's: https or http, a host of letters, digits, dots
+ * and dashes, a port of one to five digits, and a path of printable ASCII without a space.
+ */
+const ADDRESS = /^(https?):\/\/([A-Za-z0-9.-]+)(:[0-9]{1,5})?(\/[!-~]*)?$/;
+
+/** Https anywhere; http only inside the cluster, to a host that ends in .svc or .cluster.local. */
+function addressAllowed(url: string): boolean {
+  const address = ADDRESS.exec(url);
+  if (!address) return false;
+  if (address[1] === "https") return true;
+  const host = address[2].toLowerCase();
+  return host.endsWith(".svc") || host.endsWith(".cluster.local");
+}
+
+/** A row's fields in the loader's words, as the backend says them without "spec.". */
+function toolServerFieldErrors(rows: ToolServerInput[], i: number): string[] {
+  const row = rows[i];
+  const at = `toolServers[${i}]`;
+  const errors: string[] = [];
+  const id = row.id.trim();
+  if (!id) errors.push(`${at}.id is required`);
+  else if (!ENTRY_ID.test(id)) errors.push(`${at}.id ${id}: ${ENTRY_ID_RULE}`);
+  else if (rows.slice(0, i).some((r) => r.id.trim() === id))
+    errors.push(`${at}.id ${id} is listed twice`);
+  const url = row.url.trim();
+  if (!url) errors.push(`${at}.url is required`);
+  else if (/[@?#]/.test(url)) errors.push(`${at}.url must hold no user, no query and no fragment`);
+  else if (!addressAllowed(url))
+    errors.push(`${at}.url must be https, or http for a service inside the cluster`);
+  if (!row.audience.trim()) errors.push(`${at}.audience is required`);
+  // A blank client id is none, AIsolate's own: only one with a space inside is refused, by the
+  // loader's own characters (Java's \s), which leave out the Unicode spaces JavaScript's \s takes.
+  if (/[ \t\n\v\f\r]/.test((row.client_id ?? "").trim()))
+    errors.push(
+      `${at}.clientId must be a client id without spaces; leave it out for AIsolate's own`,
+    );
+  return errors;
+}
+
+/**
+ * An airlock's tool servers, as the backend refuses them: every row's fields in the loader's words
+ * (`toolServers[0].audience is required`), then every row's secret in the API's, which a new row
+ * needs typed and a stored one keeps. A kept secret is asked for again with another client too,
+ * which only the backend says: the rows do not hold the client it was stored for.
+ */
+export function validateToolServers(rows: ToolServerInput[]): string[] {
+  return [
+    ...rows.flatMap((_, i) => toolServerFieldErrors(rows, i)),
+    ...rows.flatMap((row, i) =>
+      (row.client_secret ?? "").trim() === "" && !row.secret_ref
+        ? [`tool_servers[${i}].client_secret: required`]
+        : [],
+    ),
+  ];
 }
 
 /** The name of a space or an airlock: shown everywhere, free to change. */

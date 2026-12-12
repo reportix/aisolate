@@ -187,6 +187,12 @@ class OpeningReadIntegrationTest {
   /** The airlock that lent it the tool, as that exchange's call names it. */
   private static final String LENDING = "hr-acme/hr-contracts";
 
+  /** A connector's line of a call it served, records/archive's, in clear as its pod writes it. */
+  private static final String TOOL_CALL_CONNECTOR = "tool-call-connector.json";
+
+  /** The exchange that borrowed the connector's tool, planning/workforce-cost's, in clear. */
+  private static final String EXCHANGE_CONNECTOR = "exchange-connector.json";
+
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
@@ -692,6 +698,82 @@ class OpeningReadIntegrationTest {
           assertThat(read.path("first_id").asLong()).isEqualTo(own);
           assertThat(read.path("last_id").asLong()).isEqualTo(own);
         });
+  }
+
+  // Openings are unchanged by a connector: the question that borrowed its tool leaves the asking
+  // airlock's exchange and the connector's own line of the call, sealed for the same person under
+  // one trace id. The connector's team reads what was asked of its tool server, the call's
+  // arguments; the asking team its question and answer; neither the other's
+  @Test
+  void givenAnOpeningOfTheConnectorsAirlock_whenItsCallIsRead_thenItsArgumentsAndNoneOfTheAskers() {
+    // Arrange: the exchange of planning/workforce-cost and the line of records/archive's connector
+    // for the call it made, on a day of their own; an opening of each airlock on that day, approved
+    String day = "2026-11-05";
+    String trace = UUID.randomUUID().toString().replace("-", "");
+    JsonNode exchange = JSON.readTree(SealedLines.example(EXCHANGE_CONNECTOR));
+    JsonNode asked = exchange.path("tools").path(0);
+    ObjectNode served =
+        (ObjectNode)
+            JSON.readTree(SealedLines.example(TOOL_CALL_CONNECTOR))
+                .path("tools")
+                .path(0)
+                .deepCopy();
+    served.put("name", "search_minutes");
+    served.set("args", asked.path("args"));
+    served.set("rows_hash", asked.path("rows_hash"));
+    long call =
+        ingested(
+            SealedLines.sealedExample(
+                TOOL_CALL_CONNECTOR,
+                Map.of("ts", day + "T10:05:30.842Z", "trace_id", trace, "tools", List.of(served))));
+    long question =
+        ingested(
+            SealedLines.sealedExample(
+                EXCHANGE_CONNECTOR, Map.of("ts", day + "T10:05:31.274Z", "trace_id", trace)));
+    long connectors = approved(day, day, "records", "archive");
+    long askers = approved(day, day, "planning", "workforce-cost");
+
+    // Act
+    HttpResponse<String> callByConnectors = readLine("auditor", call, connectors);
+    HttpResponse<String> questionByConnectors = readLine("auditor", question, connectors);
+    HttpResponse<String> callByAskers = readLine("auditor", call, askers);
+    HttpResponse<String> questionByAskers = readLine("auditor", question, askers);
+
+    // Assert: the connector's opening opens its call to the arguments sent to the tool server, and
+    // not the exchange; the asker's opens its exchange, and not the connector's call. Compared
+    // without printing either text
+    for (HttpResponse<String> read :
+        List.of(callByConnectors, questionByConnectors, callByAskers, questionByAskers)) {
+      assertThat(read.statusCode()).isEqualTo(200);
+    }
+    JsonNode opened = JSON.readTree(callByConnectors.body()).path("opened");
+    assertThat(opened.propertyNames()).containsExactly("status", "tools");
+    assertThat(opened.path("status").asString()).isEqualTo("opened");
+    assertThat(opened.path("tools").equals(JSON.createArrayNode().add(served.path("args"))))
+        .as("the connector's call opens to the arguments it sent")
+        .isTrue();
+    JsonNode askersOpened = JSON.readTree(questionByAskers.body()).path("opened");
+    assertThat(askersOpened.path("status").asString()).isEqualTo("opened");
+    assertThat(askersOpened.path("question").equals(exchange.path("question")))
+        .as("the asking airlock's exchange opens to its question")
+        .isTrue();
+    assertThat(JSON.readTree(questionByConnectors.body()).has("opened")).isFalse();
+    assertThat(JSON.readTree(callByAskers.body()).has("opened")).isFalse();
+    String asker = exchange.path("question").asString();
+    String argument = asked.path("args").path("query").asString();
+    assertThat(questionByConnectors.body().contains(asker))
+        .as("the connector's opening serves the asker's question")
+        .isFalse();
+    assertThat(callByAskers.body().contains(argument))
+        .as("the asker's opening serves the connector's arguments")
+        .isFalse();
+    // each opening's record holds one read, of its own line
+    for (Map.Entry<Long, Long> own :
+        Map.<Long, Long>of(connectors, call, askers, question).entrySet()) {
+      JsonNode read = only(events(own.getKey()), "read");
+      assertThat(read.path("lines").asInt()).isEqualTo(1);
+      assertThat(read.path("first_id").asLong()).isEqualTo(own.getValue());
+    }
   }
 
   static Stream<Arguments> readsWithoutASub() {

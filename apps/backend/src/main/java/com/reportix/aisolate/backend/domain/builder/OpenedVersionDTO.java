@@ -33,9 +33,10 @@ public record OpenedVersionDTO(
 
   /**
    * One tool it lists: one its code publishes, or one another airlock lends it, which a built
-   * version takes as any tool. Whether a borrowed tool is lent now is not said: a builder chooses
-   * among what the version lists, and the controller leaves out of a built version what is not
-   * lent.
+   * version takes as any tool. Whether a borrowed tool is lent now is said in the positive alone,
+   * and for a connector's tool alone, by the mark of an outside tool server, never that one is not:
+   * a builder chooses among what the version lists, and the controller leaves out of a built
+   * version what is not lent.
    *
    * @param name as the version lists it; {@code <airlock>/<tool>} for a borrowed one
    * @param description what the code says of it; empty for a borrowed tool, whose lending airlock's
@@ -44,9 +45,14 @@ public record OpenedVersionDTO(
    *     and for a borrowed tool
    * @param lender the lending airlock of a borrowed tool, as its name gives it; null for a tool of
    *     the version's own
+   * @param outside its lending airlock lends it to the version's airlock now from a connector: an
+   *     outside tool server's tool, worked out from the lending side's rows alone ({@code
+   *     LendingState#connectorsLendingTo}); false otherwise, a tool that is not lent and a tool of
+   *     the version's own included
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-  public record Tool(String name, String description, String dataSource, String lender) {}
+  public record Tool(
+      String name, String description, String dataSource, String lender, boolean outside) {}
 
   /**
    * A model a built version may answer with: its id, which the version names, and the model's name.

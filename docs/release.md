@@ -105,30 +105,27 @@ even while another is broken. The problems:
 - a gateway in an install without the backend (`a gateway needs AIsolate's backend, which keeps its audit lines whole;
   this install has none`): a gateway's lines are kept whole by the backend alone, its stdout copy holding digests;
 - a data source a version resolves without its URL or its `secretRef`;
-- a connector whose tool server's host is neither mapped nor proxied
-  (`AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is not allowed: the admin
-  maps it in platform.egress.hosts or proxies it in platform.egress.proxy.domains`), or whose tool server has no
-  `secretRef` (`AirlockVersion archive-v1: toolServers[archive].secretRef is required`); only the tool server it names
-  is checked, never its airlock's others;
+- a connector whose tool server's host is neither mapped nor proxied (`AirlockVersion archive-v1:
+  toolServers[archive].url: the host archive.internal.example is not allowed: the admin maps it in platform.egress.hosts
+  or proxies it in platform.egress.proxy.domains`), or whose tool server has no `secretRef` (`AirlockVersion archive-v1:
+  toolServers[archive].secretRef is required`); only the tool server it names is checked, never its airlock's others;
 - a connector, on an install without a backend, whose tool server's Secret is absent or holds no non-empty
   `clientSecret` (`AirlockVersion archive-v1: toolServers[archive].secretRef: no Secret <name> with a clientSecret in
   the namespace`). The version is `Invalid`, nothing of it runs, and the controller looks again every 30 seconds, so a
   Secret that a pipeline applies after the version is seen is picked up within 30 seconds without anything else
   changing. The version stays its airlock's lending version: each borrower keeps its entry and its egress rule toward a
   pod that does not run, and the borrower's calls fail as a lender that does not answer (`lender_unreachable`) until the
-  Secret exists. On an install with a backend the Secret is not checked today, and a pod whose Secret is absent waits
-  unstarted: the version stays `Pending` and its status does not say why, while the pod's own status
-  (`CreateContainerConfigError`) and its events name the missing Secret. The backend will write the Secret in a later
-  release;
+  Secret exists. On an install with a backend the save writes the Secret, and the controller does not check it there: a
+  pod whose Secret is absent waits unstarted, the version stays `Pending` and its status does not say why, while the
+  pod's own status (`CreateContainerConfigError`) and its events name the missing Secret;
 - a host, of an LLM URL or of a data source URL a version, its airlock or its space defines, neither mapped in
-  `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status
-  instead, and that entry is left out of every version's catalog, so one global typo stops no space; a version
-  whose main LLM it is is held back;
-- a Bedrock model a version, its airlock or its space defines whose model id `platform.llms.bedrock.crossRegion`
-  does not admit (`llms[<id>].model: <model> is a global profile, which platform.llms.bedrock.crossRegion
-  geography does not admit`), after its host's problem when it has one. Such a global model is a problem on the
-  `Global`'s status instead and is left out of every version's catalog; a version whose main LLM it is is held
-  back;
+  `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status instead, and
+  that entry is left out of every version's catalog, so one global typo stops no space; a version whose main LLM it is
+  is held back;
+- a Bedrock model a version, its airlock or its space defines whose model id `platform.llms.bedrock.crossRegion` does
+  not admit (`llms[<id>].model: <model> is a global profile, which platform.llms.bedrock.crossRegion geography does not
+  admit`), after its host's problem when it has one. Such a global model is a problem on the `Global`'s status instead
+  and is left out of every version's catalog; a version whose main LLM it is is held back;
 - a `jar.digest` that is not `sha256:`;
 - a `platform.observability.otlpEndpoint` whose host is neither mapped nor proxied;
 - a Service name over 63 characters.

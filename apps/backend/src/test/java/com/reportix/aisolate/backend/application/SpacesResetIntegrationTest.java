@@ -150,9 +150,12 @@ class SpacesResetIntegrationTest {
       """
           .formatted(DB);
 
+  /** A tool server with its client's secret: a third Secret, the airlock's too. */
   static final String AIRLOCK_FORM =
       """
-      {"id":"reset-assistant","name":"Reset assistant"}
+      {"id":"reset-assistant","name":"Reset assistant",
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","client_secret":"s3cret"}]}
       """;
 
   static final String DOCUMENTS =
@@ -217,14 +220,16 @@ class SpacesResetIntegrationTest {
   @Test
   @Order(3)
   void givenDeployedSpace_whenAllSpacesDeleted_thenResourcesSecretsOfBothKindsAndJarsGo() {
-    // Arrange: the seeded hr-acme and a space deployed here, a Secret owned by each of the two
-    // resources, and the controller's own pod, not one to wait for
+    // Arrange: the seeded hr-acme and a space deployed here, a data source's Secret owned by each
+    // of the two resources and a tool server's by the airlock, and the controller's own pod, not
+    // one to wait for
     setUpResetLab();
     assertThat(resource(AIRLOCK_VERSIONS, "reset-assistant-v1")).isNotNull();
     List<String> secrets =
         List.of(
-            secretRefOf(resource(SPACES, "reset-lab")),
-            secretRefOf(resource(AIRLOCKS, "reset-assistant")));
+            secretRefOf(resource(SPACES, "reset-lab"), "dataSources"),
+            secretRefOf(resource(AIRLOCKS, "reset-assistant"), "dataSources"),
+            secretRefOf(resource(AIRLOCKS, "reset-assistant"), "toolServers"));
     assertThat(secrets)
         .allSatisfy(name ->
             assertThat(client.secrets().inNamespace("aisolate").withName(name).get()).isNotNull());
@@ -271,7 +276,7 @@ class SpacesResetIntegrationTest {
     assertThat(installed.statusCode()).as(installed.body()).isEqualTo(201);
     String installRef = JSON.readTree(installed.body()).path("secret_ref").asString();
     create("/spaces", SPACE_FORM);
-    String spaceRef = secretRefOf(resource(SPACES, "reset-lab"));
+    String spaceRef = secretRefOf(resource(SPACES, "reset-lab"), "dataSources");
     assertThat(rows.find(spaceRef)).isPresent();
     assertThat(rows.find(installRef)).isPresent();
 
@@ -576,10 +581,10 @@ class SpacesResetIntegrationTest {
     return resource;
   }
 
-  /** The Secret name of the resource's first data source. */
-  private static String secretRefOf(GenericKubernetesResource resource) {
-    List<Map<String, Object>> dataSources = resource.get("spec", "dataSources");
-    return (String) dataSources.getFirst().get("secretRef");
+  /** The Secret name of the first row of the resource's list (dataSources, toolServers). */
+  private static String secretRefOf(GenericKubernetesResource resource, String list) {
+    List<Map<String, Object>> rows = resource.get("spec", list);
+    return (String) rows.getFirst().get("secretRef");
   }
 
   private static void pod(String name, String role) {

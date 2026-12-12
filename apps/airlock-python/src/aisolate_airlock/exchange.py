@@ -967,8 +967,11 @@ def chat_answer(events: list[dict], revision: str, trace_id: str | None) -> dict
     for event in events:
         kind = event["type"]
         if kind == "evidence":
+            # outside as the stream said it: the chat rebuilds a kept answer from this document, so without it a
+            # reloaded outside figure would lose the note that whom, when and unit were not checked (design 6.3)
             evidence.append({"id": event["id"], "source": event["tool"], "name": event["entity"],
-                             "rows": event["row_count"], "data_source": event["data_source"]})
+                             "rows": event["row_count"], "data_source": event["data_source"],
+                             "outside": event["outside"]})
         elif kind == "tool_error":
             tool_errors.append({"call_id": event["call_id"], "tool": event["tool"], "error": event["error"]})
         elif kind == "answer_chunk":

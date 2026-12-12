@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import {
   type AuditPage,
+  type AuditTool,
   chainLine,
+  countOf,
   type DataError,
   dataErrorMessage,
   auditFiltersOf,
@@ -20,6 +22,7 @@ import {
 import { runtime } from "../env";
 import {
   broken,
+  connectorCallDetail,
   detail,
   gatewayAnswerDetail,
   gatewayAnswerSummary,
@@ -433,6 +436,40 @@ describe("a refusal with no question: at the door, or at a gateway", () => {
   );
 });
 
+describe("countOf", () => {
+  const own = detail.event.tools[0];
+  const connectors = connectorCallDetail.event.tools[0];
+  const lent = {
+    ...own,
+    lender: { space: "records", airlock: "archive", version: "v1", kind: "connector" as const },
+  };
+
+  // A count with its unit for what only a connector returns: its own call's rows, or passages.
+  it.each<[string, AuditTool, string | null]>([
+    ["a_connectors_rows", connectors, "3 rows"],
+    ["a_connectors_one_row", { ...connectors, rows: 1 }, "1 row"],
+    ["a_connectors_rows_cut", { ...connectors, truncated: true }, "3 rows, cut"],
+    ["a_connectors_passages", { ...connectors, rows: null, passages: 2 }, "2 passages"],
+    [
+      "an_exchanges_passages_lent_by_a_connector",
+      { ...lent, rows: null, passages: 1 },
+      "1 passage",
+    ],
+    // A truncated that is no boolean is no cut: only `true` says the answer was cut.
+    ["a_truncated_that_is_no_boolean", { ...connectors, truncated: "yes" as never }, "3 rows"],
+    // No description_hash: not a connector's own line, so its rows are a bare number.
+    ["an_own_call", own, null],
+    ["an_exchanges_rows_lent_by_a_connector", lent, null],
+    ["a_connectors_failed_call", { ...connectors, rows: null, description_hash: null }, null],
+  ])("given_%s_when_counted_then_its_count", (_, tool, said) => {
+    // Arrange / Act
+    const counted = countOf(tool);
+
+    // Assert
+    expect(counted).toBe(said);
+  });
+});
+
 describe("toolErrorLabel", () => {
   // The version's page and the audit page count or tell errors after the fact, so neither speaks
   // to the asker as the chat does ("right now", "you may make"): a short past-tense label each.
@@ -441,6 +478,13 @@ describe("toolErrorLabel", () => {
     ["not_lent", "not lent"],
     ["lender_unreachable", "lending airlock unreachable"],
     ["limit", "call limit reached"],
+    ["exchange_refused", "token exchange refused"],
+    ["exchange_unreachable", "identity provider unreachable"],
+    ["server_unreachable", "tool server unreachable"],
+    ["server_failed", "tool server failed"],
+    ["server_error", "tool server answered an error"],
+    ["unreadable", "answer unreadable"],
+    ["too_large", "answer too large"],
     ["login_refused", "login refused"],
     ["unreachable", "unreachable"],
     // A word a newer backend adds, and one the object inherits, read as a failure.

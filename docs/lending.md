@@ -87,6 +87,11 @@ version and lend it:
 Only a block with at least one entry is held to the versions: a block with none is saved as it is. A stopped or Invalid
 built version is a chat version and no draft, so it may be named: it lends nothing while it runs nothing.
 
+A connector may be the lending version, as a chat version that is no draft may. The backend checks the tools lent
+against the connector's `tools` as it does against a chat version's (`lending.to[<i>].tools <t> is not a tool of version
+<v>`), and a save of the connector that drops a lent tool is refused as below. A connector counts among the airlocks a
+version borrows from (`platform.lending.maxAirlocks`), by name, as any lending airlock does.
+
 A save of the lending version that drops a lent tool is refused too, by the version's form and by a deploy:
 
 `tools: <t> is lent by this airlock's lending (lending.to[<i>]); take it out of the lending first`
@@ -177,6 +182,9 @@ auditor), once the airlock has lent or been borrowed from. It shows numbers and 
 - **Before the version is moved:** for each other chat version that is no draft, which lent tools it lacks (all of
   them for a version that runs nothing) and which it lists with another input schema, and who borrows them. Input
   schemas are compared only when both versions' code carries them: code deployed before this release has none.
+- **Which borrowers reach a connector.** Each borrowing version has a **Connectors** column: the lending airlocks that
+  lend that version a tool it lists now from a connector, `records/archive, …`, or `none`. The entry's own lender is
+  included when it is a connector, so that the column reads the same at every lender.
 - **The record** of [lending events](#the-lending-record), newest first, with the rows a developer has not seen yet
   marked: every read of the record's newest page by a developer whose token carries an e-mail records its newest row as
   seen (of it and the row recorded before, the newer is kept), and a read of an older page records nothing. The admin,
@@ -189,13 +197,17 @@ alone included: `GET /v1/spaces/{space}/airlocks/{airlock}/lending` and `GET …
 ### The borrowing team
 
 The version's **Tools** page has a **Borrowed tools** section: each borrowed tool, the airlock it comes from, whether it
-is lent at this moment. Below it, a table **Tool errors in the last day** has one row per lending airlock, in the order
-the version's tools first name them, with the errors of the last 24 hours, each by a short label with its count
-(`lending airlock unreachable: 3, call limit reached: 1`; the labels are the audit page's,
-[Audit](audit.md#reading-it)). A row says "none" when nothing failed, and "unknown" when the backend could not read the
-errors. The count starts at the later of 24 hours ago and the version's creation, so a version created again under a
-name shows none of the former one's errors. The same answer carries them: `borrowed` on every version and
-`borrowed_errors` on the single version. `lent: false` is the same for every reason, as the deploy's sentence is.
+is lent at this moment. A tool the airlock it comes from lends from a connector is marked: its **From** cell reads, for
+instance, `archive (outside tool server)`. The mark says that a tool server outside AIsolate answers that tool and that
+AIsolate's rules do not apply to its rows ([Connectors](connectors.md#what-aisolate-does-not-enforce)); it is worked out
+from the lending side's rows alone, and a tool that is not lent carries none. Below it, a table **Tool errors in the
+last day** has one row per lending airlock, in the order the version's tools first name them, with the errors of the
+last 24 hours, each by a short label with its count (`lending airlock unreachable: 3, call limit reached: 1`; the labels
+are the audit page's, [Audit](audit.md#reading-it)). A row says "none" when nothing failed, and "unknown" when the
+backend could not read the errors. The count starts at the later of 24 hours ago and the version's creation, so a
+version created again under a name shows none of the former one's errors. The same answer carries them: `borrowed` on
+every version and `borrowed_errors` on the single version. `lent: false` is the same for every reason, as the deploy's
+sentence is.
 
 ### The lending record
 
@@ -209,17 +221,19 @@ airlocks and versions as they were when it was written, and outlives them.
 | `tools_changed` | an entry that lends has other tools | before and after; a change of order writes none |
 | `version_moved` | the block names another version | before and after |
 | `withdrawn` | an entry stops lending | the borrowing airlock, the tools and `why`: `removed` (taken out of the block, or the block removed), `version` (the lending version can lend no more: it runs nothing, being stopped or Invalid) or `deleted` (the lending airlock is gone). The row's version is the last one the record held, so a `withdrawn` right after a `version_moved` names the new version |
-| `borrower_version` | a running chat version of the borrowing airlock lists a tool the entry lends, or changes its models while it does | the borrowing version and its models, `[]` for a version with no model |
+| `borrower_version` | a running chat version of the borrowing airlock lists a tool the entry lends, or changes its models or the connectors it borrows from while it does | the borrowing version, its models, `[]` for a version with no model, and its `connectors`, `[{space, airlock}]`, `[]` for none |
 
-`borrower_version` is how the lending team learns that its rows reach a new model. It is written whatever save caused
-it: the version's own, its airlock's, its space's, the global models', a build, or the lending made anew. A version that
-stops and runs again with the same model writes no row; one whose model changed while it was stopped writes one when
-it runs again. The lending team is told the version and its models and never who saved it: the record answers
-`actor: null` on these rows to a developer of the lending space, since the lending team is not told which person of
-the borrowing space saved the borrowing version (the lending airlock's own audit lines name every person who asks
-through the borrowing airlock). The admin and the auditor read every `actor` as stored, an auditor who also develops
-the space included, since the auditor's role answers first; a developer reads `null` on `borrower_version` whatever
-their token carries.
+`borrower_version` is how the lending team learns that its rows reach a new model, or begin to come from, or no longer
+come from, an outside tool server: the row ends, in the AIsolate UI, `, and borrows from the connector records/archive`
+(`the connectors records/archive and records/minutes` for two). The `connectors` are the same at every lender of that
+borrower, and a change of them writes a new row as a change of model does. It is written whatever save caused it: the
+version's own, its airlock's, its space's, the global models', a build, or the lending made anew. A version that stops
+and runs again with the same model writes no row; one whose model changed while it was stopped writes one when it runs
+again. The lending team is told the version and its models and never who saved it: the record answers `actor: null` on
+these rows to a developer of the lending space, since the lending team is not told which person of the borrowing space
+saved the borrowing version (the lending airlock's own audit lines name every person who asks through the borrowing
+airlock). The admin and the auditor read every `actor` as stored, an auditor who also develops the space included, since
+the auditor's role answers first; a developer reads `null` on `borrower_version` whatever their token carries.
 
 How the record is written: a reconciliation compares what the rows say now with what the record last wrote and appends
 the difference, just before each save of an airlock, a version, a space's or the global models, a build or a

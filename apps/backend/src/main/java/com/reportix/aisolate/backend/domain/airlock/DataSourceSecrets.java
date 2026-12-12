@@ -30,9 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The Secrets behind the data sources and the models' API keys of a space, an airlock or the
- * install, the same for all ({@link SecretRow}): a row keeps its Secret until a typed credential
- * replaces it, a new Secret is owned by the resource that defines the row, and the Secrets a save
- * stops naming go once it has committed.
+ * install, and an airlock's tool servers' client secrets, the same for all ({@link SecretRow}): a
+ * row keeps its Secret until a typed credential replaces it, a new Secret is owned by the resource
+ * that defines the row, and the Secrets a save stops naming go once it has committed.
  */
 @Component
 @RequiredArgsConstructor
@@ -114,10 +114,11 @@ public class DataSourceSecrets {
 
   /**
    * A typed credential needs a cluster. With a cluster, a row keeps only the Secret the stored row
-   * of its id names, and only while its provider and its URL stay: a sent name could otherwise
-   * point the pods at another owner's Secret, another provider's pod would find other keys in it
-   * than its own, and a new host would be sent the old credential. Without one, a kept name need
-   * only be one AIsolate would give the owner.
+   * of its id names, and only while its provider and what it is bound to stay ({@link
+   * SecretRow#boundTo}): a sent name could otherwise point the pods at another owner's Secret,
+   * another provider's pod would find other keys in it than its own, a new host would be sent the
+   * old credential, and another client would be given a secret that is not its own. Without one, a
+   * kept name need only be one AIsolate would give the owner.
    *
    * @param stored the owner's rows as saved, none for a create
    */
@@ -142,8 +143,8 @@ public class DataSourceSecrets {
         errors.add(at + "secret_ref: not a Secret of this " + owner.word());
       } else if (cluster.enabled() && !kept.provider().equals(row.provider())) {
         errors.add(at + row.credentialField() + ": required again with a new provider");
-      } else if (cluster.enabled() && !kept.url().equals(row.url())) {
-        errors.add(at + row.credentialField() + ": required again with a new url");
+      } else if (cluster.enabled() && !kept.boundTo().equals(row.boundTo())) {
+        errors.add(at + row.credentialField() + ": required again with a new " + row.boundField());
       }
     }
     return errors;

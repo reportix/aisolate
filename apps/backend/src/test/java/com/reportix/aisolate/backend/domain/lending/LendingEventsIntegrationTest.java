@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.within;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,8 +30,9 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The lending record's table: nothing changes or removes a row, a row is written in a transaction
- * that is the caller's alone, an airlock's rows are read newest first, a page at a time, and the
- * reconciliation looks up an entry's last lend in an index.
+ * that is the caller's alone, an airlock's rows are read newest first, a page at a time, only a
+ * {@code borrower_version} row names connectors, and the reconciliation looks up an entry's last
+ * lend in an index.
  */
 @SpringBootTest(classes = BackendApplication.class)
 // A database of its own: the rows here name airlocks that do not exist, and a reconciliation of
@@ -97,6 +100,7 @@ class LendingEventsIntegrationTest {
                 null,
                 null,
                 null,
+                null,
                 null),
             new LendingEvent(
                 0,
@@ -110,6 +114,7 @@ class LendingEventsIntegrationTest {
                 null,
                 null,
                 "v1",
+                null,
                 null,
                 null,
                 null,
@@ -128,6 +133,7 @@ class LendingEventsIntegrationTest {
                 null,
                 "v3",
                 List.of(new Model("granite", "ollama", "granite4.1:8b")),
+                List.of(new Connector("records", "archive")),
                 null,
                 null),
             new LendingEvent(
@@ -140,6 +146,7 @@ class LendingEventsIntegrationTest {
                 "v2",
                 borrower,
                 BOTH,
+                null,
                 null,
                 null,
                 null,
@@ -179,6 +186,40 @@ class LendingEventsIntegrationTest {
     assertThat(page.getLast().version()).isEqualTo("2");
   }
 
+  // A connector is named on the row of a borrowing version alone (V14): every other row is about
+  // the lending entry, and a reader that took connectors off it would be told what was never so.
+  @ParameterizedTest
+  @EnumSource(mode = EnumSource.Mode.EXCLUDE, names = "BORROWER_VERSION")
+  void givenConnectorsOnARowOfTheEntry_whenInserted_thenRefusedByTheCheck(Event event) {
+    // Arrange: lent, tools_changed, version_moved and withdrawn, each a row as the record writes
+    // it, but naming a connector
+    String space = unique("hr");
+    Borrower borrower = new Borrower("planning", "workforce-cost");
+    LendingEvent written =
+        switch (event) {
+          case LENT -> LendingEvent.lent(JASMINE, space, "hr-contracts", "v1", borrower, READ);
+          case TOOLS_CHANGED ->
+              LendingEvent.toolsChanged(JASMINE, space, "hr-contracts", "v1", borrower, BOTH, READ);
+          case VERSION_MOVED ->
+              LendingEvent.versionMoved(JASMINE, space, "hr-contracts", "v2", "v1");
+          case WITHDRAWN ->
+              LendingEvent.withdrawn(
+                  JASMINE, space, "hr-contracts", "v1", borrower, READ, "removed");
+          case BORROWER_VERSION -> throw new IllegalArgumentException("may name connectors");
+        };
+    LendingEvent row = naming(written, List.of(new Connector("records", "archive")));
+
+    // Act
+    var recorded = assertThatThrownBy(() -> recorded(row));
+
+    // Assert: and nothing written
+    recorded
+        .isInstanceOf(DataAccessException.class)
+        .rootCause()
+        .hasMessageContaining("lending_events_connectors_only_on_borrower_version");
+    assertThat(events.list(space, "hr-contracts", null)).isEmpty();
+  }
+
   @Test
   void givenNoTransaction_whenRecorded_thenRefused() {
     // Arrange
@@ -207,7 +248,7 @@ class LendingEventsIntegrationTest {
     assertThat(events.seen(space, "hr-contracts", "eric@example.com")).isZero();
   }
 
-  // The reconciliation runs modelsSinceLent before each marked transaction commits, and its
+  // The reconciliation runs reachedSinceLent before each marked transaction commits, and its
   // subquery once for each borrower_version row: an entry's last lent row must be looked up in the
   // index, its event among the index's conditions, not sifted from the entry's rows in the table.
   // No plan's text shows whether event comes before id, which makes the lookup one descent: the
@@ -217,7 +258,8 @@ class LendingEventsIntegrationTest {
   // lastOfEachEntry is not asserted: on this record alone the planner read it through
   // lending_events_airlock, by a small margin of cost.
   @Test
-  void givenARecord_whenModelsSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
+  void
+      givenARecord_whenReachedSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
     // Arrange, then Act, in one transaction that rolls back: the record and the setting end with it
     String space = unique("hr");
     List<String> plan =
@@ -229,7 +271,7 @@ class LendingEventsIntegrationTest {
           db.sql("SET LOCAL enable_seqscan = off").update();
 
           // Act
-          return db.sql("EXPLAIN (COSTS OFF) " + LendingEvents.MODELS_SINCE_LENT)
+          return db.sql("EXPLAIN (COSTS OFF) " + LendingEvents.REACHED_SINCE_LENT)
               .query(String.class)
               .list();
         });
@@ -258,6 +300,7 @@ class LendingEventsIntegrationTest {
         "v1",
         new Borrower("planning", "workforce-cost"),
         tools,
+        null,
         null,
         null,
         null,
@@ -308,6 +351,27 @@ class LendingEventsIntegrationTest {
             lent + everySecond,
             written + everySecond + " ORDER BY n, v")
         .forEach(step -> db.sql(step).param("actor", JASMINE).param("space", space).update());
+  }
+
+  /** The row with {@code connectors}, every other column as it was. */
+  private static LendingEvent naming(LendingEvent row, List<Connector> connectors) {
+    return new LendingEvent(
+        row.id(),
+        row.at(),
+        row.actor(),
+        row.event(),
+        row.space(),
+        row.airlock(),
+        row.version(),
+        row.borrower(),
+        row.tools(),
+        row.toolsBefore(),
+        row.versionBefore(),
+        row.borrowingVersion(),
+        row.models(),
+        connectors,
+        row.why(),
+        row.unseen());
   }
 
   /** One row, committed by a transaction that holds nothing else. */

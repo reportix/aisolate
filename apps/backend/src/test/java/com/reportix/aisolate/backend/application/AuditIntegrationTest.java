@@ -276,6 +276,73 @@ class AuditIntegrationTest {
     assertThat(verification.path("events").asLong()).isEqualTo(2);
   }
 
+  // A connector's pod writes a lending entry's lines, with the tool server each call went to: they
+  // are its airlock's chain, as any airlock's, whatever the call answered
+  @Test
+  void givenAConnectorsCallAndRefusal_whenIngested_thenTakenChainedAndListed() throws SQLException {
+    // Arrange: the connector archive's call, answered with passages, and a call it refused for the
+    // machine client that made it, each sealed as its pod seals it
+    String connector = "archive";
+    ObjectNode call =
+        (ObjectNode)
+            JSON.readTree(
+                SealedLines.sealedExample("tool-call-connector.json", Map.of("space", space)));
+    ((ObjectNode) call.path("tools").path(0)).putNull("rows").put("passages", 2);
+    String called = JSON.writeValueAsString(call);
+    String refused = SealedLines.sealedExample("refusal-connector.json", Map.of("space", space));
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, connector, "v1");
+
+    // Act
+    HttpResponse<String> first = ingest(token, called);
+    HttpResponse<String> second = ingest(token, refused);
+
+    // Assert: each stored as its pod wrote it, its keys sorted; the refusal chains to the call, and
+    // both are listed under the connector's airlock, newest first
+    assertThat(first.statusCode()).as(first.body()).isEqualTo(201);
+    assertThat(second.statusCode()).as(second.body()).isEqualTo(201);
+    long callId = JSON.readTree(first.body()).path("id").asLong();
+    long refusalId = JSON.readTree(second.body()).path("id").asLong();
+    assertThat(query("SELECT body FROM audit_events WHERE id = " + callId))
+        .containsExactly(
+            AS_STORED.writeValueAsString(AS_STORED.readValue(called, LinkedHashMap.class)));
+    assertThat(query("SELECT body FROM audit_events WHERE id = " + refusalId))
+        .containsExactly(
+            AS_STORED.writeValueAsString(AS_STORED.readValue(refused, LinkedHashMap.class)));
+    JsonNode readCall = event(callId);
+    JsonNode readRefusal = event(refusalId);
+    assertThat(readRefusal.path("prev_hash").asString())
+        .isEqualTo(readCall.path("hash").asString());
+    JsonNode verification = verify(space, connector, auditor());
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+    JsonNode listed =
+        get("/v1/audit/events?space=" + space + "&airlock=" + connector, auditor()).path("events");
+    assertThat(listed.valueStream().map(e -> e.path("id").asLong()))
+        .containsExactly(refusalId, callId);
+    assertThat(listed.valueStream().map(e -> e.path("event").asString()))
+        .containsExactly("refusal", "tool_call");
+    assertThat(listed.valueStream().map(e -> e.path("outcome").asString()))
+        .containsExactly("refused", "answered");
+    assertThat(listed.path(0).path("reason").asString()).isEqualTo("client");
+    // the detail holds the tool server as written, and the call's readable fields
+    for (JsonNode read : List.of(readCall, readRefusal)) {
+      assertThat(read.path("event").path("tool_server").asString()).isEqualTo(connector);
+      assertThat(read.path("event").path("borrower"))
+          .isEqualTo(
+              JSON.readTree(
+                  "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"version\":\"v1\"}"));
+    }
+    JsonNode tool = readCall.path("event").path("tools").path(0);
+    JsonNode sent = call.path("tools").path(0);
+    assertThat(tool.path("rows").isNull()).isTrue();
+    assertThat(tool.path("passages").asInt()).isEqualTo(2);
+    assertThat(tool.path("truncated").isBoolean()).isTrue();
+    assertThat(tool.path("truncated").asBoolean()).isFalse();
+    assertThat(tool.path("description_hash")).isEqualTo(sent.path("description_hash"));
+    assertThat(tool.path("rows_hash")).isEqualTo(sent.path("rows_hash"));
+    assertThat(tool.has("args")).isFalse();
+  }
+
   @Test
   void
       givenASealedExchangeWithABorrowedCall_whenIngested_thenItIsStoredWithItsLenderAndUnavailable()

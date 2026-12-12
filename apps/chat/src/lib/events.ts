@@ -18,12 +18,16 @@ export function reduce(m: Message, e: StreamEvent): Message {
         entity: e.entity,
         row_count: e.row_count,
         columns: e.columns,
-        rule_version: e.rule_version,
-        rules: e.rules,
-        sql_hash: e.sql_hash,
+        // A connector's result sends these null: no rule of AIsolate's applied and no query ran.
+        // They read as a kept answer's do, so nothing reads a null where it reads a list.
+        rule_version: e.rule_version ?? "",
+        rules: e.rules ?? [],
+        sql_hash: e.sql_hash ?? "",
         ...(e.labels && { labels: e.labels }),
         ...(Array.isArray(e.rows) && { rows: e.rows }),
         ...(Array.isArray(e.passages) && { passages: e.passages }),
+        ...(e.data_source !== undefined && { data_source: e.data_source }),
+        ...(typeof e.outside === "boolean" && { outside: e.outside }),
       };
       // By call id, not by tool name: one turn can call the same tool more than once.
       const toolCalls = [...m.toolCalls];

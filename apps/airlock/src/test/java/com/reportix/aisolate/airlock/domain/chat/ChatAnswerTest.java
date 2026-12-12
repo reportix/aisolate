@@ -79,11 +79,60 @@ class ChatAnswerTest {
     // Assert
     assertThat(answer.evidence())
         .containsExactly(
-            new ChatAnswer.EvidenceSummary("ev-1", "hr-documents", "hr-documents", 2, null),
+            new ChatAnswer.EvidenceSummary("ev-1", "hr-documents", "hr-documents", 2, null, false),
             new ChatAnswer.EvidenceSummary(
-                "ev-2", "read_records", "hr.compensation", 1, "acme_hr"));
+                "ev-2", "read_records", "hr.compensation", 1, "acme_hr", false));
     assertThat(answer.revision()).isEqualTo("a2cf258ece3d");
     assertThat(answer.traceId()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+  }
+
+  @Test
+  void givenAnOutsideEvidence_whenCollected_thenItsSummarySaysSo() {
+    // Arrange: a connector's rows beside an airlock lender's, as the stream told them
+    List<ChatEvent> events =
+        List.of(
+            new ChatEvent.Evidence(
+                "ev-1",
+                "call-1",
+                "archive/search_minutes",
+                "search_minutes",
+                3,
+                List.of("amount"),
+                null,
+                null,
+                null,
+                "archive",
+                true,
+                null,
+                "0efb1b",
+                false),
+            new ChatEvent.Evidence(
+                "ev-2",
+                "call-2",
+                "budget/read_budget",
+                "finance.budget",
+                1,
+                List.of("budget"),
+                "3f1c0a9e2b7d",
+                List.of(),
+                "",
+                "finance_ledger",
+                false,
+                "",
+                "9f86d0",
+                false),
+            new ChatEvent.AnswerChunk("78,000"));
+
+    // Act
+    ChatAnswer answer = ChatAnswer.from(events, "r1", null);
+
+    // Assert: right after data_source, so a kept answer tells the outside figure as the stream did
+    assertThat(JSON.writeValueAsString(answer.evidence()))
+        .isEqualTo(
+            "[{\"id\":\"ev-1\",\"source\":\"archive/search_minutes\",\"name\":\"search_minutes\","
+                + "\"rows\":3,\"data_source\":\"archive\",\"outside\":true},"
+                + "{\"id\":\"ev-2\",\"source\":\"budget/read_budget\",\"name\":\"finance.budget\","
+                + "\"rows\":1,\"data_source\":\"finance_ledger\",\"outside\":false}]");
   }
 
   @Test

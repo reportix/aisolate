@@ -466,16 +466,16 @@ answer ever reads "access denied".
 
 ## Credentials
 
-Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an API
-key, and a model on Amazon Bedrock has two keys, an AWS access key id and its secret. The URL is stored and shown;
-the user, the password and the keys are typed once. The backend seals them with AES-256-GCM under
-`AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the Secret's name (`secret_ref`),
-with a fresh nonce per row and the name as associated data, so a ciphertext moved to another row does not open. It
-writes the same values into one Secret per credential, owned by the `Global`, `Space` or `Airlock` resource that
-defines it, and the rows keep only its name. The backend's Role may create and delete Secrets, never read, list or
-patch them: the Secret is for the pods, the row is the backend's own copy. No password sits in a document, and no
-pod reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster stores them; AIsolate
-uses no external secret store.
+Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an API key, a
+model on Amazon Bedrock has two keys, an AWS access key id and its secret, and a tool server has a client secret. The
+URL is stored and shown; the user, the password, the keys and the client secret are typed once. The backend seals them
+with AES-256-GCM under `AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the Secret's name
+(`secret_ref`), with a fresh nonce per row and the name as associated data, so a ciphertext moved to another row does
+not open. It writes the same values into one Secret per credential, owned by the `Global`, `Space` or `Airlock` resource
+that defines it, and the rows keep only its name. The backend's Role may create and delete Secrets, never read, list or
+patch them: the Secret is for the pods, the row is the backend's own copy. No password sits in a document, and no pod
+reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster stores them; AIsolate uses no
+external secret store.
 
 An admin reads a credential back. `POST /v1/credentials/{secretRef}/reveal` answers it to a caller with the
 realm role `aisolate-admin` whose login is fresher than five minutes, by the token's `auth_time`
@@ -488,13 +488,19 @@ Through the API a developer can replace a credential,
 never read it. A Java deploy is the exception (see the residual risks): its code runs in the backend, which
 holds the key.
 
-A tool server's client secret ([Documents](documents.md#an-airlocks-tool-servers)) is to be kept in a Secret by
-name (the backend does not write it yet: for now whoever applies the documents creates it,
-[Release](release.md#create-the-secrets)): the airlock's `secretRef` names it, under the key `clientSecret`. No document
-holds the value. The Secret is given to each connector pod that names the tool server, by `secretKeyRef` in that pod's
-environment alone: no other pod's environment names it, and the controller never writes its value into a log, a status,
-an event or an exception's message. A Secret changed in place reaches the pod at its next restart, since `secretKeyRef`
-is read when the pod starts.
+A tool server's client secret ([Documents](documents.md#an-airlocks-tool-servers)) is kept in a Secret by name, under
+the key `clientSecret`, and the airlock's `secretRef` names it. With a backend it is the same credential as the others,
+of kind `ts`: typed once in the AIsolate UI's Tool servers tab or sent as `client_secret` through the API, sealed into
+one `credentials` row, and written into a Secret owned by the Airlock resource, named `<space>-<airlock>-ts-<id>-<6
+random>`. A replaced secret's old Secret and row go, and the reset of every space deletes the tool servers' Secrets too.
+Whoever may save the airlock may replace the secret; only an admin reads it back, with the same reveal, which answers
+`clientSecret`, from the AIsolate UI's sign-in within the window above, and every store, deletion, read and refused read
+is a `credential_events` row. A save that is refused leaves no Secret, no row and no event. Without a backend, whoever
+applies the documents creates the Secret ([Release](release.md#create-the-secrets)). No document holds the value. The
+Secret is given to each connector pod that names the tool server, by `secretKeyRef` in that pod's environment alone: no
+other pod's environment names it, and the controller never writes its value into a log, a status, an event or an
+exception's message. A Secret changed in place reaches the pod at its next restart, since `secretKeyRef` is read when
+the pod starts.
 
 Every store, delete, reveal and refused reveal is one row of `credential_events`: who, when, which Secret and
 level, and for a refusal why.
@@ -956,6 +962,10 @@ they return, keep every promise they had.
 | Combining never widens what a person sees | For an outside tool, as far as its server enforces it for the person |
 | Every figure's subject, period and unit are checked | For an outside row, the reference and the value alone |
 | A pod reaches its model, its data sources, its MCP server and the identity provider | A connector's pod reaches one outside host and the identity provider. A borrowing pod's reach is unchanged |
+
+One change is not the outside tool's: the backend reads a connector's status, with one `GET` of its AirlockVersion that
+its Role already allows, so that the AIsolate UI can show the version's state. It reads no Secret, and no credential
+travels with it.
 
 What does not change: a person needs a role on both sides, nothing is lent onward, an airlock's own tools read and
 never write, the model never sees an identity or a credential, and no call is served without its record.

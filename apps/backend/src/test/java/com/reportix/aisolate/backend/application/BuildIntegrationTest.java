@@ -115,6 +115,25 @@ class BuildIntegrationTest {
   private static final String BUILT_ELSEWHERE =
       "version: a built version is changed on the Build page";
 
+  /**
+   * An airlock of build-lab defining the tool server archive, with that lending: with the Secret
+   * name it would be given, which a backend without a cluster keeps.
+   */
+  private static final String ARCHIVE =
+      """
+      {"id":"%1$s","name":"Archive","callers":["*"],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api",
+                        "secret_ref":"build-lab-%1$s-ts-archive-abc123"}],
+       "lending":%2$s}
+      """;
+
+  /** Its v1: a connector offering its tool server's search_minutes and read_minute. */
+  private static final String MINUTES =
+      """
+      {"version":"v1","connector":{"tool_server":"archive"},"tools":["search_minutes","read_minute"]}
+      """;
+
   @LocalServerPort int port;
   @Autowired VersionEvents events;
   @Autowired AirlockVersionRepository versions;
@@ -291,6 +310,24 @@ class BuildIntegrationTest {
   }
 
   @Test
+  void givenAConnector_whenOpened_then400WithItsProblem() {
+    // Arrange: a connector, made through the API on an airlock that defines its tool server
+    String airlock = unique();
+    lab.created(jasmine, SPACE + "/airlocks", ARCHIVE.formatted(airlock, "null"));
+    lab.created(jasmine, SPACE + "/airlocks/" + airlock + "/versions", MINUTES);
+
+    // Act
+    HttpResponse<String> response = lab.setOpened(SPACE_ID, airlock, true);
+
+    // Assert: a builder reaches its tools through a version that borrows them
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly("opened: a connector cannot be opened for building");
+    assertThat(lab.version(airlock).path("opened").asBoolean()).isFalse();
+    assertThat(events(airlock)).isEmpty();
+  }
+
+  @Test
   void givenAnOpenedVersion_whenABuilderListsOpened_thenItsPromptModelAndTheToolsItLists() {
     // Arrange
     String airlock = lab.deployedAirlock(SPACE_ID, jasmine);
@@ -313,9 +350,9 @@ class BuildIntegrationTest {
                  "prompt":"You are the HR assistant.",
                  "tools":[{"name":"read_records",
                            "description":"Reads the rows of an entity the user may see.",
-                           "data_source":"acme_hr","lender":null},
+                           "data_source":"acme_hr","lender":null,"outside":false},
                           {"name":"export_payslips","description":"Exports the user's payslips.",
-                           "data_source":"acme_hr","lender":null}],
+                           "data_source":"acme_hr","lender":null,"outside":false}],
                  "models":[{"id":"qwen","model":"qwen3.6:27b-q4_K_M"},
                            {"id":"granite","model":"granite4.1:3b"},
                            {"id":"gemma","model":"gemma3:4b"},
@@ -340,8 +377,9 @@ class BuildIntegrationTest {
     HttpResponse<String> response = lab.get(guest, OPENED);
 
     // Assert: in v1's order; the borrowed tool by its name, with its lending airlock and nothing
-    // that airlock's code says of it, which is read nowhere; an own tool has no lender. Whether it
-    // is lent is not said: a builder chooses among what the version lists
+    // that airlock's code says of it, which is read nowhere; an own tool has no lender. A chat
+    // version lends it, so it is no outside tool server's; whether it is lent is not said: a
+    // builder chooses among what the version lists
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     assertThat(opened(response, airlocks.borrower()).path("tools"))
         .isEqualTo(
@@ -349,14 +387,141 @@ class BuildIntegrationTest {
                 """
                 [{"name":"read_records",
                   "description":"Reads the rows of an entity the user may see.",
-                  "data_source":"acme_hr","lender":null},
+                  "data_source":"acme_hr","lender":null,"outside":false},
                  {"name":"%1$s/read_records","description":"","data_source":null,
-                  "lender":"%1$s"},
+                  "lender":"%1$s","outside":false},
                  {"name":"export_payslips","description":"Exports the user's payslips.",
-                  "data_source":"acme_hr","lender":null}]
+                  "data_source":"acme_hr","lender":null,"outside":false}]
                 """
                     .formatted(airlocks.lender())));
     assertThat(response.body()).doesNotContain("\"lent\"");
+  }
+
+  @Test
+  void givenAnOpenedVersionBorrowingFromAConnector_whenABuilderReadsIt_thenTheToolIsOutside() {
+    // Arrange: archive's v1, a connector, lends search_minutes to the borrower, whose v1, deployed
+    // and opened, lists read_records and the borrowed search_minutes
+    String archive = unique();
+    String borrower = unique();
+    lab.created(jasmine, SPACE + "/airlocks", ARCHIVE.formatted(archive, "null"));
+    lab.created(jasmine, SPACE + "/airlocks/" + archive + "/versions", MINUTES);
+    String lending =
+        """
+        {"version":"v1","to":[{"space":"%s","airlock":"%s","tools":["search_minutes"]}]}
+        """
+            .formatted(SPACE_ID, borrower);
+    HttpResponse<String> lent =
+        lab.put(jasmine, SPACE + "/airlocks/" + archive, ARCHIVE.formatted(archive, lending));
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    lab.created(jasmine, SPACE + "/airlocks", AIRLOCK.formatted(borrower));
+    HttpResponse<String> borrows =
+        lab.deploy(
+            SPACE_ID,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: %1$s-v1}
+            spec:
+              airlock: %1$s
+              version: v1
+              description: Answers HR questions.
+              llm: granite
+              prompt: You are the HR assistant.
+              tools: [read_records, %2$s/search_minutes]
+            """
+                .formatted(borrower, archive),
+            jasmine);
+    assertThat(borrows.statusCode()).as(borrows.body()).isEqualTo(200);
+    assertThat(lab.setOpened(SPACE_ID, borrower, true).statusCode()).isEqualTo(200);
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, OPENED);
+
+    // Assert: the borrowed tool marked as an outside tool server's, the version's own tool not
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(opened(response, borrower).path("tools"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"read_records",
+                  "description":"Reads the rows of an entity the user may see.",
+                  "data_source":"acme_hr","lender":null,"outside":false},
+                 {"name":"%1$s/search_minutes","description":"","data_source":null,
+                  "lender":"%1$s","outside":true}]
+                """
+                    .formatted(archive)));
+  }
+
+  // The mark is the tool's, not its lending airlock's: a connector that lends this airlock one tool
+  // does not make outside another of its tools, which it does not lend it.
+  @Test
+  void givenAConnectorLendingOneOfItsTwoListedTools_whenABuilderReadsIt_thenOnlyThatOneIsOutside() {
+    // Arrange: archive's v1, a connector, lends search_minutes and read_minute to the borrower,
+    // whose v1, deployed and opened, lists both; then the lending takes read_minute out, which
+    // the borrower's v1 still lists
+    String archive = unique();
+    String borrower = unique();
+    lab.created(jasmine, SPACE + "/airlocks", ARCHIVE.formatted(archive, "null"));
+    lab.created(jasmine, SPACE + "/airlocks/" + archive + "/versions", MINUTES);
+    String lending =
+        """
+        {"version":"v1","to":[{"space":"%s","airlock":"%s","tools":%s}]}
+        """;
+    HttpResponse<String> lent =
+        lab.put(
+            jasmine,
+            SPACE + "/airlocks/" + archive,
+            ARCHIVE.formatted(
+                archive,
+                lending.formatted(SPACE_ID, borrower, "[\"search_minutes\",\"read_minute\"]")));
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    lab.created(jasmine, SPACE + "/airlocks", AIRLOCK.formatted(borrower));
+    HttpResponse<String> borrows =
+        lab.deploy(
+            SPACE_ID,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: %1$s-v1}
+            spec:
+              airlock: %1$s
+              version: v1
+              description: Answers HR questions.
+              llm: granite
+              prompt: You are the HR assistant.
+              tools: [read_records, %2$s/search_minutes, %2$s/read_minute]
+            """
+                .formatted(borrower, archive),
+            jasmine);
+    assertThat(borrows.statusCode()).as(borrows.body()).isEqualTo(200);
+    assertThat(lab.setOpened(SPACE_ID, borrower, true).statusCode()).isEqualTo(200);
+    HttpResponse<String> narrowed =
+        lab.put(
+            jasmine,
+            SPACE + "/airlocks/" + archive,
+            ARCHIVE.formatted(
+                archive, lending.formatted(SPACE_ID, borrower, "[\"search_minutes\"]")));
+    assertThat(narrowed.statusCode()).as(narrowed.body()).isEqualTo(200);
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, OPENED);
+
+    // Assert: search_minutes, lent now from the connector, is outside; read_minute, which the same
+    // connector no longer lends, is not
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(opened(response, borrower).path("tools"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"read_records",
+                  "description":"Reads the rows of an entity the user may see.",
+                  "data_source":"acme_hr","lender":null,"outside":false},
+                 {"name":"%1$s/search_minutes","description":"","data_source":null,
+                  "lender":"%1$s","outside":true},
+                 {"name":"%1$s/read_minute","description":"","data_source":null,
+                  "lender":"%1$s","outside":false}]
+                """
+                    .formatted(archive)));
   }
 
   @Test
@@ -421,7 +586,7 @@ class BuildIntegrationTest {
                     + borrowed
                     + "\",\"airlock\":\""
                     + airlocks.lender()
-                    + "\",\"lent\":true}]"));
+                    + "\",\"lent\":true,\"outside\":false}]"));
   }
 
   @Test

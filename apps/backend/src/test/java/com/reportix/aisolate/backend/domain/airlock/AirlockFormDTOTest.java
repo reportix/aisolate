@@ -59,7 +59,7 @@ class AirlockFormDTOTest {
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
     return new AirlockFormDTO(
-        id, name, description, roles, callers, null, null, null, null, null, null);
+        id, name, description, roles, callers, null, null, null, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
@@ -70,6 +70,7 @@ class AirlockFormDTOTest {
         List.of(),
         List.of("*"),
         clients,
+        null,
         null,
         null,
         null,
@@ -91,8 +92,12 @@ class AirlockFormDTOTest {
     assertThat(written.path("roles").valueStream().map(JsonNode::asString))
         .containsExactly("employee");
     assertThat(written.path("data_sources").path(0).path("secret_ref").asString()).isEmpty();
-    assertThat(written.toString()).doesNotContain("s3cret", "reader", "username", "password");
-    assertThat(form.toString()).doesNotContain("s3cret", "reader");
+    assertThat(written.toString().contains("s3cret")).as("the password written").isFalse();
+    assertThat(written.toString().contains("reader")).as("the username written").isFalse();
+    assertThat(written.toString().contains("username")).as("username written").isFalse();
+    assertThat(written.toString().contains("password")).as("password written").isFalse();
+    assertThat(form.toString().contains("s3cret")).as("the password printed").isFalse();
+    assertThat(form.toString().contains("reader")).as("the username printed").isFalse();
   }
 
   @Test
@@ -119,6 +124,7 @@ class AirlockFormDTOTest {
                     null)),
             List.of(
                 new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)),
+            null,
             null,
             null);
 
@@ -375,6 +381,83 @@ class AirlockFormDTOTest {
     // Assert: it lends nothing, and nothing of the block is refused
     assertThat(form.lending()).isNull();
     assertThat(form.validate()).isEmpty();
+  }
+
+  /** A tool server's row, its secret typed, so the loader's sentences alone are left. */
+  private static String toolServer(String url, String audience) {
+    return "{\"id\":\"archive\",\"url\":\""
+        + url
+        + "\",\"audience\":\""
+        + audience
+        + "\",\"client_secret\":\"s3cret-Value-7\"}";
+  }
+
+  static Stream<Arguments> givenToolServersWrittenWrong_whenValidated_thenTheLoadersSentences() {
+    String archive = toolServer("https://archive.internal.example/mcp", "archive-api");
+    return Stream.of(
+        arguments(
+            named(
+                "plain http outside the cluster",
+                "[" + toolServer("http://archive.internal.example/mcp", "archive-api") + "]"),
+            List.of("toolServers[0].url must be https, or http for a service inside the cluster")),
+        arguments(
+            named(
+                "a blank audience",
+                "[" + toolServer("https://archive.internal.example/mcp", "  ") + "]"),
+            List.of("toolServers[0].audience is required")),
+        arguments(
+            named("an id twice", "[" + archive + "," + archive + "]"),
+            List.of("toolServers[1].id archive is listed twice")),
+        // The address can carry a password: the sentence names the field, never what it holds
+        arguments(
+            named(
+                "a user in the address",
+                "["
+                    + toolServer("https://u:p4ss@archive.internal.example/mcp", "archive-api")
+                    + "]"),
+            List.of("toolServers[0].url must hold no user, no query and no fragment")),
+        arguments(
+            named(
+                "plain http to a service inside the cluster",
+                "[" + toolServer("http://archive.records.svc:8080/mcp", "archive-api") + "]"),
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenToolServersWrittenWrong_whenValidated_thenTheLoadersSentences(
+      String toolServers, List<String> expected) {
+    // Arrange: the list as the AIsolate UI sends it
+    ObjectNode node = (ObjectNode) JSON.readTree(VALID);
+    node.set("tool_servers", JSON.readTree(toolServers));
+    AirlockFormDTO form = JSON.treeToValue(node, AirlockFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: the loader's own sentences, without its "spec.", so the AIsolate UI and the pods
+    // refuse one list alike; none holds the address's password or the typed secret
+    assertThat(errors).containsExactlyElementsOf(expected);
+    assertThat(errors)
+        .noneMatch(error -> error.contains("p4ss") || error.contains("s3cret-Value-7"));
+  }
+
+  @Test
+  void givenAToolServerWithNeitherSecretNorSecretName_whenValidated_thenItsSecretIsRequired() {
+    // Arrange: a new tool server, its secret not typed
+    ObjectNode node = (ObjectNode) JSON.readTree(VALID);
+    node.set(
+        "tool_servers",
+        JSON.readTree(
+            "[{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
+                + "\"audience\":\"archive-api\"}]"));
+    AirlockFormDTO form = JSON.treeToValue(node, AirlockFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: in the API's words, as a data source's password is asked for
+    assertThat(errors).containsExactly("tool_servers[0].client_secret: required");
   }
 
   @Test

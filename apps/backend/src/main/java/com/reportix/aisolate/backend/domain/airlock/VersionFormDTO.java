@@ -27,8 +27,12 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>A version with a {@link Gateway} block is a gateway instead: callers send it their own
  * messages for the models it offers, so it names no model that answers, tells the model nothing and
- * runs no tool, handler or code. A chat version's block is null, and its stored definition has no
- * such key.
+ * runs no tool, handler or code. A version with a {@link Connector} block is a connector: it offers
+ * the tools of one of its airlock's tool servers, by the server's names, for other airlocks to
+ * borrow, and has no model, prompt, handler, code or gateway, which {@link
+ * com.reportix.aisolate.config.ConnectorRules} refuses by name ({@link AirlockService}). A form
+ * with both blocks is a connector alone. A chat version has neither block, and its stored
+ * definition no such key.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -45,7 +49,9 @@ public record VersionFormDTO(
     List<LlmFormDTO> llms,
     // Named explicitly: isGateway() is ignored, and Jackson drops a property with an ignored
     // accessor unless another one names it.
-    @JsonProperty("gateway") Gateway gateway) {
+    @JsonProperty("gateway") Gateway gateway,
+    // Named explicitly for the same reason: isConnector() is ignored.
+    @JsonProperty("connector") Connector connector) {
 
   /**
    * What makes a version a gateway, as the document's {@code gateway} block holds it.
@@ -59,6 +65,19 @@ public record VersionFormDTO(
     public Gateway {
       models = copy(models);
       onBehalfOf = copy(onBehalfOf);
+    }
+  }
+
+  /**
+   * What makes a version a connector, as the document's {@code connector} block holds it.
+   *
+   * @param toolServer the id of one of its airlock's tool servers, stripped; empty for none, which
+   *     its rules refuse as required
+   */
+  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+  public record Connector(String toolServer) {
+    public Connector {
+      toolServer = strip(toolServer);
     }
   }
 
@@ -100,12 +119,28 @@ public record VersionFormDTO(
   }
 
   /**
-   * Whether it is a gateway rather than a chat version. Ignored by Jackson, which would otherwise
-   * read it as a second, boolean {@code gateway} property.
+   * Whether it is a connector: the block is there, an empty one included. Ignored by Jackson, which
+   * would otherwise read it as a second, boolean {@code connector} property.
+   */
+  @JsonIgnore
+  public boolean isConnector() {
+    return connector != null;
+  }
+
+  /**
+   * Whether it is a gateway: the block is there and no connector's beside it, since a form with
+   * both is a connector, whose rules refuse the gateway's block by name. Ignored by Jackson for the
+   * reason {@link #isConnector} is.
    */
   @JsonIgnore
   public boolean isGateway() {
-    return gateway != null;
+    return gateway != null && !isConnector();
+  }
+
+  /** Whether it is a chat version: neither a gateway nor a connector. */
+  @JsonIgnore
+  public boolean isChat() {
+    return !isGateway() && !isConnector();
   }
 
   /** The stored version, shaped as the form the AIsolate UI edits. */
@@ -117,8 +152,8 @@ public record VersionFormDTO(
   }
 
   /**
-   * The stored definition: the form without its name and description. A chat version's has no
-   * {@code gateway} key, as before gateways.
+   * The stored definition: the form without its name and description. A version without a {@code
+   * gateway} or a {@code connector} block has no such key, as before them.
    */
   public String toDefinitionJson(JsonMapper json) {
     ObjectNode definition = json.valueToTree(this);
@@ -126,20 +161,32 @@ public record VersionFormDTO(
     if (gateway == null) {
       definition.remove("gateway");
     }
+    if (connector == null) {
+      definition.remove("connector");
+    }
     return json.writeValueAsString(definition);
   }
 
   /**
    * A chat version saved without a prompt tells the model {@link #DEFAULT_PROMPT}. A gateway tells
-   * the model nothing: its callers send their own messages.
+   * the model nothing: its callers send their own messages. A connector runs no model.
    */
   public VersionFormDTO withDefaultPrompt() {
-    return isGateway() || !prompt.isBlank() ? this : withPrompt(DEFAULT_PROMPT);
+    return !isChat() || !prompt.isBlank() ? this : withPrompt(DEFAULT_PROMPT);
   }
 
-  /** One message per problem, each naming the field it is about, never its value. */
+  /**
+   * One message per problem, each naming the field it is about, never its value. A connector's are
+   * the name's and its tools' names alone: every other field it holds, a model's row and a
+   * gateway's block included, is its rules' to refuse, once and by name ({@link
+   * AirlockService#validateVersion}).
+   */
   public List<String> validate() {
     List<String> errors = new ArrayList<>(nameProblems(version));
+    if (isConnector()) {
+      checkNames("tools", tools, errors);
+      return errors;
+    }
     if (isGateway()) {
       errors.addAll(chatFieldsOfAGateway());
     } else {

@@ -5,9 +5,10 @@ import {
   validateMainLlm,
   validateName,
   validateRetentionDays,
+  validateToolServers,
   validateVersion,
 } from "../validate";
-import type { DataSourceInput, Llm, LlmInput } from "../types";
+import type { DataSourceInput, Llm, LlmInput, ToolServerInput } from "../types";
 
 /** A row whose credentials a stored Secret holds, so a blank user and password keep it. */
 const stored: DataSourceInput = {
@@ -125,6 +126,91 @@ describe("validateDataSources", () => {
   ])("givenRows_%#_whenValidateDataSources_thenErrors", (rows, expected) => {
     // Arrange / Act
     const errors = validateDataSources(rows);
+
+    // Assert
+    expect(errors).toEqual(expected);
+  });
+});
+
+describe("validateToolServers", () => {
+  /** A row whose client's secret a stored Secret holds, so a blank secret keeps it. */
+  const archive: ToolServerInput = {
+    id: "archive",
+    url: "https://archive.internal.example/mcp",
+    audience: "archive-api",
+    client_id: null,
+    secret_ref: "acme-hr-ts-archive-k3x9pa",
+  };
+  /** A new row: nothing stored yet. */
+  const fresh: ToolServerInput = { ...archive, id: "minutes", secret_ref: "" };
+  const at = (url: string): ToolServerInput[] => [{ ...archive, url }];
+
+  // The backend's sentences, the loader's for the fields and the API's for the credential, in its
+  // order: every row's fields, then every row's secret.
+  it.each<[string, ToolServerInput[], string[]]>([
+    ["a_stored_row", [archive], []],
+    ["http_inside_the_cluster", at("http://archive.records.svc:8080/mcp"), []],
+    ["http_inside_the_cluster_by_its_full_name", at("http://archive.svc.cluster.local/mcp"), []],
+    ["a_new_row_with_its_secret_typed", [{ ...fresh, client_secret: "typed" }], []],
+    ["a_client_of_its_own", [{ ...archive, client_id: " aisolate " }], []],
+    ["a_blank_client_id_for_aisolates_own", [{ ...archive, client_id: "  " }], []],
+    ["no_id", [{ ...archive, id: " " }], ["toolServers[0].id is required"]],
+    [
+      "an_id_a_connector_cannot_name",
+      [{ ...archive, id: "Archive" }],
+      [
+        "toolServers[0].id Archive: 1 to 41 lowercase letters, digits, _ or -, starting with a letter or digit",
+      ],
+    ],
+    ["an_id_twice", [archive, { ...archive }], ["toolServers[1].id archive is listed twice"]],
+    ["no_address", at(" "), ["toolServers[0].url is required"]],
+    [
+      "http_outside_the_cluster",
+      at("http://archive.internal.example/mcp"),
+      ["toolServers[0].url must be https, or http for a service inside the cluster"],
+    ],
+    [
+      "no_scheme",
+      at("archive.internal.example/mcp"),
+      ["toolServers[0].url must be https, or http for a service inside the cluster"],
+    ],
+    [
+      "a_user_in_the_address",
+      at("https://reader@archive.internal.example/mcp"),
+      ["toolServers[0].url must hold no user, no query and no fragment"],
+    ],
+    [
+      "a_query_in_the_address",
+      at("https://archive.internal.example/mcp?key=1"),
+      ["toolServers[0].url must hold no user, no query and no fragment"],
+    ],
+    ["no_audience", [{ ...archive, audience: " " }], ["toolServers[0].audience is required"]],
+    [
+      "a_client_id_with_a_space",
+      [{ ...archive, client_id: "aisolate client" }],
+      [
+        "toolServers[0].clientId must be a client id without spaces; leave it out for AIsolate's own",
+      ],
+    ],
+    ["a_new_row_without_its_secret", [fresh], ["tool_servers[0].client_secret: required"]],
+    [
+      "a_new_row_with_a_blank_secret",
+      [{ ...fresh, client_secret: "  " }],
+      ["tool_servers[0].client_secret: required"],
+    ],
+    [
+      "an_empty_row",
+      [{ id: "", url: "", audience: "", client_id: null, secret_ref: "" }],
+      [
+        "toolServers[0].id is required",
+        "toolServers[0].url is required",
+        "toolServers[0].audience is required",
+        "tool_servers[0].client_secret: required",
+      ],
+    ],
+  ])("given_%s_when_validated_then_the_backends_sentences", (_, rows, expected) => {
+    // Arrange / Act
+    const errors = validateToolServers(rows);
 
     // Assert
     expect(errors).toEqual(expected);

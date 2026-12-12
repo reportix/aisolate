@@ -8,10 +8,11 @@ import {
   markOverdue,
   mismatch,
   northwind,
+  outsideHeadcount,
   unsourced,
 } from "@/lib/__tests__/answers.fixture";
 import { elena, quotes, topTwo } from "@/lib/__tests__/grounding.fixture";
-import type { Message } from "@/lib/types";
+import type { Evidence, Message } from "@/lib/types";
 import { AssistantMessage } from "../AssistantMessage";
 
 const answer = (
@@ -241,6 +242,167 @@ describe("AssistantMessage", () => {
     expect(html).not.toMatch(/All figures sourced|ok-wash|>Tools</);
   });
 
+  it("given_an_answer_with_an_outside_figure_when_shown_then_every_figure_checked_stays", () => {
+    // Arrange
+    const [, message] = outsideHeadcount;
+
+    // Act
+    const html = render(message);
+
+    // Assert: the line stays true, and the note beside the figure says what was not checked
+    expect(text(html)).toContain("✓ Every figure checked against its source");
+    expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+    expect(text(html)).toContain(
+      "From headcount · planned. The value is the outside tool server archive's: whom, when and unit were not checked.",
+    );
+    expect(text(html)).toContain("1Headcount · 2 rows · outside tool server archive");
+  });
+
+  it.each<[string, Partial<Message>, string]>([
+    [
+      "table",
+      {
+        segments: [{ table: "t1" }],
+        figures: [],
+        tables: [
+          {
+            id: "t1",
+            status: "sourced",
+            evidence: "ev-1",
+            entity: "planning.headcount",
+            columns: ["planned"],
+            rows: [
+              [
+                {
+                  display: "42",
+                  value: "42",
+                  status: "sourced",
+                  source: { evidence: "ev-1", entity: "planning.headcount", column: "planned" },
+                },
+              ],
+            ],
+          },
+        ],
+      },
+      "Its values are the outside tool server archive's",
+    ],
+    [
+      "quote",
+      {
+        segments: [{ text: "The minutes say " }, { quote: "q1" }, { text: "." }],
+        figures: [],
+        quotes: [
+          { id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "the plan holds 42" },
+        ],
+        provenance: { status: "no_figures", sourced: 0, computed: 0, unsourced: 0, mismatch: 0 },
+      },
+      "Quoted from the outside tool server archive's answer",
+    ],
+  ])(
+    "given_a_%s_of_an_outside_tool_server_when_shown_then_its_marker_names_it",
+    (_, grounding, card) => {
+      // Arrange
+      const [, message] = outsideHeadcount;
+
+      // Act
+      const html = render({ ...message, ...grounding });
+
+      // Assert
+      expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+      expect(text(html)).toContain(card);
+    },
+  );
+
+  it.each<[string, Partial<Evidence>[], string]>([
+    // Every source is a server's: the marker may say so of them all
+    [
+      "every_one_outside",
+      [{ data_source: "records", outside: true }],
+      "Sources 1 and 2, from an outside tool server",
+    ],
+    // A governed source is AIsolate's own, never the server's: the marker claims one alone
+    [
+      "one_of_two_outside",
+      [{ data_source: "hr", outside: false }],
+      "Sources 1 and 2, one from an outside tool server",
+    ],
+    [
+      "one_of_three_outside",
+      [
+        { data_source: "hr", outside: false },
+        { data_source: "finance", outside: false },
+      ],
+      "Sources 1 and 2 and 3, some from an outside tool server",
+    ],
+  ])(
+    "given_a_computed_figure_whose_sources_are_%s_when_shown_then_its_marker_claims_no_more_than_is_outside",
+    (_, others, label) => {
+      // Arrange: ev-1 is the outside tool server archive's rows, each other source one more operand
+      const [, message] = outsideHeadcount;
+      const ids = ["ev-1", ...others.map((_, i) => `ev-${i + 2}`)];
+      const evidence = [
+        message.evidence[0],
+        ...others.map((over, i) => ({ ...message.evidence[0], id: ids[i + 1], ...over })),
+      ];
+      const figure = {
+        id: "f1",
+        display: "42",
+        value: "42",
+        status: "computed" as const,
+        computed: {
+          op: "sum",
+          of: ids.map((id) => ({ evidence: id, column: "planned", value: "14" })),
+        },
+      };
+
+      // Act
+      const html = render({
+        ...message,
+        evidence,
+        figures: [figure],
+        provenance: { status: "all_sourced", sourced: 0, computed: 1, unsourced: 0, mismatch: 0 },
+      });
+
+      // Assert
+      expect(labels(html)).toEqual([label]);
+    },
+  );
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty", ""],
+  ])(
+    "given_outside_rows_whose_tool_server_id_is_%s_when_shown_then_its_marker_and_its_card_still_say_outside",
+    (_, dataSource) => {
+      // Arrange: no id to name, which is no reason to say less than that the rows are outside
+      const [, message] = outsideHeadcount;
+      const evidence = [{ ...message.evidence[0], data_source: dataSource }];
+
+      // Act
+      const html = render({ ...message, evidence });
+
+      // Assert
+      expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+      expect(text(html)).toContain(
+        "From headcount · planned. The value is an outside tool server's: whom, when and unit were not checked.",
+      );
+      expect(text(html)).toContain("1Headcount · 2 rows · outside tool server");
+    },
+  );
+
+  it("given_an_answer_of_governed_figures_when_shown_then_its_marker_names_no_outside_tool_server", () => {
+    // Arrange
+    const [, message] = elenaSalary;
+
+    // Act
+    const html = render(message);
+
+    // Assert
+    expect(labels(html)).toEqual(["Source 1"]);
+    expect(text(html)).not.toContain("outside");
+  });
+
   it.each([
     ["ElenasSalary", elenaSalary],
     ["MarksOverdueInvoices", markOverdue],
@@ -249,6 +411,7 @@ describe("AssistantMessage", () => {
     ["AnUnsourcedFigure", unsourced],
     ["AMismatch", mismatch],
     ["IDontKnow", dontKnow],
+    ["AnOutsideFigure", outsideHeadcount],
   ])("given%s_whenRendered_thenNoRawIdReachesTheReader", (_, [, message]) => {
     // Arrange / Act
     const shown = text(render(message));

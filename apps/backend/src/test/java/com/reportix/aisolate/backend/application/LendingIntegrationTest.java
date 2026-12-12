@@ -14,6 +14,7 @@ import com.reportix.aisolate.backend.domain.lending.LendingDTO.DayCount;
 import com.reportix.aisolate.backend.domain.lending.LendingDTO.Move;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -44,6 +45,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -115,6 +117,46 @@ class LendingIntegrationTest {
   private static final String BORROWER =
       """
       {"id":"%s","name":"Workforce cost","callers":["*"]}
+      """;
+
+  /**
+   * A lending airlock defining the tool server archive, its form as the AIsolate UI sends it back:
+   * with the Secret name it read, one AIsolate would give it, which a backend without a cluster
+   * keeps.
+   */
+  private static final String ARCHIVE =
+      """
+      {"id":"%1$s","name":"Minutes","callers":["*"],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","secret_ref":"loan-hr-%1$s-ts-archive-abc123"}],
+       "lending":%2$s}
+      """;
+
+  /** An archive airlock's v1: a connector offering two of its tool server's tools. */
+  private static final String MINUTES =
+      """
+      {"version":"v1","description":"The council's minutes.",
+       "connector":{"tool_server":"archive"},"tools":["search_minutes","read_minute"]}
+      """;
+
+  private static final List<String> SEARCH = List.of("search_minutes");
+
+  /** A lending airlock as LENDER is, which also defines ARCHIVE's tool server archive. */
+  private static final String LENDER_WITH_ARCHIVE =
+      """
+      {"id":"%1$s","name":"HR assistant","callers":["*"],
+       "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
+               {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","secret_ref":"loan-hr-%1$s-ts-archive-abc123"}],
+       "lending":%2$s}
+      """;
+
+  /** A connector c1 offering its tool server's read_records, a name its airlock's v1 lists too. */
+  private static final String RECORDS_CONNECTOR =
+      """
+      {"version":"c1","description":"The archived records.",
+       "connector":{"tool_server":"archive"},"tools":["read_records"]}
       """;
 
   /** A version of an airlock deployed with the code it is sent with, listing those tools. */
@@ -284,7 +326,11 @@ class LendingIntegrationTest {
     assertThat(read.borrowers())
         .containsExactly(
             new Borrowing(
-                BORROWERS, wc, READ, true, List.of(new BorrowingVersion("v1", List.of(GRANITE)))),
+                BORROWERS,
+                wc,
+                READ,
+                true,
+                List.of(new BorrowingVersion("v1", List.of(GRANITE), List.of()))),
             new Borrowing(BORROWERS, elsewhere, PAYSLIPS, false, List.of()));
   }
 
@@ -437,6 +483,218 @@ class LendingIntegrationTest {
             new Move("v4", List.of(), List.of()));
   }
 
+  // A connector lends
+
+  @Test
+  void givenAConnectorAsTheLendingVersion_whenTheAirlockIsSaved_thenItLends() {
+    // Arrange: archive's v1 is a connector offering search_minutes and read_minute
+    String archive = archive();
+    String wc = borrower(BORROWERS);
+
+    // Act
+    HttpResponse<String> saved =
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(BORROWERS, wc, SEARCH))));
+
+    // Assert: the lending answers that it lends, and the record holds the one lent row
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    LendingDTO read = lendingOf(jasmine, archive);
+    assertThat(read.lending())
+        .isEqualTo(
+            new LendingFormDTO("v1", List.of(new LendingFormDTO.Borrower(BORROWERS, wc, SEARCH))));
+    assertThat(read.borrowers())
+        .containsExactly(new Borrowing(BORROWERS, wc, SEARCH, true, List.of()));
+    assertThat(read.moves()).isEmpty();
+    assertThat(events(andrew, archive, null))
+        .extracting(
+            LendingEvent::event, LendingEvent::version, LendingEvent::borrower, LendingEvent::tools)
+        .containsExactly(tuple(Event.LENT, "v1", new Borrower(BORROWERS, wc), SEARCH));
+  }
+
+  @Test
+  void givenAToolTheConnectorDoesNotList_whenLent_thenRefused() {
+    // Arrange: archive's v1 offers no delete_minute, whatever its tool server lists
+    String archive = archive();
+    String wc = borrower(BORROWERS);
+
+    // Act
+    HttpResponse<String> refused =
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(
+                archive, lending("v1", entry(BORROWERS, wc, List.of("delete_minute")))));
+
+    // Assert: checked against the connector's tools, as against a chat version's; nothing lent
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+    assertThat(BuildLab.errors(refused))
+        .containsExactly("lending.to[0].tools delete_minute is not a tool of version v1");
+    assertThat(lendingOf(jasmine, archive).lending()).isNull();
+    assertThat(events(andrew, archive, null)).isEmpty();
+  }
+
+  @Test
+  void givenALentToolDropped_whenTheConnectorIsSaved_thenSentenceNine() {
+    // Arrange: archive lends v1's search_minutes to wc
+    String archive = archive();
+    String wc = borrower(BORROWERS);
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(BORROWERS, wc, SEARCH)))));
+    String before = lab.get(jasmine, airlockPath(archive) + "/versions/v1").body();
+
+    // Act: the connector saved without search_minutes
+    HttpResponse<String> refused =
+        lab.put(
+            jasmine,
+            airlockPath(archive) + "/versions/v1",
+            MINUTES.replace("[\"search_minutes\",\"read_minute\"]", "[\"read_minute\"]"));
+
+    // Assert: a tool leaves a borrower by the lending alone; v1 stays as it was
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+    assertThat(BuildLab.errors(refused))
+        .containsExactly(
+            "tools: search_minutes is lent by this airlock's lending (lending.to[0]); take it out"
+                + " of the lending first");
+    assertThat(JSON.readTree(lab.get(jasmine, airlockPath(archive) + "/versions/v1").body()))
+        .isEqualTo(JSON.readTree(before));
+  }
+
+  // The marks of an outside tool server: the lending side's rows alone
+
+  @Test
+  void
+      givenToolsLentByAConnectorAChatVersionAndNoOne_whenTheBorrowerIsRead_thenOnlyTheConnectorsAreOutside() {
+    // Arrange: archive's connector lends search_minutes to wc, and lender's chat version v1 lends
+    // read_records; wc's v1 borrows both, and two tools no one lends it, written in the database
+    // since a save refuses them: archive's read_minute, and a tool of ghost. wc's v1 is read while
+    // no airlock ghost exists; then ghost is made a connector that lends search_minutes to another
+    // airlock alone
+    String archive = archive();
+    String lender = lender();
+    String wc = borrower(BORROWERS);
+    String ghost = "ghost-" + UUID.randomUUID().toString().substring(0, 8);
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(BORROWERS, wc, SEARCH)))));
+    lent(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    borrowing(
+        BORROWERS, wc, "v1", "granite", archive + "/search_minutes", lender + "/read_records");
+    listing(wc, "v1", archive + "/read_minute");
+    listing(wc, "v1", ghost + "/search_minutes");
+    String withoutGhost = versionOf(wc, "v1").body();
+    archive(ghost);
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(ghost),
+            ARCHIVE.formatted(
+                ghost, lending("v1", entry(BORROWERS, borrower(BORROWERS), SEARCH)))));
+
+    // Act
+    HttpResponse<String> read = versionOf(wc, "v1");
+
+    // Assert: outside only where the airlock the name names lends that tool now from a connector;
+    // the answer is the same bytes whether ghost exists or not
+    assertThat(JSON.readTree(read.body()).path("borrowed"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"%1$s/search_minutes","airlock":"%1$s","lent":true,"outside":true},
+                 {"name":"%2$s/read_records","airlock":"%2$s","lent":true,"outside":false},
+                 {"name":"%1$s/read_minute","airlock":"%1$s","lent":false,"outside":false},
+                 {"name":"%3$s/search_minutes","airlock":"%3$s","lent":false,"outside":false}]
+                """
+                    .formatted(archive, lender, ghost)));
+    assertThat(read.body()).isEqualTo(withoutGhost);
+  }
+
+  @Test
+  void givenALendingMovedToAConnector_whenTheBorrowerIsRead_thenItsToolsAreOutside() {
+    // Arrange: lender's chat version v1 lends read_records to wc, whose v1 borrows it; lender also
+    // defines the tool server archive, and its connector c1 offers a read_records of that server
+    String lender = lender();
+    String wc = borrower(BORROWERS);
+    lentWithArchive(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    lab.created(jasmine, airlockPath(lender) + "/versions", RECORDS_CONNECTOR);
+    borrowing(BORROWERS, wc, "v1", "granite", lender + "/read_records");
+    JsonNode fromChat = borrowed(wc, "v1");
+
+    // Act: the lending moved to c1, then back to v1
+    lentWithArchive(lender, lending("c1", entry(BORROWERS, wc, READ)));
+    JsonNode fromConnector = borrowed(wc, "v1");
+    lentWithArchive(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    JsonNode backToChat = borrowed(wc, "v1");
+
+    // Assert: lent throughout, and outside while a connector lends it
+    String mark =
+        """
+        [{"name":"%1$s/read_records","airlock":"%1$s","lent":true,"outside":%2$s}]
+        """;
+    assertThat(fromChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
+    assertThat(fromConnector).isEqualTo(JSON.readTree(mark.formatted(lender, true)));
+    assertThat(backToChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
+  }
+
+  // The connectors a borrowing version reaches, as the lending and its record name them
+
+  @Test
+  void givenABorrowingVersion_whenTheLendingIsRead_thenItsConnectors() {
+    // Arrange: lender's chat version lends read_records to loan-team's wc, and archive's connector
+    // lends it search_minutes; loan-team's developer saves wc's v1 borrowing both
+    String lender = lender();
+    String archive = archive();
+    String team = token("auditor-approver");
+    String wc = borrower(team, TEAM);
+    lent(lender, lending("v1", entry(TEAM, wc, READ)));
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(TEAM, wc, SEARCH)))));
+    borrowingBy(
+        team, TEAM, wc, "v1", "granite", lender + "/read_records", archive + "/search_minutes");
+
+    // Act
+    HttpResponse<String> read = lab.get(jasmine, lendingPath(LENDERS, lender));
+    LendingDTO fromArchive = lendingOf(jasmine, archive);
+    HttpResponse<String> record = lab.get(jasmine, lendingPath(LENDERS, lender) + "/events");
+
+    // Assert: at the chat lender as at the connector, the version with its model and the connector
+    // it reaches; the record's row names it too, and still no person of loan-team
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    assertThat(JSON.readTree(read.body()).path("borrowers").path(0).path("versions").path(0))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                {"version":"v1",
+                 "models":[{"id":"granite","provider":"ollama","model":"granite4.1:8b"}],
+                 "connectors":[{"space":"%s","airlock":"%s"}]}
+                """
+                    .formatted(LENDERS, archive)));
+    List<Connector> reached = List.of(new Connector(LENDERS, archive));
+    assertThat(fromArchive.borrowers())
+        .containsExactly(
+            new Borrowing(
+                TEAM,
+                wc,
+                SEARCH,
+                true,
+                List.of(new BorrowingVersion("v1", List.of(GRANITE), reached))));
+    assertThat(record.statusCode()).as(record.body()).isEqualTo(200);
+    assertThat(JSON.readValue(record.body(), EVENTS))
+        .extracting(LendingEvent::event, LendingEvent::actor, LendingEvent::connectors)
+        .containsExactly(
+            tuple(Event.BORROWER_VERSION, null, reached), tuple(Event.LENT, JASMINE, null));
+    assertThat(record.body()).doesNotContain(TEAM_DEVELOPER);
+  }
+
   // The record
 
   @Test
@@ -559,6 +817,22 @@ class LendingIntegrationTest {
     return lab.deployedAirlock(LENDERS, jasmine);
   }
 
+  /**
+   * An airlock of its own in loan-hr defining the tool server archive and lending nothing, its v1 a
+   * connector offering search_minutes and read_minute.
+   */
+  private String archive() {
+    String archive = "archive-" + UUID.randomUUID().toString().substring(0, 8);
+    archive(archive);
+    return archive;
+  }
+
+  /** {@link #archive()} under that id. */
+  private void archive(String archive) {
+    lab.created(jasmine, "/v1/spaces/" + LENDERS + "/airlocks", ARCHIVE.formatted(archive, "null"));
+    lab.created(jasmine, airlockPath(archive) + "/versions", MINUTES);
+  }
+
   /** A borrowing airlock of its own in the space, jasmine's, with no version. */
   private String borrower(String space) {
     return borrower(jasmine, space);
@@ -613,6 +887,44 @@ class LendingIntegrationTest {
     HttpResponse<String> saved =
         lab.post(bearer, "/v1/spaces/" + space + "/airlocks/" + airlock + "/versions", form);
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+  }
+
+  /**
+   * A tool written in the database at the end of the tools of a version of a borrowing airlock of
+   * loan-plan, as a version saved before the lending changed lists it: a save refuses a borrowed
+   * tool that is not lent.
+   */
+  private void listing(String airlock, String version, String tool) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET definition = jsonb_set(definition, '{tools}',"
+                    + " (definition -> 'tools') || CAST(? AS jsonb)) WHERE airlock_id = ? AND"
+                    + " version = ?")
+            .params(JSON.writeValueAsString(List.of(tool)), airlock, version)
+            .update();
+    assertThat(updated).isEqualTo(1);
+  }
+
+  /** A version of a borrowing airlock of loan-plan as jasmine reads it, which must be answered. */
+  private HttpResponse<String> versionOf(String airlock, String version) {
+    HttpResponse<String> read =
+        lab.get(
+            jasmine, "/v1/spaces/" + BORROWERS + "/airlocks/" + airlock + "/versions/" + version);
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    return read;
+  }
+
+  /** The borrowed tools of that version, as jasmine reads it ({@link #versionOf}). */
+  private JsonNode borrowed(String airlock, String version) {
+    return JSON.readTree(versionOf(airlock, version).body()).path("borrowed");
+  }
+
+  /**
+   * jasmine's save of the lending airlock's form defining the tool server archive, with that
+   * lending, which must go through.
+   */
+  private void lentWithArchive(String lender, String lending) {
+    ok(lab.put(jasmine, airlockPath(lender), LENDER_WITH_ARCHIVE.formatted(lender, lending)));
   }
 
   /** jasmine's save of the lending airlock's form with that lending, which must go through. */
@@ -721,6 +1033,10 @@ class LendingIntegrationTest {
     ObjectNode body = (ObjectNode) JSON.readTree(response.body());
     body.remove("instance");
     return body;
+  }
+
+  private static String airlockPath(String airlock) {
+    return "/v1/spaces/" + LENDERS + "/airlocks/" + airlock;
   }
 
   private static String lendingPath(String space, String lender) {

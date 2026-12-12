@@ -114,7 +114,9 @@ class UserTokenConformanceTest {
           .isExactlyInstanceOf(UserTokenRefusedException.class)
           .hasMessage("user token refused");
       for (Throwable cause = refusal; bearer != null && cause != null; cause = cause.getCause()) {
-        assertThat(String.valueOf(cause.getMessage())).doesNotContain(bearer);
+        assertThat(String.valueOf(cause.getMessage()).contains(bearer))
+            .as("the token in a cause's message")
+            .isFalse();
       }
     }
   }

@@ -4,8 +4,8 @@ import java.util.Map;
 
 /**
  * A form row whose credentials become a Secret ({@link DataSourceSecrets}): a data source's login,
- * a model's API key. The row names its Secret; the credentials never reach a stored row or a
- * response.
+ * a model's API key, a tool server's client secret. The row names its Secret; the credentials never
+ * reach a stored row or a response.
  */
 public interface SecretRow<R extends SecretRow<R>> {
 
@@ -33,7 +33,9 @@ public interface SecretRow<R extends SecretRow<R>> {
   /** What its Secret holds, by key, as the pods read it. */
   Map<String, String> secretData();
 
-  /** The form's list of such rows, as messages name it: {@code data_sources}. */
+  /**
+   * The form's list of such rows, as messages name it: {@code data_sources}, {@code tool_servers}.
+   */
   String listField();
 
   /** The credential's field, as messages name it: {@code password}. */
@@ -41,4 +43,17 @@ public interface SecretRow<R extends SecretRow<R>> {
 
   /** What its Secrets' names say it is: {@code <owner>-<kind>-<id>-<6 random>}. */
   String secretKind();
+
+  /**
+   * Where the credential goes, so a kept Secret is asked for again when it changes ({@link
+   * DataSourceSecrets#problems}): a data source's login and a model's key go to its URL.
+   */
+  default String boundTo() {
+    return url();
+  }
+
+  /** The field {@link #boundTo} reads, as messages name it: {@code url}. */
+  default String boundField() {
+    return "url";
+  }
 }

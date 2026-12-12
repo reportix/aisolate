@@ -155,6 +155,30 @@ the server sent. A figure cites a cell and AIsolate writes the value in, as alwa
 - **An airlock's rows are judged as always,** with their labels or without. Only a connector's rows are exempt, and a
   figure over both kinds judges the airlock's rows as before.
 
+### What the chat says beside them
+
+The chat does not leave the person to know this. The answer's evidence says `outside` for a connector's result
+([API](api.md#sse-events)), and the chat ends the card of what comes from it with a note that says what was not checked.
+`<id>` is the tool server's:
+
+- **A figure** sourced from outside evidence: `The value is the outside tool server <id>'s: whom, when and unit were
+  not checked.`
+- **A computed figure, or a table:** `Its values are the outside tool server <id>'s: whom, when and unit were not
+  checked.` when every operand is outside, and `Some of its values are the outside tool server <id>'s: …` when outside
+  and governed operands mix.
+- **A mismatch** over outside evidence: `Its source is the outside tool server <id>'s answer: whom, when and unit were
+  not checked.`, `Part of its source is …` when mixed, and `Its sources are the outside tool servers a's and b's
+  answers: …` for two servers.
+
+A figure's marker is named `Source <n>, from an outside tool server` to a screen reader (`Sources 1 and 2, from an
+outside tool server` when every source is outside; `Sources 1 and 2, one from an outside tool server` when outside and
+governed sources mix, `…, some from an outside tool server` for more than two), and its source row says
+`<n> rows · outside tool server <id>`. Outside evidence that does not name its tool server is still outside: the note
+says `an outside tool server's` in place of `the outside tool server <id>'s`, and the source row
+`<n> rows · outside tool server`. An outside row is never "Your …", since no outside row is the person's own. The
+care line, "Every figure checked against its source", is unchanged: what was checked is true, and the note beside the
+figure says what was not. A conversation read back keeps the note, since the answer document carries `outside`.
+
 ## Passages from an outside tool server
 
 A connector's result may hold passages instead of rows: text the tool server found, such as the minutes of a meeting.
@@ -168,6 +192,9 @@ connector cut them, so that it does not take a cut list for the whole. What is c
 - **A figure, a table or a computation cannot cite them.** A passage has no cell: such a claim is a mismatch, "ev-2
   holds passages, not rows: quote it".
 - **Digits typed from a passage are unsourced,** as from a document. Digits inside a quote that holds are not.
+- **The chat says whose the words are.** A quote of an outside passage reads `Quoted from the outside tool server <id>'s
+  answer`, and its mismatch `These words aren't in the outside tool server <id>'s answer`. Its source row says
+  `<n> passages · outside tool server <id>`.
 - **Only a connector's passages are read,** by the `kind` `borrowed.json` gives, never by what the result says of
   itself. An airlock's result, or an own tool's, that holds passages is a failed call: the model is told "the tool
   server returned an unreadable result", and nothing of it is shown, kept or logged.

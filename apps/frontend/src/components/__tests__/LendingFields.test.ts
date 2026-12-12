@@ -107,6 +107,34 @@ const STORED: Lending = {
 beforeEach(() => runtime.set(testConfig()));
 afterEach(() => runtime.set(undefined));
 
+describe("lendingVersionsOf", () => {
+  it("given_a_connector_among_the_versions_when_offered_then_it_with_its_tools_and_no_gateway_or_draft", () => {
+    // Arrange: a connector lends the server's tools it lists, as a chat version that is no draft
+    const connector = versionOf({
+      version: "archive-v1",
+      endpoint: null,
+      form: {
+        ...emptyVersionForm(),
+        version: "archive-v1",
+        connector: { tool_server: "archive" },
+        tools: ["search_minutes", "read_minute"],
+      },
+    });
+
+    // Act
+    const offered = lendingVersionsOf([...VERSIONS, connector]);
+
+    // Assert
+    expect(offered).toEqual([
+      { version: "archive-v1", tools: ["search_minutes", "read_minute"] },
+      { version: "paused", tools: ["read_contract_terms"] },
+      { version: "pub", tools: ["read_contract_terms"] },
+      { version: "v1", tools: ["read_contract_terms", "read_payroll"] },
+      { version: "v10", tools: ["read_leave"] },
+    ]);
+  });
+});
+
 describe("LendingFields' versions", () => {
   it("givenTheAirlocksVersions_whenRendered_thenTheChatVersionsThatAreNoDraftToChooseFrom", () => {
     // Arrange: a gateway runs no tool, a draft and one awaiting approval answer their testers

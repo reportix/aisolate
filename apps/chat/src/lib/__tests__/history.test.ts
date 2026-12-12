@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { reduce } from "../events";
 import { messagesFrom, type AnswerDocument, type KeptExchange } from "../history";
-import type { Message } from "../types";
+import { contextOf, figureCard, sourceRows } from "../provenance";
+import type { Message, StreamEvent } from "../types";
+import { outsideHeadcount } from "./answers.fixture";
 import { elena, elenaDone } from "./grounding.fixture";
 
 const ID = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10";
@@ -12,8 +14,22 @@ const salary: AnswerDocument = {
   dont_know: false,
   ...elena,
   evidence: [
-    { id: "ev-1", source: "read_my_records", name: "hr.compensation", rows: 1, data_source: "hr" },
-    { id: "ev-2", source: "read_my_records", name: "hr.leave", rows: 1, data_source: "hr" },
+    {
+      id: "ev-1",
+      source: "read_my_records",
+      name: "hr.compensation",
+      rows: 1,
+      data_source: "hr",
+      outside: false,
+    },
+    {
+      id: "ev-2",
+      source: "read_my_records",
+      name: "hr.leave",
+      rows: 1,
+      data_source: "hr",
+      outside: false,
+    },
   ],
   tool_errors: [],
   verification: {
@@ -122,9 +138,96 @@ describe("messagesFrom", () => {
         rule_version: "",
         rules: [],
         sql_hash: "",
+        data_source: "hr",
+        outside: false,
       })),
     );
   });
+
+  it("given_a_kept_answer_whose_evidence_is_outside_when_read_then_its_figure_has_the_streams_note", () => {
+    // Arrange: the headcount as the stream told it, and as the airlock keeps it
+    const [, told] = outsideHeadcount;
+    const [call] = told.toolCalls;
+    const [ev] = told.evidence;
+    const grounding = {
+      segments: told.segments!,
+      figures: told.figures!,
+      tables: [],
+      quotes: [],
+      provenance: told.provenance!,
+    };
+    const frames: StreamEvent[] = [
+      { type: "tool_call", id: call.id, tool: call.tool, args: call.args },
+      { type: "evidence", ...ev },
+      { type: "done", evidence_ids: [ev.id], grounded: true, ...grounding },
+    ];
+    const streamed = frames.reduce(reduce, streaming());
+    const kept: AnswerDocument = {
+      ...salary,
+      answer: "The plan for the third quarter is 42 people.",
+      ...grounding,
+      evidence: [
+        {
+          id: ev.id,
+          source: ev.tool,
+          name: ev.entity,
+          rows: ev.row_count,
+          data_source: "archive",
+          outside: true,
+        },
+      ],
+    };
+    const cardOf = (m: Message) => figureCard(m.figures![0], contextOf(sourceRows(m, [ev.id])));
+
+    // Act
+    const [, answer] = messagesFrom([{ ...READ.exchanges[0], answer: kept }], ID);
+
+    // Assert
+    expect(cardOf(answer)).toBe(cardOf(streamed));
+    expect(cardOf(answer)).toContain(
+      "The value is the outside tool server archive's: whom, when and unit were not checked.",
+    );
+  });
+
+  it.each<[string, Partial<AnswerDocument>, string]>([
+    // A kept answer's evidence names no call and no columns: rows, the form most outside results take
+    ["no_quote_cites_it", {}, "2 rows · outside tool server archive"],
+    [
+      "a_quote_cites_it",
+      {
+        segments: [{ quote: "q1" }],
+        figures: [],
+        quotes: [{ id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "42 people" }],
+      },
+      "2 passages · outside tool server archive",
+    ],
+  ])(
+    "given_a_kept_answer_of_outside_evidence_%s_when_read_then_its_source_row",
+    (_, grounding, detail) => {
+      // Arrange
+      const kept: AnswerDocument = {
+        ...salary,
+        ...grounding,
+        evidence: [
+          {
+            id: "ev-1",
+            source: "archive/read_headcount",
+            name: "planning.headcount",
+            rows: 2,
+            data_source: "archive",
+            outside: true,
+          },
+        ],
+      };
+      const [, answer] = messagesFrom([{ ...READ.exchanges[0], answer: kept }], ID);
+
+      // Act
+      const [row] = sourceRows(answer, ["ev-1"]);
+
+      // Assert
+      expect(row.detail).toBe(detail);
+    },
+  );
 
   it("givenAnAnswerThatGatheredNoEvidence_whenRead_thenItIsUngroundedAsTheDoneEventSaysIt", () => {
     // Arrange

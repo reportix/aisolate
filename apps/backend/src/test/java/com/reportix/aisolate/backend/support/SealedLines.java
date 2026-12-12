@@ -289,6 +289,14 @@ public final class SealedLines {
     return new GCMParameterSpec(128, nonce);
   }
 
+  /**
+   * The line of {@code conformance/cases/audit/<file>} as written there, in clear: what {@link
+   * #sealedExample} seals, and what an opening of it gives back.
+   */
+  public static String example(String file) {
+    return JSON.writeValueAsString(JSON.readTree(audit(file).toFile()));
+  }
+
   /** The case's line before sealing, as a pod that seals nothing writes it. */
   public static String clear(String caseId) {
     return JSON.writeValueAsString(caseOf(file(), caseId).path("line"));

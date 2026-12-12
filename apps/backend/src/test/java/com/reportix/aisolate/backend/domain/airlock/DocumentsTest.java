@@ -76,6 +76,7 @@ class DocumentsTest {
             null,
             null,
             conversations,
+            null,
             null),
         1);
   }
@@ -137,10 +138,22 @@ class DocumentsTest {
                 new DataSourceFormDTO(
                     "hr-documents", DB, "hr-space-hr-app-ds-hr-documents-d4e5f6", null, null)),
             null,
+            null,
             null);
     AirlockFormDTO idle =
         new AirlockFormDTO(
-            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null, null, null);
+            "hr-idle",
+            "HR idle",
+            "",
+            List.of(),
+            List.of("*"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
     String deployed =
         """
         {"llm":"granite","prompt":"p","tools":["read_records"],"verifiers":["SalaryVerifier"],
@@ -311,6 +324,73 @@ class DocumentsTest {
                         List.of()))));
   }
 
+  @Test
+  void givenNoToolServer_whenRendered_thenNoToolServersKey() {
+    // Arrange: as every airlock stored before tool servers reads, and every one that defines none
+    Airlock stored = airlock(ConversationsFormDTO.OFF);
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+    JsonNode spec = renderedSpec(stored);
+
+    // Assert: no key, not an empty list, so no stored airlock's document, nor the revision its
+    // pods are served by, changes for them
+    assertThat(stored.form().toolServers()).isEmpty();
+    assertThat(document.spec().toolServers()).isNull();
+    assertThat(spec.has("displayName")).isTrue();
+    assertThat(spec.has("toolServers")).isFalse();
+  }
+
+  @Test
+  void givenOne_whenRendered_thenTheEntryWithoutAClientIdWhenNone() {
+    // Arrange: AIsolate's own client, so no client id; a secret typed in the same save
+    ToolServerFormDTO archive =
+        new ToolServerFormDTO(
+            "archive",
+            "https://archive.internal.example/mcp",
+            "archive-api",
+            "",
+            "hr-space-hr-contracts-ts-archive-k3x9pa",
+            "s3cret-Value-7");
+    Airlock stored =
+        airlock(airlock(ConversationsFormDTO.OFF).form().withToolServers(List.of(archive)), 1);
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+    String yaml = ConfigurationLoader.toYaml(List.of(document));
+    JsonNode spec = YAML.readTree(yaml).path("spec");
+
+    // Assert: the document names the Secret and never holds the secret; the loader reads it back
+    assertThat(document.spec().toolServers())
+        .containsExactly(
+            new AirlockDocument.ToolServer(
+                "archive",
+                "https://archive.internal.example/mcp",
+                "archive-api",
+                null,
+                "hr-space-hr-contracts-ts-archive-k3x9pa"));
+    assertThat(spec.path("toolServers"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"id":"archive","url":"https://archive.internal.example/mcp",
+                  "audience":"archive-api","secretRef":"hr-space-hr-contracts-ts-archive-k3x9pa"}]
+                """));
+    assertThat(yaml.contains("s3cret-Value-7")).as("the client secret in the document").isFalse();
+    assertThat(yaml.contains("clientSecret")).as("clientSecret in the document").isFalse();
+    assertThat(yaml.contains("clientId")).as("clientId in the document").isFalse();
+    assertThat(
+            ConfigurationLoader.parse(
+                    Map.of(
+                        "documents.yaml",
+                        ConfigurationLoader.toYaml(
+                            List.of(GLOBAL, Documents.toSpace(SPACE), document))))
+                .airlocks()
+                .get("hr-contracts")
+                .toolServers())
+        .isEqualTo(document.spec().toolServers());
+  }
+
   /** The revision of the Global, the space and this airlock, as the loader hashes them. */
   private static String revisionWith(AirlockDocument airlock) {
     return ConfigurationLoader.parse(
@@ -338,6 +418,7 @@ class DocumentsTest {
             "",
             List.of(),
             List.of("*"),
+            null,
             null,
             null,
             null,
@@ -386,6 +467,157 @@ class DocumentsTest {
     assertThat(models.spec().draft()).isNull();
   }
 
+  /** hr-archive of hr-space: the tool server archive, its Secret named as AIsolate names one. */
+  private static Airlock archiveAirlock() {
+    return airlock(
+        airlock(ConversationsFormDTO.OFF)
+            .form()
+            .withId("hr-archive")
+            .withToolServers(
+                List.of(
+                    new ToolServerFormDTO(
+                        "archive",
+                        "https://archive.internal.example/mcp",
+                        "archive-api",
+                        null,
+                        "hr-space-hr-archive-ts-archive-k3x9pa",
+                        null))),
+        1);
+  }
+
+  @Test
+  void givenAConnector_whenRendered_thenTheBlockAndTheToolsAlone() {
+    // Arrange: v1 of hr-archive offers two of archive's tools; its form holds blanks where a chat
+    // version has its fields, as every version the backend saves
+    String definition =
+        """
+        {"llm":"","prompt":"","tools":["search_minutes","read_minute"],"context_preparators":[],
+         "memory_handlers":[],"verifiers":[],"llms":[],"connector":{"tool_server":"archive"}}
+        """;
+    AirlockVersionRepository.Row row =
+        new AirlockVersionRepository.Row(
+            "hr-archive",
+            "hr-space",
+            "v1",
+            "The council's minutes.",
+            1,
+            "jasmine",
+            null,
+            null,
+            null,
+            JSON.readTree(definition),
+            null,
+            false,
+            null);
+
+    // Act
+    List<Object> documents = new ArrayList<>();
+    documents.add(GLOBAL);
+    documents.addAll(Documents.toDocuments(SPACE, List.of(archiveAirlock()), List.of(row)));
+    Configuration configuration =
+        ConfigurationLoader.parse(Map.of("documents.yaml", ConfigurationLoader.toYaml(documents)));
+    JsonNode spec =
+        YAML.readTree(ConfigurationLoader.toYaml(List.of(documents.getLast()))).path("spec");
+
+    // Assert: the loader takes it as a connector; no stage, model, prompt, code, draft or gateway
+    assertThat(spec.path("connector")).isEqualTo(JSON.readTree("{\"toolServer\":\"archive\"}"));
+    assertThat(spec.has("llm") || spec.has("prompt") || spec.has("preLLM") || spec.has("postLLM"))
+        .isFalse();
+    assertThat(spec.has("jar") || spec.has("draft") || spec.has("gateway")).isFalse();
+    AirlockVersionDocument v1 = configuration.airlockVersions().get("hr-archive-v1");
+    assertThat(v1.isConnector()).isTrue();
+    assertThat(v1.spec().connector()).isEqualTo(new AirlockVersionDocument.Connector("archive"));
+    assertThat(v1.tools()).containsExactly("search_minutes", "read_minute");
+    assertThat(v1.spec().llms()).isEmpty();
+    assertThat(v1.spec())
+        .isEqualTo(
+            new AirlockVersionDocument.Spec(
+                "hr-archive",
+                "v1",
+                "The council's minutes.",
+                null,
+                null,
+                null,
+                List.of("search_minutes", "read_minute"),
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                new AirlockVersionDocument.Connector("archive")));
+  }
+
+  @Test
+  void givenAFormHoldingEveryField_whenAsWritten_thenTheDocumentHoldsEachAsTheFormHasIt() {
+    // Arrange: a chat version's fields, a gateway's block and a connector's together, which no
+    // save keeps; and code
+    VersionFormDTO form =
+        JSON.readValue(
+            """
+            {"version":"v1","description":"Every field.","context_preparators":["Prep"],
+             "memory_handlers":["Memory"],"llm":"granite","prompt":"Answer.",
+             "tools":["read_records","hr/read_headcount"],"verifiers":["Check"],
+             "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3"}],
+             "gateway":{"models":["granite"],"on_behalf_of":["reporting"]},
+             "connector":{"tool_server":"archive"}}
+            """,
+            VersionFormDTO.class);
+    JarInspector.Contents code =
+        new JarInspector.Contents(
+            "sha256:ab",
+            10,
+            List.of(new JarInspector.Tool("read_records", "", "hr-tools", null, null)),
+            List.of(),
+            List.of(),
+            "python");
+
+    // Act
+    AirlockVersionDocument document = Documents.asWritten("hr-assistant", form, code);
+
+    // Assert: as ConnectorRules reads a document, each field there; never a draft
+    assertThat(document.name()).isEqualTo("hr-assistant-v1");
+    assertThat(document.spec())
+        .isEqualTo(
+            new AirlockVersionDocument.Spec(
+                "hr-assistant",
+                "v1",
+                "Every field.",
+                new AirlockVersionDocument.PreLlm(
+                    new AirlockVersionDocument.ContextPreparator(List.of("Prep")),
+                    new AirlockVersionDocument.ConversationMemory(List.of("Memory"))),
+                "granite",
+                "Answer.",
+                List.of("read_records", "hr/read_headcount"),
+                new AirlockVersionDocument.PostLlm(
+                    new AirlockVersionDocument.AnswerVerifier(List.of("Check"))),
+                List.of(new Llm("qwen", "ollama", "http://ollama:11434", "qwen3")),
+                new AirlockVersionDocument.Jar("sha256:ab", List.of("read_records"), "python"),
+                null,
+                new AirlockVersionDocument.Gateway(List.of("granite"), List.of("reporting")),
+                new AirlockVersionDocument.Connector("archive")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", " "})
+  void givenABlankModelAndPrompt_whenAsWritten_thenNeither(String blank) {
+    // Arrange: a form cannot tell a prompt written blank from none
+    VersionFormDTO form =
+        JSON.readValue(
+            "{\"version\":\"v1\",\"llm\":\"" + blank + "\",\"prompt\":\"" + blank + "\"}",
+            VersionFormDTO.class);
+
+    // Act
+    AirlockVersionDocument document = Documents.asWritten("hr-assistant", form, null);
+
+    // Assert: and no code, no gateway, no connector
+    assertThat(document.spec().llm()).isNull();
+    assertThat(document.spec().prompt()).isNull();
+    assertThat(document.spec().jar()).isNull();
+    assertThat(document.spec().gateway()).isNull();
+    assertThat(document.spec().connector()).isNull();
+    assertThat(document.isChat()).isTrue();
+  }
+
   /** hr-contracts of hr-space: where the versions built in the AIsolate UI stand below. */
   private static final Airlock CONTRACTS =
       airlock(
@@ -395,6 +627,7 @@ class DocumentsTest {
               "",
               List.of(),
               List.of("*"),
+              null,
               null,
               null,
               null,

@@ -1388,7 +1388,7 @@
     },
     {
       "id": "a-connectors-rows",
-      "description": "The version borrows search_minutes of archive, a connector by borrowed.json's kind, beside budget's read_budget. archive is listed and called as any lending airlock is, at its address with its own secret; its answer is the connector's own (ConnectorResults' text of its tool server's three minutes, which the Java runner checks against server_result). The model is told the rows as an airlock's are, with no more, since the result was not cut. The evidence event names the tool server as its data source, holds no rule, no rules and no query, and says outside. The figure cites a cell and is sourced: whom it is about (self), its period and its unit are not judged on an outside row, so a claim of each is neither confirmed nor refused. The line names the lender with kind connector, the tool server as data_source, and no rule.",
+      "description": "The version borrows search_minutes of archive, a connector by borrowed.json's kind, beside budget's read_budget. archive is listed and called as any lending airlock is, at its address with its own secret; its answer is the connector's own (ConnectorResults' text of its tool server's three minutes, which the Java runner checks against server_result). The model is told the rows as an airlock's are, with no more, since the result was not cut. The evidence event names the tool server as its data source, holds no rule, no rules and no query, and says outside, as the answer document's evidence does, right after data_source. The figure cites a cell and is sourced: whom it is about (self), its period and its unit are not judged on an outside row, so a claim of each is neither confirmed nor refused. The line names the lender with kind connector, the tool server as data_source, and no rule.",
       "question": "What did my travel come to?",
       "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
       "model": [
@@ -1421,6 +1421,7 @@
           ]
         },
         "answer": "Your travel came to 78,000.",
+        "document": {"answer": "Your travel came to 78,000.", "dont_know": false, "segments": [{"text": "Your travel came to "}, {"figure": "f1"}, {"text": "."}], "figures": [{"id": "f1", "display": "78,000", "value": "78000", "status": "sourced", "source": {"evidence": "ev-1", "entity": "search_minutes", "column": "amount"}}], "tables": [], "quotes": [], "provenance": {"status": "all_sourced", "sourced": 1, "computed": 0, "unsourced": 0, "mismatch": 0}, "evidence": [{"id": "ev-1", "source": "archive/search_minutes", "name": "search_minutes", "rows": 3, "data_source": "archive", "outside": true}], "tool_errors": [], "verification": {"verified": false, "verdicts": []}, "revision": "3f1c0a9e2b7d"},
         "borrowed_reads": 1
       }
     },
@@ -1535,7 +1536,7 @@
     },
     {
       "id": "a-connectors-passages",
-      "description": "archive's tool server answered two text blocks, which the connector writes as passages (ConnectorResults' text, which the Java runner checks against server_result). The asking pod reads them as the tool's evidence by archive's kind in borrowed.json, never by what the result says (lending/outside-passages.json): the evidence event names the tool server as its data source, counts the passages in row_count, holds no column, no rule, no rules and no query, and says outside. The model is told {\"evidence_id\",\"passages\":[{\"index\",\"text\"}]}, with no row_count, and no more since nothing was cut. Its quote of the second passage is quoted, with no title and no section, since a tool's passage has neither. The line's entry names the lender with kind connector, the tool server as data_source, rows null and passages 2 right after rows, no rule, and the passages by the connector's hash of them. A passage nobody quoted is in no event, no line and nothing the pod printed.",
+      "description": "archive's tool server answered two text blocks, which the connector writes as passages (ConnectorResults' text, which the Java runner checks against server_result). The asking pod reads them as the tool's evidence by archive's kind in borrowed.json, never by what the result says (lending/outside-passages.json): the evidence event names the tool server as its data source, counts the passages in row_count, holds no column, no rule, no rules and no query, and says outside, as the answer document's evidence does. The model is told {\"evidence_id\",\"passages\":[{\"index\",\"text\"}]}, with no row_count, and no more since nothing was cut. Its quote of the second passage is quoted, with no title and no section, since a tool's passage has neither. The line's entry names the lender with kind connector, the tool server as data_source, rows null and passages 2 right after rows, no rule, and the passages by the connector's hash of them. A passage nobody quoted is in no event, no line and nothing the pod printed.",
       "question": "What do the minutes say about travel?",
       "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
       "lenders": {
@@ -1569,6 +1570,7 @@
           ]
         },
         "answer": "The minutes say \"Travel was discussed and approved\".",
+        "document": {"answer": "The minutes say \"Travel was discussed and approved\".", "dont_know": false, "segments": [{"text": "The minutes say \"Travel was discussed and approved\"."}], "figures": [], "tables": [], "quotes": [{"id": "q1", "status": "quoted", "evidence": "ev-1", "index": 2, "text": "Travel was discussed and approved"}], "provenance": {"status": "no_figures", "sourced": 0, "computed": 0, "unsourced": 0, "mismatch": 0}, "evidence": [{"id": "ev-1", "source": "archive/search_minutes", "name": "search_minutes", "rows": 2, "data_source": "archive", "outside": true}], "tool_errors": [], "verification": {"verified": false, "verdicts": []}, "revision": "3f1c0a9e2b7d"},
         "absent": ["The board met on 3 March 2025."]
       }
     },
@@ -1991,7 +1993,7 @@
     },
     {
       "id": "outside-is-false-for-the-rest",
-      "description": "Every evidence that is not a connector's says outside false: a context-preparation handler's passage, the version's own tool's rows and an airlock lender's rows.",
+      "description": "Every evidence that is not a connector's says outside false, in the event and in the answer document: a context-preparation handler's passage, the version's own tool's rows and an airlock lender's rows.",
       "tools": ["estimate_cost", "hr-contracts/read_headcount"],
       "passage": {"source": "workforce-handbook", "title": "Workforce planning", "section": "Cost", "body": "A role costs its gross salary and the employer's charges."},
       "model": [
@@ -2015,7 +2017,8 @@
           {"type": "answer_chunk", "content": "Finance has 12 people."},
           {"type": "done", "evidence_ids": ["ev-1", "ev-2", "ev-3"], "grounded": true, "answer": "Finance has 12 people."}
         ],
-        "answer": "Finance has 12 people."
+        "answer": "Finance has 12 people.",
+        "document": {"answer": "Finance has 12 people.", "dont_know": false, "segments": [{"text": "Finance has "}, {"figure": "f1"}, {"text": " people."}], "figures": [{"id": "f1", "display": "12", "value": "12", "status": "sourced", "source": {"evidence": "ev-3", "entity": "hr.headcount", "column": "headcount", "row_key": "Finance"}}], "tables": [], "quotes": [], "provenance": {"status": "all_sourced", "sourced": 1, "computed": 0, "unsourced": 0, "mismatch": 0}, "evidence": [{"id": "ev-1", "source": "workforce-handbook", "name": "workforce-handbook", "rows": 1, "data_source": null, "outside": false}, {"id": "ev-2", "source": "estimate_cost", "name": "planning.cost", "rows": 1, "data_source": null, "outside": false}, {"id": "ev-3", "source": "hr-contracts/read_headcount", "name": "hr.headcount", "rows": 1, "data_source": "acme_hr", "outside": false}], "tool_errors": [], "verification": {"verified": false, "verdicts": []}, "revision": "3f1c0a9e2b7d"}
       }
     }
   ]

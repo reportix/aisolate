@@ -15,6 +15,27 @@ export type DataSource = {
 export type DataSourceInput = DataSource & { username?: string; password?: string };
 
 /**
+ * An outside tool server an airlock's connectors offer the tools of, by id: the organisation's own
+ * server of the Model Context Protocol. Only an airlock defines one. Its client's secret sits in a
+ * Secret AIsolate keeps, under the key `clientSecret`; it is never returned, only the Secret's name.
+ */
+export type ToolServer = {
+  /** The name a connector gives it: lowercase letters, digits, _ or -. */
+  id: string;
+  /** Its address: https, or http for a service inside the cluster. */
+  url: string;
+  /** The audience the server's tokens name. */
+  audience: string;
+  /** The identity provider's client that exchanges the person's token; null for AIsolate's own. */
+  client_id: string | null;
+  /** Read-only: the Secret holding the client's secret; "" while none is stored. */
+  secret_ref: string;
+};
+
+/** A tool server row as a save carries it: the client's secret, write-only, when typed. */
+export type ToolServerInput = ToolServer & { client_secret?: string };
+
+/**
  * A model server and the model it serves, by id: the same entry chats or embeds, as far as its
  * model can. AIsolate, a space and an airlock each define their own; the same id nearer the
  * airlock replaces the farther one.
@@ -102,7 +123,7 @@ export type Conversations = { keep: boolean; retention_days: number | null };
  * borrowing airlock, with its space, the tools lent to it, by the names that version lists.
  */
 export type Lending = {
-  /** A chat version of the airlock that is no draft; a gateway runs no tool. */
+  /** A chat version of the airlock that is no draft, or a connector; a gateway runs no tool. */
   version: string;
   /** One entry per borrowing airlock; none lends nothing. */
   to: { space: string; airlock: string; tools: string[] }[];
@@ -110,9 +131,9 @@ export type Lending = {
 
 /**
  * An airlock: its name, which roles may ask it, the LLMs and data sources it defines over the
- * space's for its versions, and how many versions it has. It runs nothing itself: each version
- * does, on its own endpoint. A save from the UI sends the identity, roles and catalogs
- * ({@link AirlockForm}).
+ * space's for its versions, its own tool servers, and how many versions it has. It runs nothing
+ * itself: each version does, on its own endpoint. A save from the UI sends the identity, roles,
+ * catalogs and tool servers ({@link AirlockForm}).
  */
 export type Airlock = {
   id: string;
@@ -139,6 +160,12 @@ export type Airlock = {
   lending: Lending | null;
   llms: Llm[];
   data_sources: DataSource[];
+  /**
+   * The outside tool servers its connectors take their tools from; maybe none. A save that leaves
+   * them out, or sends null, takes every one off, so every save from the UI sends them back
+   * ({@link AirlockForm}).
+   */
+  tool_servers: ToolServer[];
   /** Counts its saves, the UI's and the deploys'. */
   revision: number;
   /** How many versions it has, not the versions themselves. */
@@ -155,13 +182,14 @@ export type AirlockForm = Omit<
   | "space_id"
   | "llms"
   | "data_sources"
+  | "tool_servers"
   | "revision"
   | "versions"
   | "created_by"
   | "created_by_name"
   | "created_at"
   | "updated_at"
-> & { llms: LlmInput[]; data_sources: DataSourceInput[] };
+> & { llms: LlmInput[]; data_sources: DataSourceInput[]; tool_servers: ToolServerInput[] };
 
 /** The pipeline stage a handler runs in. */
 export type Stage = "context_prep" | "memory" | "verifier";
@@ -213,7 +241,10 @@ export type VersionForm = {
   llm: string;
   /** What the model is told; blank, the server's default prompt. */
   prompt: string;
-  /** The tools of its code the model may call. */
+  /**
+   * The tools of its code the model may call; a connector's, the tools of its server it offers, by
+   * the server's names.
+   */
   tools: string[];
   /** The answer verifiers it runs, by class name. */
   verifiers: string[];
@@ -224,6 +255,11 @@ export type VersionForm = {
    * clients that may name the person (AIsolate-On-Behalf-Of). null on a chat version.
    */
   gateway: { models: string[]; on_behalf_of: string[] } | null;
+  /**
+   * A connector's: the airlock's tool server whose tools it offers, by id. null on any other
+   * version. A form with both blocks is a connector alone, as the backend reads it.
+   */
+  connector: { tool_server: string } | null;
 };
 
 /**
@@ -244,7 +280,8 @@ export type VersionInput = Omit<VersionForm, "llms"> & { llms: LlmInput[] };
 /**
  * One version of an airlock, what runs, on its own endpoint: its form, the LLM that answers and
  * the code `aisolate deploy` brought. A gateway's endpoint is its OpenAI base URL; it names no LLM
- * that answers, and offers its models. `updated_at` is what an edit was read at.
+ * that answers, and offers its models. A connector has neither endpoint nor model: it offers a tool
+ * server's tools for other airlocks to borrow. `updated_at` is what an edit was read at.
  */
 export type AirlockVersion = {
   airlock_id: string;
@@ -252,17 +289,23 @@ export type AirlockVersion = {
   description: string;
   /** Counts its saves, the UI's and the deploys'. */
   revision: number;
-  /** Where it answers: a whole URL, or a path on the API's host (see endpointUrl). */
-  endpoint: string;
+  /**
+   * Where it answers: a whole URL, or a path on the API's host (see endpointUrl). null on a
+   * connector, which is never asked.
+   */
+  endpoint: string | null;
   /** The username of who created it; `created_by_name` is the name shown. */
   created_by: string | null;
   created_by_name: string | null;
   created_at: string;
   updated_at: string;
   form: VersionForm;
-  /** The LLM its `llm` names, and where that is defined; null while it names none it sees, and on a gateway. */
+  /**
+   * The LLM its `llm` names, and where that is defined; null while it names none it sees, and on a
+   * gateway and a connector.
+   */
   main_llm: (Llm & { from: Origin }) | null;
-  /** A gateway's models in its order, each as it resolves; null on a chat version. */
+  /** A gateway's models in its order, each as it resolves; null on any other version. */
   gateway_models: GatewayModel[] | null;
   /** Its code (the wire's name for it); null until `aisolate deploy` brings it. */
   jar: Code | null;
@@ -289,6 +332,13 @@ export type AirlockVersion = {
   built_by: string | null;
   state: BuiltState | null;
   invalid_reason: string | null;
+  /**
+   * A connector's state as the controller last reported it on its AirlockVersion for its current
+   * spec: `Pending`, `Ready` or `Invalid`, and its sentences. Only the single version's answer
+   * carries it, and only a connector's: null on any other version, in a list, on a save's answer,
+   * without a cluster, when the read failed, and until the controller has reported.
+   */
+  cluster_status: { phase: string; problems: string[] } | null;
 };
 
 /** A space the signed-in person builds in, as the building pages show it, and their role there. */
@@ -320,6 +370,8 @@ export type OpenedVersion = {
     data_source: string | null;
     /** The airlock that lends a borrowed tool; null for the version's own. Never whether it is lent. */
     lender: string | null;
+    /** True when that lender lends it now from a connector; false otherwise, and never a claim that it is not lent. */
+    outside: boolean;
   }[];
   /** What a version built from it may pick: its airlock's, space's and AIsolate's; not its own. */
   models: { id: string; model: string }[];
@@ -433,8 +485,15 @@ export type VersionEvent = {
   note: string | null;
 };
 
-/** A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now. */
-export type Borrowed = { name: string; airlock: string; lent: boolean };
+/**
+ * A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now.
+ * `outside` is true when the airlock it names lends it to this one now
+ * from a connector, the offer of an outside tool server.
+ */
+export type Borrowed = { name: string; airlock: string; lent: boolean; outside: boolean };
+
+/** A lending airlock, by its space and id. */
+export type AirlockRef = { space: string; airlock: string };
 
 /** The failed borrowed calls and unavailable tools of one lending airlock: each error word with its count. */
 export type BorrowedErrors = { airlock: string; errors: Record<string, number> };
@@ -443,7 +502,13 @@ export type BorrowedErrors = { airlock: string; errors: Record<string, number> }
  * The airlock that lends a borrowed tool: its id, with the space it lends from when the line names
  * it, and the version that served the call when it is a string.
  */
-export type Lender = { space?: string; airlock: string; version?: string };
+export type Lender = {
+  space?: string;
+  airlock: string;
+  version?: string;
+  /** What the lending version is: a chat version's airlock, or a connector (an outside tool server). */
+  kind?: "airlock" | "connector";
+};
 
 /**
  * A borrowing airlock, with its space: an id can be freed and taken by another team. A line of the
@@ -474,12 +539,12 @@ export type LendingOverview = {
   /**
    * One per entry, in the block's order. `lends` is false while its lending version cannot lend or
    * the airlock is not in that space; `versions` are the borrowing airlock's versions that run and
-   * list a tool the entry lends, each with the model that answers it.
+   * list a tool the entry lends, each with the model that answers it and the connectors it borrows from.
    */
   borrowers: (Borrower & {
     tools: string[];
     lends: boolean;
-    versions: { version: string; models: LendingModel[] }[];
+    versions: { version: string; models: LendingModel[]; connectors: AirlockRef[] }[];
   })[];
   /** The calls lent to each borrowing airlock by UTC day (`YYYY-MM-DD`), the last 30 days. */
   calls: (Borrower & { day: string; calls: number; people: number })[];
@@ -515,6 +580,8 @@ export type LendingEvent = {
   borrowing_version: string | null;
   /** The model that answers that version, empty when none resolves; null on the other events. */
   models: LendingModel[] | null;
+  /** The connectors that lend that version a tool now, by space then airlock; `[]` when none, null on the other events. */
+  connectors: AirlockRef[] | null;
   /** On `withdrawn` only. */
   why: "removed" | "version" | "deleted" | null;
   /**

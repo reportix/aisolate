@@ -19,8 +19,15 @@ const overview: LendingOverview = {
       tools: ["headcount"],
       lends: true,
       versions: [
-        { version: "v1", models: [{ id: "m1", provider: "ollama", model: "granite" }] },
-        { version: "v2", models: [] },
+        {
+          version: "v1",
+          models: [{ id: "m1", provider: "ollama", model: "granite" }],
+          connectors: [
+            { space: "records", airlock: "archive" },
+            { space: "records", airlock: "minutes" },
+          ],
+        },
+        { version: "v2", models: [], connectors: [] },
       ],
     },
     {
@@ -70,6 +77,7 @@ const event = (over: Partial<LendingEvent>): LendingEvent => ({
   version_before: null,
   borrowing_version: null,
   models: null,
+  connectors: null,
   why: null,
   unseen: false,
   ...over,
@@ -102,8 +110,97 @@ describe("LendingSection", () => {
     expect(planningBlock).toMatch(/>v1<\/td><td[^>]*>granite \(ollama\)</);
     expect(planningBlock).toMatch(/>v2<\/td><td[^>]*>no model</);
     expect(planningBlock).not.toContain("lends nothing now");
+    expect(planningBlock).toContain(">Connectors<");
     expect(contractsBlock).toContain("hr-acme/hr-contracts");
     expect(contractsBlock).toContain("(lends nothing now)");
+  });
+
+  it("given_a_borrowing_version_with_connectors_when_shown_then_named", () => {
+    // Arrange / Act
+    const html = render(overview);
+    const [planningBlock] = html.split("<h3").filter((b) => b.includes("Versions of"));
+
+    // Assert: v1's two connectors, v2's none, muted
+    expect(planningBlock).toMatch(/>v1<\/td>[\s\S]*>records\/archive, records\/minutes<\/td>/);
+    expect(planningBlock).toMatch(/>v2<\/td>(?:(?!<\/tr>)[\s\S])*<p[^>]*>none<\/p>/);
+  });
+
+  it.each([
+    [
+      "one",
+      [{ space: "records", airlock: "archive" }],
+      ", and borrows from the connector records/archive",
+    ],
+    [
+      "two",
+      [
+        { space: "records", airlock: "archive" },
+        { space: "records", airlock: "minutes" },
+      ],
+      ", and borrows from the connectors records/archive and records/minutes",
+    ],
+  ])(
+    "given_a_borrower_version_row_with_%s_connectors_when_shown_then_its_sentence",
+    (_, connectors, tail) => {
+      // Arrange
+      const events = [
+        event({
+          event: "borrower_version",
+          actor: null,
+          borrowing_version: "v1",
+          tools: null,
+          models: [],
+          connectors,
+        }),
+      ];
+
+      // Act
+      const html = render(overview, events);
+
+      // Assert
+      expect(html).toContain(`workforce-cost/planning/v1 answers with no model${tail}`);
+    },
+  );
+
+  it("given_a_borrower_version_row_with_an_actor_and_connectors_when_shown_then_the_actor_leads", () => {
+    // Arrange
+    const events = [
+      event({
+        event: "borrower_version",
+        actor: "ana@example.com",
+        borrowing_version: "v1",
+        tools: null,
+        models: [{ id: "m1", provider: "ollama", model: "granite" }],
+        connectors: [{ space: "records", airlock: "archive" }],
+      }),
+    ];
+
+    // Act
+    const html = render(overview, events);
+
+    // Assert
+    expect(html).toContain(
+      "ana@example.com saved workforce-cost/planning/v1, which answers with granite (ollama), and borrows from the connector records/archive",
+    );
+  });
+
+  it("given_a_borrower_version_row_without_connectors_when_shown_then_no_such_ending", () => {
+    // Arrange
+    const events = [
+      event({
+        event: "borrower_version",
+        borrowing_version: "v1",
+        tools: null,
+        models: [],
+        connectors: [],
+      }),
+    ];
+
+    // Act
+    const html = render(overview, events);
+
+    // Assert
+    expect(html).not.toContain("borrows from");
   });
 
   it("givenCalls_whenRendered_thenCallsAndPeoplePerBorrowerPerDayAsNumbers", () => {

@@ -15,6 +15,7 @@ import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.ToolServerFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.space.Space;
@@ -71,6 +72,7 @@ class DocumentFormsTest {
           List.of("*"),
           List.of("acme-batch"),
           List.of("hr-agent"),
+          null,
           null,
           null,
           null,
@@ -213,7 +215,9 @@ class DocumentFormsTest {
                 "",
                 "preparator",
                 "d0cs"));
-    assertThat(project.airlockDocument().toString()).doesNotContain("s3cret", "d0cs");
+    String airlockDocument = project.airlockDocument().toString();
+    assertThat(airlockDocument.contains("s3cret")).as("the password in the document").isFalse();
+    assertThat(airlockDocument.contains("d0cs")).as("the other password in the document").isFalse();
   }
 
   static Stream<Arguments> givenNotOneVersionAndAtMostItsAirlock_whenScan_thenRefused() {
@@ -547,6 +551,42 @@ class DocumentFormsTest {
   }
 
   @Test
+  void givenAStoredToolServer_whenAProjectsAirlockIsDeployed_thenItIsKeptAndNothingChanges() {
+    // Arrange: the AIsolate UI defined a tool server and gave it its Secret; the file's Airlock
+    // writes only what the stored airlock already says, and a deploy writes no tool server
+    String yaml =
+        """
+        apiVersion: aisolate.dev/v1
+        kind: Airlock
+        metadata: {name: hr-assistant}
+        spec:
+          description: From the UI.
+        ---
+        """
+            + VERSION_DOCUMENT;
+    ToolServerFormDTO archive =
+        new ToolServerFormDTO(
+            "archive",
+            "https://archive.internal.example/mcp",
+            "archive-api",
+            null,
+            "hr-acme-hr-assistant-ts-archive-k3x9pa",
+            null);
+    Airlock stored = stored(STORED_FORM.withToolServers(List.of(archive)));
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, stored);
+
+    // Assert: kept with the Secret it names, and the airlock reads as unchanged, so the deploy
+    // saves nothing over it
+    assertThat(form.toolServers()).containsExactly(archive);
+    assertThat(form.toolServers().getFirst().secretRef())
+        .isEqualTo("hr-acme-hr-assistant-ts-archive-k3x9pa");
+    assertThat(DeployService.changes(stored, form)).isFalse();
+  }
+
+  @Test
   void
       givenAProjectAirlockWithAWildcardLentTool_whenToAirlockForm_thenTheLoaderRefusesItInItsWords() {
     // Arrange
@@ -669,6 +709,8 @@ class DocumentFormsTest {
     assertThat(form.dataSources().getFirst().password()).isEqualTo("s3cret");
     // An airlock a deploy creates keeps no conversations unless its file says so
     assertThat(form.conversations()).isEqualTo(ConversationsFormDTO.OFF);
+    // and has no tool server: a deploy writes none
+    assertThat(form.toolServers()).isEmpty();
   }
 
   @ParameterizedTest

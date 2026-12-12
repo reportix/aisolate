@@ -1,7 +1,13 @@
 import { Button, Chip, EmptyRow, Muted, Section, Table, Td, Th, Tr } from "@aisolate/ui";
 import { number } from "@/lib/text";
 import { stamp } from "@/lib/time";
-import type { Borrower, LendingEvent, LendingModel, LendingOverview } from "@/lib/types";
+import type {
+  AirlockRef,
+  Borrower,
+  LendingEvent,
+  LendingModel,
+  LendingOverview,
+} from "@/lib/types";
 
 type Props = {
   overview: LendingOverview;
@@ -30,6 +36,16 @@ const answers = (models: LendingModel[]) =>
     ? `answers with ${models.map((m) => `${m.model} (${m.provider})`).join(", ")}`
     : "answers with no model";
 
+/** `records/archive`, each connector by its space and airlock. */
+const connectorIds = (list: AirlockRef[]) => list.map(at);
+
+/** The row's ending when it names connectors: one, or "the connectors a and b". */
+const borrowsFrom = (list: AirlockRef[] | null) => {
+  const ids = connectorIds(list ?? []);
+  if (ids.length === 0) return "";
+  return `, and borrows from the ${ids.length === 1 ? `connector ${ids[0]}` : `connectors ${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`}`;
+};
+
 /**
  * A row of the record in words. Who caused it comes before the reason, which ends the sentence, and
  * only when the row knows: a null actor shows no "by" at all.
@@ -50,8 +66,8 @@ function eventText(e: LendingEvent): string {
       // The actor leads here: "answers with …" closes the sentence, so a "by" after the models
       // would read as the models' own.
       return e.actor === null
-        ? `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}`
-        : `${e.actor} saved ${to}/${e.borrowing_version ?? ""}, which ${answers(e.models ?? [])}`;
+        ? `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}${borrowsFrom(e.connectors)}`
+        : `${e.actor} saved ${to}/${e.borrowing_version ?? ""}, which ${answers(e.models ?? [])}${borrowsFrom(e.connectors)}`;
   }
 }
 
@@ -85,15 +101,16 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
               )}
             </h3>
             <p className="px-4 text-sm">Tools: {tools(b.tools)}</p>
-            <Table aria-label={`Versions of ${at(b)} that borrow, and their models`}>
+            <Table aria-label={`Versions of ${at(b)} that borrow, and their models and connectors`}>
               <thead>
                 <tr>
                   <Th>Version</Th>
                   <Th>Models</Th>
+                  <Th>Connectors</Th>
                 </tr>
               </thead>
               <tbody>
-                {b.versions.length === 0 && <EmptyRow cols={2}>No version borrows yet.</EmptyRow>}
+                {b.versions.length === 0 && <EmptyRow cols={3}>No version borrows yet.</EmptyRow>}
                 {b.versions.map((v) => (
                   <Tr key={v.version}>
                     <Td>{v.version}</Td>
@@ -101,6 +118,13 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
                       {v.models.length
                         ? v.models.map((m) => `${m.model} (${m.provider})`).join(", ")
                         : "no model"}
+                    </Td>
+                    <Td>
+                      {v.connectors.length ? (
+                        connectorIds(v.connectors).join(", ")
+                      ) : (
+                        <Muted>none</Muted>
+                      )}
                     </Td>
                   </Tr>
                 ))}

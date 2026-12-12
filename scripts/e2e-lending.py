@@ -23,9 +23,9 @@
 #      of it borrows.
 #   3. The borrower deploys with its project's tools, the borrowed ones among them: saved, the cluster applied; this
 #      deploy is the save that writes one borrower_version at each lending airlock (a row after the newest before it),
-#      naming the borrowing version and the model its llm resolves to (over the borrowing airlock's models and its
-#      space's). Then the run waits for the borrowing version's pods, and until the lending Secrets agree on both
-#      lendings, then the kubelet's time (below).
+#      naming the borrowing version, the model its llm resolves to (over the borrowing airlock's models and its
+#      space's) and connectors: [], both lenders lending from chat versions. Then the run waits for the borrowing
+#      version's pods, and until the lending Secrets agree on both lendings, then the kubelet's time (below).
 #   4. It answers from both. The person asks the borrower --question, streamed, at most three times, until the model
 #      called both borrowed tools and its own and the done frame sources a figure from the evidence of each. A lending
 #      failure ends the step at once, never asked again, naming its word, and it is judged before any of the model's
@@ -39,11 +39,11 @@
 #      version), the rows the evidence counted and a rows_hash H, no arguments in clear; each lender's tool_call lines
 #      of that trace name the borrower and hold H, the person, sealed.
 #   5. What each side sees. Each lending endpoint counts the borrower's calls today, one or more, by one person, and
-#      lists the borrowing version with its model, the entry lending; the borrower's version answer
-#      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true.
+#      lists the borrowing version with its model and no connector, the entry lending; the borrower's version answer
+#      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true, outside: false.
 #   6. A new model. The borrower deployed again with llm: --other-llm (an airlock model naming another model, which is
-#      never asked): one more borrower_version at each lending airlock, with that model; deployed back with its llm, one
-#      more, with the first model. Then its pods are waited for again.
+#      never asked): one more borrower_version at each lending airlock, with that model and connectors: []; deployed
+#      back with its llm, one more, with the first model and connectors: []. Then its pods are waited for again.
 #   7. A moved lending version. The Java lender's project deployed as v2 with the same tools and as v3 without --tool
 #      (each its version document alone, so the airlock is not saved); the lending endpoint's moves name v3 lacking the
 #      tool, with the borrower, and v2 lacking nothing; the PUT that moves the block to v3 is refused with
@@ -59,8 +59,9 @@
 #      not_lent of that lending airlock among the last day's errors than before the ask.
 #   9. The record. Each lending airlock's events since the run began (by id), read as the auditor, are exactly the
 #      sequence the steps wrote, newest first: Java: version_moved, borrower_version three times (the first model, the
-#      other, the first), lent; Python: withdrawn, the same three borrower_version, lent; every row the developer's, the
-#      borrower's as written. Read as the developer, the borrower_version rows name no actor.
+#      other, the first, each with connectors: []), lent; Python: withdrawn, the same three borrower_version, lent;
+#      every row the developer's, the borrower's as written. Read as the developer, the borrower_version rows name no
+#      actor.
 #
 # With --setup the run first makes the install ready for step 1, through the backend's API: it deploys a lending
 # version that is missing from its project, puts each lending airlock's block without an entry for the borrower and
@@ -710,9 +711,11 @@ class Run:
         return f"{brief(row)} has {wrong}, not {({k: wanted[k] for k in wrong})}" if wrong else ""
 
     def borrower_row(self, row: dict, lender: Version, models: list, version: str) -> str:
+        # Both lenders lend from a chat version, so the borrowing version reaches no connector
         return self.row_is(row, "borrower_version", lender, version=version,
                            borrower={"space": self.borrower.space, "airlock": self.borrower.airlock},
-                           borrowing_version=self.borrower.name, models=models, tools=None, why=None)
+                           borrowing_version=self.borrower.name, models=models, connectors=[], tools=None,
+                           why=None)
 
     # --setup
     async def setup(self) -> str:
@@ -995,17 +998,19 @@ class Run:
                 raise Failed(f"{v.airlock}'s lending counts {short(lending.get('calls'))}: not one row of "
                              f"{b.space}/{b.airlock} today ({today}) with one call or more and one person")
             borrowing = [x for x in lending.get("borrowers") or [] if is_entry(x, b)]
-            wanted = [{"version": b.name, "models": self.first_model}]
+            # Both lenders lend from a chat version, so the version reaches no connector
+            wanted = [{"version": b.name, "models": self.first_model, "connectors": []}]
             if len(borrowing) != 1 or not borrowing[0].get("lends") or borrowing[0].get("versions") != wanted:
                 raise Failed(f"{v.airlock}'s lending lists {short(borrowing)}: not the entry lending, with the "
                              f"versions {wanted}")
             said.append(f"{v.airlock}: {days[0]['calls']} calls by {days[0]['people']} person today, {b.name} with "
-                        f"{self.first_model[0]['model']}, lends true")
+                        f"{self.first_model[0]['model']} and no connector, lends true")
         version = await self.version_answer(b)
-        wanted = [{"name": v.borrowed, "airlock": v.airlock, "lent": True} for v in self.lenders]
+        # Both lenders lend from a chat version, so neither tool is an outside tool server's
+        wanted = [{"name": v.borrowed, "airlock": v.airlock, "lent": True, "outside": False} for v in self.lenders]
         if version.get("borrowed") != wanted:
             raise Failed(f"the version answer's borrowed is {short(version.get('borrowed'))}, not {wanted}")
-        return f"{'; '.join(said)}; the version answer's borrowed: both lent: true"
+        return f"{'; '.join(said)}; the version answer's borrowed: both lent: true, outside: false"
 
     # Step 6
     async def new_model(self) -> str:
@@ -1140,7 +1145,7 @@ class Run:
 
         def models_rows(lender: Version, version: str) -> list[dict]:
             return [{"event": "borrower_version", "version": version, "borrower": borrower,
-                     "borrowing_version": b.name, "models": m, **common}
+                     "borrowing_version": b.name, "models": m, "connectors": [], **common}
                     for m in (self.first_model, self.other_model, self.first_model)]
 
         j, p = self.java, self.python
@@ -1423,15 +1428,16 @@ async def main() -> None:
                         f"{run.actor} as actor and no borrower_version, {b.airlock} borrowing nothing yet", run.lend,
                    everyone)
         await step(run, f"3. {b.airlock} deploys with the borrowed tools: saved, and this deploy writes one "
-                        "borrower_version at each lender with its model; the Secrets agree", run.borrower_deploys,
-                   everyone)
+                        "borrower_version at each lender with its model and connectors: []; the Secrets agree",
+                   run.borrower_deploys, everyone)
         await step(run, f"4. the person's answer cites {', '.join(run.borrowed_names)} and "
                         f"{', '.join(run.own_tools)}, no borrowed tool erring; the exchange line names each lender "
                         "with rows_hash H, each lender's tool_call line the borrower with H", run.from_both, everyone)
         await step(run, "5. each lending endpoint counts the calls today by one person and lists the version with its "
-                        "model; the version answer says both lent: true", run.seen, everyone)
+                        "model and no connector; the version answer says both lent: true, outside: false", run.seen,
+                   everyone)
         await step(run, f"6. {b.airlock} deployed with llm {args.other_llm}, then back: one borrower_version at each "
-                        "lender each time, with that model", run.new_model, everyone)
+                        "lender each time, with that model and connectors: []", run.new_model, everyone)
         await step(run, f"7. {j.airlock}-v2 and -v3 (without {run.tool}): moves name v3 lacking it, the move to v3 "
                         "refused, the move to v2 one version_moved; asked again, the lent call is v2's",
                    run.moved_version, everyone)

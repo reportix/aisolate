@@ -269,7 +269,8 @@ class CredentialServiceTest {
     assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
     assertThat(e.getReason()).isEqualTo("key_changed");
     assertThat(e.getMessage()).isEqualTo("stored under another key");
-    assertThat(output).contains("00000000").contains(cipher.keyId()).doesNotContain("sk-1");
+    assertThat(output.getAll().contains("sk-1")).as("the API key logged").isFalse();
+    assertThat(output).contains("00000000").contains(cipher.keyId());
     verifyRefusal("key_changed");
   }
 
@@ -316,7 +317,7 @@ class CredentialServiceTest {
     assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
     assertThat(e.getReason()).isEqualTo(reason);
     assertThat(e.getMessage()).isEqualTo(message);
-    assertThat(output).doesNotContain("hunter2");
+    assertThat(output.getAll().contains("hunter2")).as("the password logged").isFalse();
     verifyRefusal(reason);
   }
 
@@ -330,6 +331,7 @@ class CredentialServiceTest {
     String text = revealed.toString();
 
     // Assert
-    assertThat(text).contains("password").doesNotContain("hunter2");
+    assertThat(text.contains("hunter2")).as("the password printed").isFalse();
+    assertThat(text).contains("password");
   }
 }

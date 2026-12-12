@@ -40,6 +40,7 @@ from support import (
 )
 
 from aisolate_airlock import audit, jsonw, mcp_client, prompts
+from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.lenders import Lenders
 
 pytestmark = pytest.mark.anyio
@@ -74,6 +75,9 @@ def _connectors_answer(case: dict) -> dict:
     return case["lenders"]["archive"]["calls"]["search_minutes"]["result"]
 
 
+# The connector's three minutes, not cut, as every borrowing case's archive answers unless the case says otherwise
+ROWS = CONNECTOR["lenders"]["archive"]["calls"]["search_minutes"]["result"]
+ROWS_CASE = _connectors_case("a-connectors-rows")
 # The connector's 100 first of its tool server's 101 minutes, cut ("truncated": true)
 CUT = _connectors_answer(_connectors_case("a-connectors-cut-rows"))
 # The connector's two passages of search_minutes, which the case's model quotes the second of
@@ -99,16 +103,17 @@ def directories(tmp_path):
     return lending, borrowing
 
 
-def _connector_pod(directory, model, answer: dict, handlers=(), airlock=SEARCHING):
+def _connector_pod(directory, model, answer: dict, handlers=(), airlock=SEARCHING, conversations=None):
     """A pod of ``airlock``, :data:`SEARCHING` or one that lists ``handlers``, whose borrowed.json, in ``directory``,
     lends it archive's search_minutes, and the stub of archive's lending entry its own ``Lenders`` reach, which lists
-    the tool as the borrowing cases' archive does and answers its every call with ``answer``, a JSON-RPC result."""
+    the tool as the borrowing cases' archive does and answers its every call with ``answer``, a JSON-RPC result.
+    ``conversations``, when given, is where it keeps them."""
     (directory / borrowed.FILE).write_text(jsonw.dumps({"from": [ARCHIVE]}), encoding="utf-8")
     entries = (LendingEntryStub().lender(ARCHIVE["space"], ARCHIVE["airlock"], ARCHIVE["version"])
                .answer_list("archive", Answer.result(jsonw.dumps(CONNECTOR["lenders"]["archive"]["list"]["result"])))
                .answer_call("archive", "search_minutes", Answer.result(jsonw.dumps(answer))))
     client, out = harness(model, Tools(listed=()), verifier=People(), handlers=handlers, airlock=airlock,
-                          lenders=Lenders(str(directory), transport=entries.transport))
+                          lenders=Lenders(str(directory), transport=entries.transport), conversations=conversations)
     return client, out, entries
 
 
@@ -344,3 +349,60 @@ async def test_given_a_connectors_passages_when_answered_then_the_log_counts_the
     assert "tool_called tool=archive/search_minutes passages=2 evidence=ev-1 ms=" in logged
     [unquoted] = PASSAGES_CASE["expect"]["absent"]
     assert unquoted not in logged
+
+
+# ── the answer document's outside, beyond the JSON answer (Java pins it in borrowing.json and openai/answer.json) ──
+
+SEARCHING_OPENAI = "/v1/spaces/planning/airlocks/workforce-cost/versions/v1/openai/v1/chat/completions"
+# The evidence of the connector's rows, as the answer document writes it: outside right after data_source
+OUTSIDE_EVIDENCE = [{"id": "ev-1", "source": "archive/search_minutes", "name": "search_minutes", "rows": 3,
+                     "data_source": "archive", "outside": True}]
+
+
+def _reads_the_minutes() -> Model:
+    """A model that calls archive's search_minutes, then cites the first row's amount, as a-connectors-rows does."""
+    return Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
+                 ROWS_CASE["model"][1]["answer"])
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "streamed"])
+async def test_given_a_connectors_rows_when_asked_in_openais_format_then_the_aisolate_member_says_outside(tmp_path,
+                                                                                                         stream):
+    # Arrange
+    client, _, _ = _connector_pod(tmp_path, _reads_the_minutes(), ROWS)
+    body = {"model": "workforce-cost", "messages": [{"role": "user", "content": ROWS_CASE["question"]}],
+            **({"stream": True} if stream else {})}
+
+    # Act
+    response = await client.post(SEARCHING_OPENAI, json=body, headers={"Authorization": f"Bearer {PAT}"})
+
+    # Assert: the chat's client rebuilds the outside figure's note from this member as from the JSON answer
+    assert response.status_code == 200, response.text
+    if stream:
+        *_, last, done = [chunk.removeprefix("data: ") for chunk in response.text.split("\n\n") if chunk]
+        assert done == "[DONE]"
+        member = json.loads(last)["aisolate"]
+    else:
+        member = response.json()["aisolate"]
+    assert member["evidence"] == OUTSIDE_EVIDENCE
+    assert list(member["evidence"][0]) == list(OUTSIDE_EVIDENCE[0])
+
+
+async def test_given_a_connectors_rows_when_the_conversation_is_kept_then_its_answer_document_says_outside(
+        tmp_path, conversation_backend, ingest_token_file):
+    # Arrange: a version that keeps conversations, its answer read back from what the backend stored
+    keeping = dataclasses.replace(SEARCHING, keeps_conversations=True)
+    client, _, _ = _connector_pod(tmp_path, _reads_the_minutes(), ROWS, airlock=keeping,
+                                  conversations=Conversations(conversation_backend.url, ingest_token_file))
+
+    # Act
+    response = await client.post(WORKFORCE_COST_PATH,
+                                 json={"message": ROWS_CASE["question"], "conversation": "conversation-0001"},
+                                 headers={"Authorization": f"Bearer {PAT}"})
+
+    # Assert: a reloaded conversation tells the outside figure as the stream did
+    assert response.status_code == 200, response.text
+    [stored] = conversation_backend.stored
+    document = json.loads(stored["answer"])
+    assert document["evidence"] == OUTSIDE_EVIDENCE
+    assert list(document["evidence"][0]) == list(OUTSIDE_EVIDENCE[0])

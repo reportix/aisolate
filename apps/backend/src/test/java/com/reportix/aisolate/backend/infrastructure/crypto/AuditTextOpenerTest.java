@@ -319,7 +319,9 @@ class AuditTextOpenerTest {
     assertThat(thrown).isInstanceOf(GeneralSecurityException.class).hasMessage(refusal);
     StringBuilder said = new StringBuilder();
     for (Throwable t = thrown; t != null; t = t.getCause()) said.append(t).append('\n');
-    assertThat(said.toString()).doesNotContain(secrets);
+    assertThat(secrets.stream().anyMatch(said.toString()::contains))
+        .as("the text or a key in the message or a cause")
+        .isFalse();
   }
 
   static Stream<Arguments> notAuditKeys() throws Exception {

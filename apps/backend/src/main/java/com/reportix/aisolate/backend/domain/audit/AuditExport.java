@@ -156,6 +156,10 @@ public class AuditExport {
         // line does
         String borrower = airlock(line.path("borrower"));
         if (borrower != null) pdf.field("Borrower", borrower);
+        // A connector's call went to an outside tool server, which only the line names; an empty
+        // name names none
+        String toolServer = text(line.path("tool_server"));
+        if (!blank(toolServer)) pdf.field("Tool server", toolServer);
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
@@ -238,10 +242,11 @@ public class AuditExport {
 
   /**
    * The airlock a line's field names, {@code <space>/<airlock>/<version>}: the one a lent call came
-   * from ({@code borrower}), the one that lent a borrowed call ({@code lender}). Null unless the
-   * field is an object whose {@code space}, {@code airlock} and {@code version} are all text. The
-   * ingest stores a readable field as the pod wrote it, unchecked, so any other value prints
-   * nothing, rather than a part of an airlock or a value that would read as one.
+   * from ({@code borrower}), the one that lent a borrowed call ({@code lender}), a connector's
+   * included. Null unless the field is an object whose {@code space}, {@code airlock} and {@code
+   * version} are all text. The ingest stores a readable field as the pod wrote it, unchecked, so
+   * any other value prints nothing, rather than a part of an airlock or a value that would read as
+   * one.
    */
   private static String airlock(JsonNode field) {
     List<JsonNode> names =
@@ -252,16 +257,17 @@ public class AuditExport {
 
   /**
    * "read_records (2 rows), read_my_records (unreachable)"; with the arguments, {@code read_records
-   * {"id":3} (2 rows)} for a call that has them. A refusal's call, which neither read a row nor
-   * failed, never ran: {@code (refused)}. A borrowed call names the airlock that lent it beside its
-   * outcome: {@code hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)}. Null
-   * without a tool call.
+   * {"id":3} (2 rows)} for a call that has them. A connector's call that answered passages counts
+   * them in place of rows: {@code read_minute (2 passages)}. A refusal's call, which neither read a
+   * row nor failed, never ran: {@code (refused)}. A borrowed call names the airlock that lent it
+   * beside its outcome, and says so of a connector: {@code hr-contracts/read_headcount (4 rows,
+   * lent by hr-acme/hr-contracts/v2)}, {@code archive/search_minutes (3 rows, lent by
+   * records/archive/v1, a connector)}. Null without a tool call.
    */
   private static String tools(JsonNode line, boolean withArguments) {
     boolean refused = "refusal".equals(line.path("event").asString(""));
     List<String> calls = new ArrayList<>();
     for (JsonNode tool : line.path("tools")) {
-      JsonNode rows = tool.path("rows");
       JsonNode args = tool.path("args");
       JsonNode error = tool.path("error");
       // No error named: a call that failed without a kind, or on a refusal's line one never run
@@ -274,13 +280,49 @@ public class AuditExport {
                   ? " " + AuditLine.CANONICAL.writeValueAsString(args)
                   : "")
               + " ("
-              + (rows.isIntegralNumber()
-                  ? rows.asLong() + (rows.asLong() == 1 ? " row" : " rows")
-                  : outcome)
-              + (lender == null ? "" : ", lent by " + lender)
+              + Objects.requireNonNullElse(returned(tool), outcome)
+              + (lender == null ? "" : ", lent by " + lender + lenderKind(tool.path("lender")))
               + ")");
     }
     return calls.isEmpty() ? null : String.join(", ", calls);
+  }
+
+  /**
+   * What a call returned, "2 passages" or "3 rows": its {@code passages} when a whole number, which
+   * a connector's call that answered passages has in place of its rows, else its {@code rows} when
+   * a whole number; null for neither, as a failed call's.
+   */
+  private static String returned(JsonNode tool) {
+    JsonNode passages = tool.path("passages");
+    if (passages.isIntegralNumber()) {
+      return count(passages, "passage");
+    }
+    JsonNode rows = tool.path("rows");
+    if (rows.isIntegralNumber()) {
+      return count(rows, "row");
+    }
+    return null;
+  }
+
+  /**
+   * "1 row", "3 rows": a whole number and what it counts. A pod's line is stored unchecked, so a
+   * count beyond a long, which no long can be read from, is printed as its digits.
+   */
+  private static String count(JsonNode whole, String noun) {
+    if (!whole.canConvertToLong()) {
+      return whole.bigIntegerValue() + " " + noun + "s";
+    }
+    long n = whole.asLong();
+    return n + " " + noun + (n == 1 ? "" : "s");
+  }
+
+  /**
+   * ", a connector" after a lender whose {@code kind} is {@code connector}: the call went on to a
+   * tool server outside AIsolate. Nothing for an airlock, and for any other value, which the ingest
+   * stores unchecked.
+   */
+  private static String lenderKind(JsonNode lender) {
+    return "connector".equals(text(lender.path("kind"))) ? ", a connector" : "";
   }
 
   /**

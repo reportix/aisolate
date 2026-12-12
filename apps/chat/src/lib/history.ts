@@ -12,6 +12,8 @@ export type AnswerDocument = { answer: string; dont_know: boolean } & Grounding 
       name: string;
       rows: number;
       data_source: string | null;
+      /** The result is an outside tool server's, as the stream's evidence event said it. */
+      outside: boolean;
     }[];
     /** `call_id` null: a borrowed tool the exchange could not offer. */
     tool_errors: { call_id: string | null; tool: string; error: ToolError }[];
@@ -84,6 +86,9 @@ function answered(doc: AnswerDocument): Partial<Message> {
     rule_version: "",
     rules: [],
     sql_hash: "",
+    data_source: e.data_source,
+    // An outside result's figures carry their note on reading back, as they did in the stream.
+    outside: e.outside === true,
   }));
   // A failed call's error has no row to go on, as the document names no call; an unavailable tool
   // needs none, and the person is to learn of it on reading back as they did in the stream.

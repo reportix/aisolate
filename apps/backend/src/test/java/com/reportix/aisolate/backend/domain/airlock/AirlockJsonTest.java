@@ -42,6 +42,7 @@ class AirlockJsonTest {
               new DataSourceFormDTO(
                   "acme_hr", "jdbc:postgresql://db:5432/hr", "hr-ds-acme-hr-a1b2c3", null, null)),
           null,
+          null,
           null);
 
   private static final Airlock AIRLOCK =
@@ -61,7 +62,7 @@ class AirlockJsonTest {
   }
 
   @Test
-  void givenAnAirlock_whenSerialised_thenTheElevenFormFieldsStayAtTheTopLevelBesideForm() {
+  void givenAnAirlock_whenSerialised_thenTheTwelveFormFieldsStayAtTheTopLevelBesideForm() {
     // Arrange
     // Act
     JsonNode json = JSON.readTree(JSON.writeValueAsString(AIRLOCK));
@@ -79,6 +80,7 @@ class AirlockJsonTest {
             "tool_callers",
             "llms",
             "data_sources",
+            "tool_servers",
             "conversations",
             "lending",
             "revision",
@@ -100,6 +102,7 @@ class AirlockJsonTest {
             "tool_callers",
             "llms",
             "data_sources",
+            "tool_servers",
             "conversations",
             "lending")) {
       assertThat(json.get(key)).as(key).isEqualTo(form.get(key));
@@ -131,7 +134,8 @@ class AirlockJsonTest {
             "llms",
             "data_sources",
             "conversations",
-            "lending");
+            "lending",
+            "tool_servers");
     assertThat(JSON.treeToValue(form, AirlockFormDTO.class)).isEqualTo(FORM);
   }
 
@@ -146,7 +150,7 @@ class AirlockJsonTest {
     assertThat(json.get("conversations")).hasToString(off);
     assertThat(json.get("form").get("conversations")).hasToString(off);
     assertThat(List.copyOf(json.propertyNames()))
-        .containsSequence("data_sources", "conversations", "lending", "revision");
+        .containsSequence("data_sources", "tool_servers", "conversations", "lending", "revision");
   }
 
   @Test
@@ -183,5 +187,50 @@ class AirlockJsonTest {
     assertThat(json.get("form").get("lending")).isEqualTo(JSON.readTree(written));
     assertThat(JSON.treeToValue(json.get("form"), AirlockFormDTO.class).lending())
         .isEqualTo(lending);
+  }
+
+  @Test
+  void givenAnAirlockWithATypedSecret_whenAnswered_thenTheRowWithoutTheSecret() {
+    // Arrange: a tool server as a save reads it, its secret typed and its Secret named
+    ToolServerFormDTO archive =
+        new ToolServerFormDTO(
+            "archive",
+            "https://archive.internal.example/mcp",
+            "archive-api",
+            "aisolate",
+            "hr-acme-hr-assistant-ts-archive-k3x9pa",
+            "s3cret-Value-7");
+    Airlock withToolServer =
+        new Airlock(
+            AIRLOCK.id(),
+            AIRLOCK.spaceId(),
+            AIRLOCK.revision(),
+            AIRLOCK.versions(),
+            AIRLOCK.createdBy(),
+            AIRLOCK.createdByName(),
+            AIRLOCK.createdAt(),
+            AIRLOCK.updatedAt(),
+            FORM.withToolServers(List.of(archive)));
+
+    // Act
+    String answer = JSON.writeValueAsString(withToolServer);
+    JsonNode json = JSON.readTree(answer);
+
+    // Assert: the row where the AIsolate UI reads it and in the form it sends back, the secret in
+    // neither: it is typed once and never shown
+    JsonNode expected =
+        JSON.readTree(
+            """
+            {"id":"archive","url":"https://archive.internal.example/mcp","audience":"archive-api",
+             "client_id":"aisolate","secret_ref":"hr-acme-hr-assistant-ts-archive-k3x9pa"}
+            """);
+    assertThat(json.get("tool_servers")).hasSize(1);
+    assertThat(json.get("tool_servers").get(0)).isEqualTo(expected);
+    assertThat(json.get("form").get("tool_servers").get(0)).isEqualTo(expected);
+    assertThat(answer.contains("s3cret-Value-7")).as("the client secret in the answer").isFalse();
+    assertThat(answer.contains("client_secret")).as("client_secret in the answer").isFalse();
+    assertThat(withToolServer.toString().contains("s3cret-Value-7"))
+        .as("the client secret printed")
+        .isFalse();
   }
 }

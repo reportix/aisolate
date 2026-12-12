@@ -29,7 +29,8 @@ export default function VersionDetailsPage() {
       none={code ? "none" : NO_CODE}
     />
   );
-  const endpoint = endpointUrl(version.endpoint, env.aisolateUrl);
+  // Only a connector, never asked, has no endpoint, and its page has no Details tab.
+  const endpoint = endpointUrl(version.endpoint!, env.aisolateUrl);
 
   return (
     <div className="grid gap-6">

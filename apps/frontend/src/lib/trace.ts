@@ -358,6 +358,8 @@ export function gatewayIoOf(request: GatewayLine | null, answer: GatewayLine | n
 /**
  * A request at the door, a call it relayed or one it refused: it asked no question and got no
  * answer, so its inputs are its call, the tool and its arguments, the arguments alone being sealed.
+ * A connector's call adds its tool server, the passages it returned in place of rows, and whether
+ * its answer was cut to the bounds.
  */
 function doorIoOf(event: AuditLine, sealed: boolean): Io {
   const call = event.tools[0];
@@ -371,7 +373,10 @@ function doorIoOf(event: AuditLine, sealed: boolean): Io {
       {
         outcome: event.outcome,
         ...(event.reason && { reason: event.reason }),
+        ...(typeof event.tool_server === "string" && { tool_server: event.tool_server }),
         ...(call?.rows != null && { rows: call.rows }),
+        ...(typeof call?.passages === "number" && { passages: call.passages }),
+        ...(typeof call?.truncated === "boolean" && { truncated: call.truncated }),
         ...(call?.error && { error: call.error }),
       },
       null,
@@ -461,9 +466,17 @@ export function detailsOf(rows: Row[], index: number, event: AuditLine | Gateway
       const name = text(a["aisolate.tool"]) ?? step.name.replace(/^tool /, "");
       const recorded = auditToolOf(rows, index, name, event);
       add("Tool", name);
+      // A connector's own call: its span names the tool server, and so does its line, which is
+      // this step's only when the step is the call it records (the trace may hold other calls).
+      add("Tool server", a["aisolate.tool_server"] ?? (recorded ? toolServerOf(event) : null));
       add("Data source", recorded?.data_source);
       add("Entity", entityUnder(rows, index));
       add("Rows returned", a["aisolate.rows"] ?? recorded?.rows);
+      // A call a connector served may return passages instead of rows, and only its own line
+      // records whether the answer was cut to its bounds.
+      add("Passages returned", a["aisolate.passages"] ?? recorded?.passages);
+      if (typeof recorded?.truncated === "boolean")
+        add("Cut to the bounds", recorded.truncated ? "yes" : "no");
       // A sealed line has no arguments to show: they are sealed with the question.
       if (recorded?.args) args = JSON.stringify(recorded.args, null, 2);
       break;
@@ -517,6 +530,10 @@ function auditToolOf(rows: Row[], index: number, name: string, event: AuditLine 
     .filter((r) => r.step.kind === "tool" && r.label === `Tool ${name}`).length;
   return event.tools.filter((t) => t.name === name)[nth] ?? null;
 }
+
+/** The tool server a connector's line names; none on any other line. */
+const toolServerOf = (event: AuditLine | GatewayLine): string | null =>
+  !isGatewayLine(event) && typeof event.tool_server === "string" ? event.tool_server : null;
 
 /** The entity the call's governed query read, from the step under it. */
 function entityUnder(rows: Row[], index: number): string | null {

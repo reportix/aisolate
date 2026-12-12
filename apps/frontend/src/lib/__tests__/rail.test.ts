@@ -152,6 +152,18 @@ describe("trailOf", () => {
       [S, R, A, H, ["Data sources", `${AIRLOCK}/data-sources`], ["Edit data source"]],
       false,
     ],
+    // A tab of the airlock's alone, which the rail lists no row for.
+    [`${AIRLOCK}/tool-servers`, [S, R, A, H, ["Tool servers"]], false],
+    [
+      `${AIRLOCK}/tool-servers/new`,
+      [S, R, A, H, ["Tool servers", `${AIRLOCK}/tool-servers`], ["Add tool server"]],
+      false,
+    ],
+    [
+      `${AIRLOCK}/tool-servers/archive/edit`,
+      [S, R, A, H, ["Tool servers", `${AIRLOCK}/tool-servers`], ["Edit tool server"]],
+      false,
+    ],
     ["/monitoring", [M, ["Tracing"]], false],
     ["/monitoring/metrics", [M, ["Metrics"]], false],
     [

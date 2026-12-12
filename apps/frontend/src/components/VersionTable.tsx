@@ -17,8 +17,9 @@ type Props = {
 
 /**
  * An airlock's versions its developers deployed or started, in a Section's frame, by name:
- * endpoint, model and tools of each. The versions its builders built are listed apart, with what
- * only they have (BuiltVersionTable).
+ * endpoint, model and tools of each; a connector, never asked, has no endpoint, and its tool
+ * server stands for its model. The versions its builders built are listed apart, with what only
+ * they have (BuiltVersionTable).
  */
 export function VersionTable({ space, airlock, versions }: Props) {
   const developers = versions.filter((v) => v.built_from === null);
@@ -50,7 +51,7 @@ export function VersionTable({ space, airlock, versions }: Props) {
               <Td className="max-w-md truncate" title={v.description || undefined}>
                 {v.description || "—"}
               </Td>
-              <Td title={v.endpoint}>{shortPath(v.endpoint)}</Td>
+              <Td title={v.endpoint ?? undefined}>{v.endpoint ? shortPath(v.endpoint) : "—"}</Td>
               {/* A version always names a model; "none" means its id resolves to nothing it sees. */}
               <Td>{mainLlmOf(v) ?? <span className="text-ink-tertiary">none</span>}</Td>
               <Td>{v.form.tools.length}</Td>

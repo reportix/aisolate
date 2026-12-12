@@ -33,11 +33,16 @@ class CredentialRepositoryIntegrationTest {
   }
 
   private static CredentialRepository.Row row(String ref, String ownerKind, String owner) {
+    return row(ref, ownerKind, owner, "ds");
+  }
+
+  private static CredentialRepository.Row row(
+      String ref, String ownerKind, String owner, String kind) {
     return new CredentialRepository.Row(
         ref,
         ownerKind,
         owner,
-        "ds",
+        kind,
         "hr",
         "deadbeef",
         new byte[12],
@@ -155,5 +160,33 @@ class CredentialRepositoryIntegrationTest {
     assertThat(repository.find(install)).isPresent();
     assertThat(repository.find(space)).isEmpty();
     assertThat(repository.find(airlock)).isEmpty();
+  }
+
+  @Test
+  void givenKindTs_whenInserted_thenTaken() {
+    // Arrange: a tool server's client secret, as an airlock's save seals it
+    String ref = ref();
+
+    // Act
+    insert(row(ref, "airlock", "records/archive", "ts"));
+
+    // Assert
+    assertThat(repository.find(ref))
+        .hasValueSatisfying(row -> assertThat(row.kind()).isEqualTo("ts"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tool", "TS", ""})
+  void givenAnotherKind_whenInserted_thenRefused(String kind) {
+    // Arrange
+    CredentialRepository.Row row = row(ref(), "airlock", "records/archive", kind);
+
+    // Act
+    var insert = assertThatThrownBy(() -> insert(row));
+
+    // Assert: the table takes a model's key, a data source's login and a tool server's secret alone
+    insert
+        .isInstanceOf(DataAccessException.class)
+        .hasStackTraceContaining("credentials_kind_check");
   }
 }

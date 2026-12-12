@@ -298,7 +298,7 @@ spec:
 | `spec.toolServers[].url` | Required: the server's address. `https`, or `http` for a service inside the cluster alone, a host that ends in `.svc` or `.cluster.local`. It holds no user, no query and no fragment, and the host is one the admin mapped ([Map the hosts](release.md#map-the-hosts)) |
 | `spec.toolServers[].audience` | Required: the audience the server's tokens name |
 | `spec.toolServers[].clientId` | Optional: the tool server's client, a client id without spaces. Left out, it is AIsolate's own. A `clientId` that is written and blank is refused |
-| `spec.toolServers[].secretRef` | The name of the Secret that holds that client's secret, under the key `clientSecret`. The loader does not require it, and the controller requires it for the tool server a connector names. For now it is written in the document; the backend and the AIsolate UI will set it, and write the Secret, in a later release |
+| `spec.toolServers[].secretRef` | The name of the Secret that holds that client's secret, under the key `clientSecret`. The loader does not require it, and the controller requires it for the tool server a connector names. In a document applied without a backend it is written in the document. With a backend the save sets it: the AIsolate UI or the API takes the secret typed once, writes the Secret under that name, and the document holds the name alone ([An airlock's tool servers in the AIsolate UI and the API](#an-airlocks-tool-servers-in-the-aisolate-ui-and-the-api)) |
 
 The address rule is the same in both runtimes, to the character. First, a `url` that holds `@`, `?` or `#` is refused
 as holding a user, a query or a fragment. Then it must match, whole,
@@ -313,7 +313,31 @@ lending is how another team reaches it. A document never holds the secret: it na
 with a `clientSecret` beside a tool server's fields is refused as an unknown field.
 
 A project's deploy does not write tool servers: `spec.toolServers` in a project's `Airlock` is refused
-(`aisolate.yaml: Airlock <name>: spec.toolServers: a deploy does not write an airlock's tool servers`).
+(`aisolate.yaml: Airlock <name>: spec.toolServers: a deploy does not write an airlock's tool servers`), and every deploy
+keeps the tool servers the airlock holds, with their Secrets.
+
+### An airlock's tool servers in the AIsolate UI and the API
+
+With a backend, the airlock's tool servers are set on the airlock's Tool servers tab in the AIsolate UI, or in the
+`tool_servers` of the airlock's body through the API ([API](api.md#tool-servers-and-connectors)). A row carries the
+`id`, `url`, `audience`, optionally a `client_id` (blank in the form is none, so AIsolate's own client) and a
+`client_secret`. The secret is typed once and is write-only: it becomes a Secret owned by the Airlock resource, named
+`<space>-<airlock>-ts-<id>-<6 random>` under the key `clientSecret`, and the row keeps that name as its `secret_ref`. It
+is never answered, stored in a definition, printed or logged ([Security, Credentials](security.md#credentials)).
+
+- **A new tool server needs its secret.** A saved one keeps its Secret until a typed secret replaces it. A new
+  `client_id` asks for the secret again, since the secret is the one of the client that names it; a new `url` or
+  `audience` keeps it, since the secret goes to the identity provider alone.
+- **A save sends the tool servers back.** The key is not optional on a `PUT`: absent or `null`, it means no tool
+  server, as `data_sources` does. Every save from the AIsolate UI sends the stored rows back.
+- **The form's sentences are the loader's,** without `spec.`: `toolServers[0].audience is required`, and the rest of the
+  list under [A connector's document](#a-connectors-document). What only the backend checks is in the API's words:
+  `tool_servers[0].client_secret: required`, `tool_servers[0].client_secret: required again with a new client_id`,
+  `tool_servers[0].client_secret: no cluster is configured to keep it in a Secret` and `tool_servers[0].secret_ref: not
+  a Secret of this airlock`.
+- **A tool server a connector names cannot be taken out.** A save that drops, or renames, one is refused, once for each
+  connector, with the form's other errors and before anything is written: `toolServers archive is used by the
+  connector v1; take the version out first`.
 
 **Map a tool server's host, do not proxy it.** A tool server is one of the organisation's own servers, inside its
 network, so name its host in `platform.egress.hosts`. A host on `platform.egress.proxy.domains` is reached through the
@@ -370,10 +394,18 @@ that its tool server marks read-only, as the person asking, through an exchange 
 provider ([Connectors](connectors.md)). A connector that is not the lending version answers 404 to every request on its
 lending port, as any version that lends nothing does.
 
-A deploy refuses a connector, as it refuses a gateway: a connector takes no code, so for now it is written as a
-document in an install without a backend; the AIsolate UI and the API will create one in a later release.
-`aisolate deploy` with `spec.connector` in the project's version is refused (`aisolate.yaml: AirlockVersion <name>:
-spec.connector: a connector takes no code; create it in the AIsolate UI or through the API`).
+A deploy refuses a connector, as it refuses a gateway: a connector takes no code. With a backend it is made in the
+AIsolate UI, on the airlock's new-version page, or through the API (`POST` and `PUT` of a version carry
+`connector: {tool_server}`); without one it is written as a document. `aisolate deploy` with `spec.connector` in the
+project's version is refused (`aisolate.yaml: AirlockVersion <name>: spec.connector: a connector takes no code; create
+it in the AIsolate UI or through the API`), and so is a project that names a connector the backend already holds
+(`AirlockVersion <name>: version: <airlock>/<v> is a connector, which takes no code`), before anything is saved.
+
+**The backend's save of a connector** gives the loader's sentences, each without `spec.`, and some of its own. The
+airlock's save refuses a save that drops a tool server a connector names (`toolServers <id> is used by the connector
+<v>; take the version out first`). The connector's own save refuses a save that drops a tool its airlock lends (`tools:
+<t> is lent by this airlock's lending (lending.to[<i>]); take it out of the lending first`). Opening a connector for
+building is refused (`opened: a connector cannot be opened for building`).
 
 The controller adds three cases, each making the version `Invalid` ([What the controller
 checks](release.md#what-the-controller-checks)): the host of its tool server is neither mapped nor proxied
@@ -386,9 +418,9 @@ version held back for that Secret is still its airlock's lending version: each b
 rule toward a pod that does not run, and the borrower's calls fail as a lender that does not answer
 (`lender_unreachable`) until the Secret exists. The controller looks again every 30 seconds, so a Secret that a
 pipeline applies after the version is seen is picked up within 30 seconds without anything else changing. On an
-install with a backend the Secret is not checked today, and a pod whose Secret is absent waits unstarted: the version
-stays `Pending` and its status does not say why, while the pod's own status (`CreateContainerConfigError`) and its
-events name the missing Secret. The backend will write the Secret in a later release.
+install with a backend the save writes the Secret, and the controller does not check it there: a pod whose Secret is
+absent, say one deleted by hand, waits unstarted, the version stays `Pending` and its status does not say why, while the
+pod's own status (`CreateContainerConfigError`) and its events name the missing Secret.
 
 ## An airlock's lending
 
@@ -706,8 +738,8 @@ The loader refuses a set of documents and names the file, the document and the f
 
 The controller adds its own checks for a connector: the host of its tool server is mapped, its tool server names a
 `secretRef`, and, on an install without a backend, that Secret holds a `clientSecret` ([A connector's
-document](#a-connectors-document)). The deploy adds two refusals: a `spec.connector` and a `spec.toolServers` in a
-project's documents.
+document](#a-connectors-document)). The deploy adds three refusals: a `spec.connector` and a `spec.toolServers` in a
+project's documents, and a project that names a connector the backend already holds.
 
 An airlock pod with a problem refuses to start. The command that checks a release before it is applied is in
 [Validate the documents](release.md#validate-the-documents); what the controller checks on top is in

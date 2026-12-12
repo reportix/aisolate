@@ -1021,6 +1021,7 @@ class BuiltVersionClusterIntegrationTest {
             List.of("read_records"),
             List.of(),
             List.of(),
+            null,
             null);
     BuildFormDTO choosingPayslips = form(airlock, "summer").withTools(BOTH_TOOLS);
     List<Future<Object>> outcomes = new ArrayList<>();

@@ -7,6 +7,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingDTO.BorrowingVersion;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.domain.lending.LendingState.Lent;
@@ -32,10 +33,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * The lending record (section 7.3 of the lending design): a reconciliation, not a hook on each
- * change. Once per transaction, just before it commits, what the rows say is lent and which models
- * the borrowing versions answer with is compared with what the record last wrote, and the
- * difference is appended ({@link LendingEvents}). A refused save rolls back with its rows, and a
- * deploy that creates a version and lends it is compared once, as a whole.
+ * change. Once per transaction, just before it commits, what the rows say is lent, which models the
+ * borrowing versions answer with and which connectors they reach is compared with what the record
+ * last wrote, and the difference is appended ({@link LendingEvents}). A refused save rolls back
+ * with its rows, and a deploy that creates a version and lends it is compared once, as a whole.
  *
  * <p>Every service that writes an airlock, a version, a space's or the global models, a build or a
  * publication step marks its transaction ({@link #changed}). Each reconciliation compares the whole
@@ -97,7 +98,9 @@ public class LendingRecord {
    * than the record holds; {@code withdrawn}, for each entry the record says lends and that lends
    * no more; {@code lent}, for each that lends and the record says does not; {@code tools_changed},
    * for each that lends other tools; {@code borrower_version}, for each version borrowing from an
-   * entry whose model is not the one written for it since the entry was last lent.
+   * entry whose models or connectors are not the ones written for it since the entry was last lent.
+   * A version's connectors are the same at every lender it borrows from, so a change of them is
+   * written at each of its lenders.
    *
    * @param actor who the rows name
    * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
@@ -194,12 +197,13 @@ public class LendingRecord {
       }
     }
     for (Map.Entry<Entry, Lent> lent : lendingNow.entrySet()) {
-      Map<String, List<Model>> written =
+      Map<String, Reached> written =
           lentAnew.contains(lent.getKey())
               ? Map.of()
-              : recorded.models().getOrDefault(lent.getKey(), Map.of());
+              : recorded.reached().getOrDefault(lent.getKey(), Map.of());
       for (BorrowingVersion borrowing : now.borrowing().getOrDefault(lent.getKey(), List.of())) {
-        if (!borrowing.models().equals(written.get(borrowing.version()))) {
+        Reached reached = new Reached(borrowing.models(), borrowing.connectors());
+        if (!reached.equals(written.get(borrowing.version()))) {
           Entry entry = lent.getKey();
           rows.add(
               LendingEvent.borrowerVersion(
@@ -209,7 +213,8 @@ public class LendingRecord {
                   lent.getValue().version(),
                   entry.borrowing(),
                   borrowing.version(),
-                  borrowing.models()));
+                  borrowing.models(),
+                  borrowing.connectors()));
         }
       }
     }
@@ -243,12 +248,13 @@ public class LendingRecord {
     Map<Entry, List<BorrowingVersion>> borrowing = new HashMap<>();
     Borrowers borrowers = new Borrowers(airlocks, versions, spaces, globals);
     // Once: it reads every airlock with a block.
-    for (Lent lent : lending.lent()) {
+    List<Lent> all = lending.lent();
+    for (Lent lent : all) {
       entries
           .computeIfAbsent(
               new Lender(lent.lenderSpace(), lent.lender()), lender -> new ArrayList<>())
           .add(lent);
-      borrowing.put(Entry.of(lent), borrowers.of(lent));
+      borrowing.put(Entry.of(lent), borrowers.of(lent, all));
     }
     return new Now(blocks, entries, borrowing);
   }
@@ -267,13 +273,13 @@ public class LendingRecord {
             .put(Entry.of(row), row.tools());
       }
     }
-    Map<Entry, Map<String, List<Model>>> models = new HashMap<>();
-    for (LendingEvent row : events.modelsSinceLent()) {
-      models
+    Map<Entry, Map<String, Reached>> reached = new HashMap<>();
+    for (LendingEvent row : events.reachedSinceLent()) {
+      reached
           .computeIfAbsent(Entry.of(row), e -> new HashMap<>())
-          .put(row.borrowingVersion(), row.models());
+          .put(row.borrowingVersion(), new Reached(row.models(), row.connectors()));
     }
-    return new Recorded(versions, entries, models);
+    return new Recorded(versions, entries, reached);
   }
 
   /** The synchronization a mark binds to its transaction. */
@@ -342,10 +348,17 @@ public class LendingRecord {
    * @param versions the version of each lending airlock's last row
    * @param lending the entries whose last {@code lent}, {@code tools_changed} or {@code withdrawn}
    *     says they lend, with what, by lending airlock in the borrowers' order
-   * @param models by entry and borrowing version, the models written since the entry was last lent
+   * @param reached by entry and borrowing version, the models and connectors written since the
+   *     entry was last lent
    */
   private record Recorded(
       Map<Lender, String> versions,
       Map<Lender, Map<Entry, List<String>>> lending,
-      Map<Entry, Map<String, List<Model>>> models) {}
+      Map<Entry, Map<String, Reached>> reached) {}
+
+  /**
+   * What a {@code borrower_version} says of a borrowing version: its models and its connectors, the
+   * latter in {@code Borrowers}' order, so that the same connectors are always equal.
+   */
+  private record Reached(List<Model> models, List<Connector> connectors) {}
 }

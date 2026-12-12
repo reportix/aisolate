@@ -131,6 +131,101 @@ export const detail: AirlockDetail = {
   },
 };
 
+const HASH = "774e0c425d97dde7b89cb5a1ad0b8f1cc5558fd9c27ce263af5d50762e195112";
+
+/** What a connector's pod writes for a call: the tool server's id as data source, no rule applied. */
+const connectorTool = (over: Record<string, unknown> = {}) => ({
+  name: "search_minutes",
+  args: { query: "headcount" },
+  data_source: "archive",
+  rows: 3,
+  passages: null,
+  rule_version: null,
+  rules: null,
+  obligations_hash: null,
+  sql_hash: null,
+  rows_hash: "f228979d4f314e653af0855fa17b27b1981d72410ea9804b92c06f2278a74ec6",
+  truncated: false,
+  description_hash: HASH,
+  error: null,
+  ...over,
+});
+
+/**
+ * A connector's `tool_call` line, as docs/audit.md ("A connector's lines") shows it: 3 rows, not
+ * cut. A call's line has no reason, conversation, evidence or model.
+ */
+export const connectorCallDetail: AirlockDetail = {
+  ...detail,
+  id: 1050,
+  event: {
+    ts: summary.ts,
+    event: "tool_call",
+    trace_id: summary.trace_id,
+    space: "records",
+    airlock: "archive",
+    version: "v1",
+    revision: "25d47e24e424",
+    user: "eric@example.com",
+    client: "workforce-chat",
+    borrower: { space: "planning", airlock: "workforce-cost", version: "v1" },
+    text: "clear",
+    tool_server: "archive",
+    outcome: "answered",
+    tools: [connectorTool()],
+    duration_ms: 212,
+  } as unknown as AuditLine,
+};
+
+/**
+ * A connector's refusal: the caller's token was a machine client's (`client`), so nothing was sent
+ * to the tool server. A refusal's line has every key of a refusal at the door, each null or empty,
+ * and its one call the name and arguments the borrower sent, its other keys null.
+ */
+export const connectorRefusalDetail: AirlockDetail = {
+  ...detail,
+  id: 1051,
+  event: {
+    ts: summary.ts,
+    event: "refusal",
+    trace_id: summary.trace_id,
+    space: "records",
+    airlock: "archive",
+    version: "v1",
+    revision: "25d47e24e424",
+    user: "eric@example.com",
+    client: "workforce-chat",
+    borrower: { space: "planning", airlock: "workforce-cost", version: "v1" },
+    conversation: null,
+    text: "clear",
+    tool_server: "archive",
+    question: null,
+    answer: null,
+    outcome: "refused",
+    reason: "client",
+    tools: [
+      {
+        name: "search_minutes",
+        args: { query: "headcount" },
+        data_source: null,
+        rows: null,
+        rule_version: null,
+        rules: null,
+        obligations_hash: null,
+        sql_hash: null,
+        rows_hash: null,
+        error: null,
+      },
+    ],
+    evidence: [],
+    verifiers: [],
+    figures: null,
+    grounding: null,
+    model: null,
+    duration_ms: 4,
+  } as unknown as AuditLine,
+};
+
 /**
  * Elena asks again, after sealing: her question, the answer, its grounding and the first call's
  * arguments are in `sealed` alone. The second call could not reach its data source, so it recorded

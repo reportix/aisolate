@@ -35,14 +35,19 @@ public record ChatAnswer(
    * @param source what produced it: the tool, or the handler that added passages
    * @param name what it read: the entity, or again the handler for passages
    * @param rows the rows or passages it holds
-   * @param dataSource the data source a tool read; null for passages
+   * @param dataSource the data source a tool read, the tool server's id for an outside tool
+   *     server's result; null for a handler's passages
+   * @param outside the evidence event's {@code outside}: an outside tool server's result, through a
+   *     connector. The chat rebuilds a kept answer from this document, so without it a reloaded
+   *     outside figure would lose the note that whom, when and unit were not checked (design 6.3)
    */
   public record EvidenceSummary(
       String id,
       String source,
       String name,
       int rows,
-      @JsonProperty("data_source") String dataSource) {}
+      @JsonProperty("data_source") String dataSource,
+      boolean outside) {}
 
   /**
    * A tool call that returned no evidence: {@code login_refused}, {@code unreachable} or {@code
@@ -77,7 +82,8 @@ public record ChatAnswer(
       switch (event) {
         case ChatEvent.Evidence e ->
             evidence.add(
-                new EvidenceSummary(e.id(), e.tool(), e.entity(), e.rowCount(), e.dataSource()));
+                new EvidenceSummary(
+                    e.id(), e.tool(), e.entity(), e.rowCount(), e.dataSource(), e.outside()));
         case ChatEvent.ToolError e ->
             toolErrors.add(new ToolErrorSummary(e.callId(), e.tool(), e.error()));
         case ChatEvent.AnswerChunk chunk -> answer.append(chunk.content());

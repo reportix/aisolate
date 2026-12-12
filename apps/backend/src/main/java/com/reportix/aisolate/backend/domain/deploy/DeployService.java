@@ -13,6 +13,7 @@ import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
+import com.reportix.aisolate.backend.domain.airlock.ToolServerFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingChecks;
@@ -49,10 +50,10 @@ import tools.jackson.databind.json.JsonMapper;
  * tool the version borrows is refused before the version is saved when it is not lent to the
  * airlock, or the models cannot take its name ({@link LendingChecks#borrowing}). The airlock's
  * lending is held to its versions once the version is saved, so one deploy may create a version and
- * lend it. Everything or nothing: one transaction, the airlock's save included. A gateway takes no
- * code: a deploy onto one is refused before anything is saved. The result says where each Bedrock
- * model the version sees processes its requests, and when its conversation memory handlers will
- * remember nothing because its airlock keeps no conversations.
+ * lend it. Everything or nothing: one transaction, the airlock's save included. A gateway and a
+ * connector take no code: a deploy onto one is refused before anything is saved. The result says
+ * where each Bedrock model the version sees processes its requests, and when its conversation
+ * memory handlers will remember nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -154,15 +155,21 @@ public class DeployService {
     }
     Airlock airlock = found.isPresent() ? airlocks.lock(spaceId, project.airlock()) : null;
     if (airlock != null) {
-      // Before the airlock's save, so nothing of the deploy is stored.
+      // Before the airlock's save, so nothing of the deploy is stored. A gateway and a connector
+      // are made in the AIsolate UI or through the API, and neither runs code.
       versions
           .find(airlock.id(), project.version())
-          .filter(stored -> VersionFormDTO.from(stored, json).isGateway())
-          .ifPresent(gateway -> {
-            throw prefixed(
-                "AirlockVersion " + project.name(),
-                new InvalidFormException(
-                    List.of("version: " + gateway.label() + " is a gateway, which takes no code")));
+          .ifPresent(stored -> {
+            VersionFormDTO form = VersionFormDTO.from(stored, json);
+            String kind =
+                form.isConnector() ? "a connector" : form.isGateway() ? "a gateway" : null;
+            if (kind != null) {
+              throw prefixed(
+                  "AirlockVersion " + project.name(),
+                  new InvalidFormException(
+                      List.of(
+                          "version: " + stored.label() + " is " + kind + ", which takes no code")));
+            }
           });
     }
     boolean airlockCreated = false;
@@ -234,16 +241,20 @@ public class DeployService {
    * Whether saving the form would change the stored airlock: no save when nothing differs, so a
    * form the AIsolate UI has open is not refused as saved by someone else. Every field of the form
    * counts, the tool callers included, so the deploy reports the airlock updated when the file
-   * changes who may call its tools. A password is always a change: the Secret it replaces is not
-   * read back to compare. A model the UI gave its keys keeps them while the project's row of its id
-   * keeps the provider and the URL.
+   * changes who may call its tools. A password or a client secret is always a change: the Secret it
+   * replaces is not read back to compare. A model the UI gave its keys keeps them while the
+   * project's row of its id keeps the provider and the URL. The tool servers keep their Secrets as
+   * the models do: a deploy's form holds the stored ones ({@link DocumentForms#toAirlockForm}), so
+   * they never count as a change.
    */
   static boolean changes(Airlock stored, AirlockFormDTO form) {
     AirlockFormDTO wanted =
         form.withDataSources(DataSourceSecrets.keepRefs(stored.dataSources(), form.dataSources()))
-            .withLlms(DataSourceSecrets.keepRefs(stored.llms(), form.llms()));
+            .withLlms(DataSourceSecrets.keepRefs(stored.llms(), form.llms()))
+            .withToolServers(DataSourceSecrets.keepRefs(stored.toolServers(), form.toolServers()));
     return !wanted.equals(stored.form())
-        || wanted.dataSources().stream().anyMatch(DataSourceFormDTO::bringsCredentials);
+        || wanted.dataSources().stream().anyMatch(DataSourceFormDTO::bringsCredentials)
+        || wanted.toolServers().stream().anyMatch(ToolServerFormDTO::bringsCredentials);
   }
 
   private static InvalidFormException prefixed(String document, InvalidFormException refused) {

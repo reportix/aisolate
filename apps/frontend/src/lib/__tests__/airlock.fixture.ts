@@ -33,6 +33,7 @@ export const airlockOf = (over: Partial<Airlock> = {}): Airlock => ({
   lending: null,
   llms: [],
   data_sources: [],
+  tool_servers: [],
   revision: 1,
   versions: 0,
   created_by: "seed",
@@ -64,6 +65,7 @@ export const versionOf = (over: Partial<AirlockVersion> = {}): AirlockVersion =>
   built_by: null,
   state: null,
   invalid_reason: null,
+  cluster_status: null,
   ...over,
 });
 
@@ -81,12 +83,14 @@ export const openedOf = (over: Partial<OpenedVersion> = {}): OpenedVersion => ({
       description: "Finds the contract of an employee.",
       data_source: "hr",
       lender: null,
+      outside: false,
     },
     {
       name: "holidays",
       description: "Counts the days of leave left.",
       data_source: null,
       lender: null,
+      outside: false,
     },
   ],
   models: [

@@ -28,6 +28,7 @@ import {
   type GatewayLine,
   type Opened,
   chainLine,
+  countOf,
   isDoorRefusal,
   isGatewayLine,
   isSurelyDoorRefusal,
@@ -122,6 +123,12 @@ function AirlockEventView({
   // A door request has no question: refused, it says where, in place of the question a chat refusal shows.
   const doorRefusal = isDoorRefusal(e);
   const call = e.tools[0];
+  // A connector's line names its tool server, a string; any other value is read as no tool server.
+  const connector = typeof e.tool_server === "string";
+  // A call lent by a connector may return passages: the column then counts each call with its unit.
+  const returned = e.tools.some(
+    (t) => t.lender?.kind === "connector" || typeof t.passages === "number",
+  );
   return (
     <>
       {toolCall ? (
@@ -138,10 +145,18 @@ function AirlockEventView({
                 )}
               </DefinitionRow>
             )}
+            {connector && (
+              <DefinitionRow label="Tool server">
+                <Mono value={e.tool_server ?? ""} />
+              </DefinitionRow>
+            )}
             <DefinitionRow label="Data source">
               <Mono value={call?.data_source ?? ""} />
             </DefinitionRow>
-            <DefinitionRow label="Rows">{call?.rows ?? "—"}</DefinitionRow>
+            {/* A connector's call counts rows or passages with their unit, and says when it was cut */}
+            <DefinitionRow label={connector ? "Returned" : "Rows"}>
+              {(call && countOf(call)) ?? call?.rows ?? "—"}
+            </DefinitionRow>
             <DefinitionRow label="Rule version">
               <Mono value={call?.rule_version ?? ""} />
             </DefinitionRow>
@@ -152,8 +167,16 @@ function AirlockEventView({
             <DefinitionRow label="Rows hash">
               <Mono value={call?.rows_hash ?? ""} />
             </DefinitionRow>
+            {typeof call?.description_hash === "string" && (
+              <DefinitionRow label="Tool description hash">
+                <Mono value={call.description_hash} />
+              </DefinitionRow>
+            )}
             <DefinitionRow label="Error">
-              <Mono value={call?.error ?? ""} />
+              <Mono
+                value={call?.error ?? ""}
+                from={call?.error ? toolErrorLabel(call.error) : undefined}
+              />
             </DefinitionRow>
             {/* A call's text is its arguments: shown as an opened exchange shows its question */}
             {!sealed && (
@@ -227,7 +250,7 @@ function AirlockEventView({
               <tr>
                 <Th>Tool</Th>
                 <Th>Data source</Th>
-                <Th>Rows</Th>
+                <Th>{returned ? "Returned" : "Rows"}</Th>
               </tr>
             </thead>
             <tbody>
@@ -238,7 +261,7 @@ function AirlockEventView({
                     {callOf(t, sealed)}
                     {t.lender && (
                       <span className="block text-xs text-ink-tertiary">
-                        {`lent by ${airlockOf(t.lender)}`}
+                        {`lent by ${airlockOf(t.lender)}${t.lender.kind === "connector" ? ", an outside tool server" : ""}`}
                       </span>
                     )}
                     {t.lender && t.error && (
@@ -246,7 +269,7 @@ function AirlockEventView({
                     )}
                   </Td>
                   <Td>{t.data_source ?? "—"}</Td>
-                  <Td>{t.rows ?? "—"}</Td>
+                  <Td>{returned ? (countOf(t) ?? rowsCounted(t)) : (t.rows ?? "—")}</Td>
                 </Tr>
               ))}
             </tbody>
@@ -273,6 +296,12 @@ function AirlockEventView({
           <DefinitionRow label="User">
             <Mono value={e.user ?? ""} />
           </DefinitionRow>
+          {/* A connector's call shows its tool server among the call's own rows */}
+          {!toolCall && connector && (
+            <DefinitionRow label="Tool server">
+              <Mono value={e.tool_server ?? ""} />
+            </DefinitionRow>
+          )}
           {!toolCall && (
             <>
               <DefinitionRow label="Model">
@@ -651,6 +680,10 @@ export async function readEvent(t: string, id: string, opening: string | null): 
     return { detail: await api.audit.event(t, id), refused };
   }
 }
+
+/** A call's rows with their unit, as a column that counts passages too reads them; a dash for none. */
+const rowsCounted = (t: AuditTool): string =>
+  typeof t.rows === "number" ? `${t.rows} ${t.rows === 1 ? "row" : "rows"}` : "—";
 
 /**
  * A call by its name and arguments. A sealed line keeps no arguments readable, so its calls go by

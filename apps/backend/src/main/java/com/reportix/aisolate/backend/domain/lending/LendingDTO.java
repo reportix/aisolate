@@ -8,9 +8,9 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * What the lending team reads of its airlock's lending (section 7.1 of the lending design): the
- * block, who borrows which tools with the versions that borrow them and their models, the calls by
- * day as numbers alone, and what moving the lending version would take from whom. Nothing in it is
- * text a person wrote or a person's e-mail.
+ * block, who borrows which tools with the versions that borrow them, their models and the
+ * connectors they reach, the calls by day as numbers alone, and what moving the lending version
+ * would take from whom. Nothing in it is text a person wrote or a person's e-mail.
  *
  * @param lending the block as saved; null when the airlock has none
  * @param borrowers one per entry of the block, in its order; none without a block
@@ -51,14 +51,18 @@ public record LendingDTO(
   }
 
   /**
-   * A version of a borrowing airlock and the model that answers it, as the record's {@code
-   * borrower_version} names them.
+   * A version of a borrowing airlock, the model that answers it and the connectors it reaches, as
+   * the record's {@code borrower_version} names them.
    *
    * @param models the model that answers it, resolved over its levels; empty when none resolves
+   * @param connectors the lending airlocks that lend it a tool it lists from a connector now, by
+   *     space then airlock, the entry's own lender included when it is one; empty when none
    */
-  public record BorrowingVersion(String version, List<LendingEvent.Model> models) {
+  public record BorrowingVersion(
+      String version, List<LendingEvent.Model> models, List<LendingEvent.Connector> connectors) {
     public BorrowingVersion {
       models = List.copyOf(models);
+      connectors = List.copyOf(connectors);
     }
   }
 

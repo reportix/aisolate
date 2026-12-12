@@ -175,7 +175,8 @@ class KeyServiceConfigTest {
     String printed = properties.toString();
 
     // Assert
-    assertThat(printed).contains("secret").doesNotContain(BackendTestConfig.AUDIT_KEY);
+    assertThat(printed.contains(BackendTestConfig.AUDIT_KEY)).as("the audit key printed").isFalse();
+    assertThat(printed).contains("secret");
   }
 
   @Test
@@ -188,7 +189,8 @@ class KeyServiceConfigTest {
     String printed = properties.toString();
 
     // Assert
-    assertThat(printed).doesNotContain(BackendTestConfig.AUDIT_KEY, ANOTHER_KEY);
+    assertThat(printed.contains(BackendTestConfig.AUDIT_KEY)).as("the audit key printed").isFalse();
+    assertThat(printed.contains(ANOTHER_KEY)).as("the other key printed").isFalse();
   }
 
   @Test
@@ -350,7 +352,8 @@ class KeyServiceConfigTest {
     String printed = properties.toString();
 
     // Assert
-    assertThat(printed).contains("aws-kms").doesNotContain(BackendTestConfig.AUDIT_KEY);
+    assertThat(printed.contains(BackendTestConfig.AUDIT_KEY)).as("the audit key printed").isFalse();
+    assertThat(printed).contains("aws-kms");
   }
 
   @Test
@@ -363,7 +366,8 @@ class KeyServiceConfigTest {
     String printed = settings.toString();
 
     // Assert
-    assertThat(printed).doesNotContain(CREDENTIAL, ENDPOINT);
+    assertThat(printed.contains(CREDENTIAL)).as("the credential printed").isFalse();
+    assertThat(printed.contains(ENDPOINT)).as("the endpoint printed").isFalse();
   }
 
   /** The aws-kms provider with these settings, and no master key, which it does not use. */

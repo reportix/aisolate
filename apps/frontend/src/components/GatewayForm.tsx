@@ -13,8 +13,11 @@ import { FormColumn, type Labels, useProblems } from "./FormProblems";
 
 export type { GatewayDraft };
 
-/** What a new version is: a chat version, which runs a project's code, or a gateway. */
-export type Kind = "chat" | "gateway";
+/**
+ * What a new version is: a chat version, which runs a project's code, a gateway, or a connector,
+ * which offers a tool server's tools.
+ */
+export type Kind = "chat" | "gateway" | "connector";
 
 const KINDS: [Kind, string, string][] = [
   [
@@ -26,6 +29,11 @@ const KINDS: [Kind, string, string][] = [
     "gateway",
     "Gateway",
     "Takes OpenAI chat completion requests for the models you pick and records each request and its answer in the audit. It runs no code.",
+  ],
+  [
+    "connector",
+    "Connector",
+    "Offers the tools of one of this airlock's tool servers, for other airlocks to borrow. It runs no model and no code, and is never asked.",
   ],
 ];
 
@@ -281,7 +289,8 @@ export function GatewayView({
   airlock: Airlock;
   version: AirlockVersion;
 }) {
-  const url = endpointUrl(version.endpoint, env.aisolateUrl);
+  // A gateway always has its base URL: only a connector, never asked, has no endpoint.
+  const url = endpointUrl(version.endpoint!, env.aisolateUrl);
   const names = { airlock: airlock.name, space: space.name };
   const models = version.gateway_models ?? [];
   return (

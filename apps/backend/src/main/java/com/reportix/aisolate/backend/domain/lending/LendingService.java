@@ -35,14 +35,15 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What the lending team reads (section 7.1 of the lending design): an airlock's lending, who
- * borrows what through which versions and models, the calls lent by day, what moving the lending
- * version would take, and the record of it ({@link LendingEvents}). The route's check admits the
- * admin, the auditor and a developer of the space ({@link Access#LENDING_READER}); what each is
- * told is decided here.
+ * borrows what through which versions, models and connectors, the calls lent by day, what moving
+ * the lending version would take, and the record of it ({@link LendingEvents}). The route's check
+ * admits the admin, the auditor and a developer of the space ({@link Access#LENDING_READER}); what
+ * each is told is decided here.
  *
  * <p>Of a borrowing airlock the lending team learns what its own block names: whether that airlock
- * is in that space, and its versions that borrow with their models. Nothing is read by an id a
- * borrowing version names.
+ * is in that space, and its versions that borrow with their models and the connectors they reach,
+ * which are worked out from the lending side's rows. Nothing is read by an id a borrowing version
+ * names.
  */
 @Service
 @RequiredArgsConstructor
@@ -80,16 +81,17 @@ public class LendingService {
     Borrowers borrowers = new Borrowers(airlocks, versions, spaces, globals);
     // What lends, worked out once for the borrowers and the moves alike: an entry lent now whose
     // airlock is in the space it names. lent() reads every airlock of the install with a block,
-    // so it is called once and filtered here.
+    // so it is called once and filtered here; the borrowers' connectors are among all of it.
+    List<Lent> all = lending.lent();
     List<Lent> lends =
-        lending.lent().stream()
+        all.stream()
             .filter(entry -> entry.lenderSpace().equals(spaceId))
             .filter(entry -> entry.lender().equals(airlockId))
             .filter(entry -> borrowers.exists(entry.borrowerSpace(), entry.borrower()))
             .toList();
     return new LendingDTO(
         block,
-        borrowers(block, lends, borrowers),
+        borrowers(block, lends, all, borrowers),
         calls(spaceId, airlockId),
         moves(airlockId, block, lends));
   }
@@ -142,9 +144,11 @@ public class LendingService {
    * lending team learns that its borrower is gone, from a block it owns.
    *
    * @param lends the entries that lend, as {@link #lending} works them out
+   * @param all every entry that lends now, of any airlock: where a borrowing version's connectors
+   *     are found, as the record finds them
    */
   private static List<Borrowing> borrowers(
-      LendingFormDTO block, List<Lent> lends, Borrowers borrowers) {
+      LendingFormDTO block, List<Lent> lends, List<Lent> all, Borrowers borrowers) {
     if (block == null) {
       return List.of();
     }
@@ -162,7 +166,7 @@ public class LendingService {
               entry.airlock(),
               entry.tools(),
               lent.isPresent(),
-              lent.map(borrowers::of).orElse(List.of())));
+              lent.map(each -> borrowers.of(each, all)).orElse(List.of())));
     }
     return answer;
   }
@@ -179,10 +183,12 @@ public class LendingService {
   }
 
   /**
-   * One per version the block could be moved to: every chat version of the airlock that is no draft
-   * but the one it names, stopped and Invalid ones included, which run nothing and so lack every
-   * lent tool. A lent tool is one an entry of {@code lends} lends; each is told with those entries,
-   * in the block's order.
+   * One per version the block could be moved to: every chat version of the airlock that is no
+   * draft, and every connector, but the one it names; stopped and Invalid ones included, which run
+   * nothing and so lack every lent tool. A lent tool is one an entry of {@code lends} lends; each
+   * is told with those entries, in the block's order. A connector has no code, so no input schema
+   * is compared for it, as a candidate or as the version the block names: its tools' schemas are
+   * its tool server's, which the backend never asks.
    *
    * @param lends the entries that lend, as {@link #lending} works them out
    */

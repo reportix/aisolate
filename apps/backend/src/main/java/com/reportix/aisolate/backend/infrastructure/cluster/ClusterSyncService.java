@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.infrastructure.cluster;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.deploy.DeployResultDTO.Cluster;
@@ -18,7 +19,9 @@ import com.reportix.aisolate.config.SpaceDocument;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -27,6 +30,7 @@ import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,7 +63,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class ClusterSyncService {
+public class ClusterSyncService implements AutoCloseable {
 
   static final ResourceDefinitionContext GLOBALS = buildContext("Global", "globals");
   static final ResourceDefinitionContext SPACES = buildContext("Space", "spaces");
@@ -69,6 +73,13 @@ public class ClusterSyncService {
 
   /** Under ingress-nginx's default 60 s read timeout, so the answer still reaches the caller. */
   public static final Duration PODS_PATIENCE = Duration.ofSeconds(45);
+
+  /**
+   * How long {@link #statusOf} waits for the API server to connect, and as long again for its
+   * answer: a read gives up within about twice this, 4 s. A page waits for that read, and its
+   * answer goes on without the state.
+   */
+  static final Duration GLANCE_PATIENCE = Duration.ofSeconds(2);
 
   /**
    * What a sync answers when the API server gave a draft back without {@code spec.draft}: it prunes
@@ -178,6 +189,12 @@ public class ClusterSyncService {
 
   /** Every apply of the Global reads it under this lock, so the last one holds the latest. */
   private final Object globalLock = new Object();
+
+  /**
+   * The client {@link #statusOf} reads with, the shared one's configuration but for its patience
+   * ({@link #glance()}); null until the first read, closed with this service.
+   */
+  private KubernetesClient glance;
 
   /** Syncs share it, a reset holds it alone: no sync applies rows it read before the reset. */
   private final ReadWriteLock resetLock = new ReentrantReadWriteLock();
@@ -607,6 +624,99 @@ public class ClusterSyncService {
   }
 
   /**
+   * The state the controller last reported on the AirlockVersion of that name for the spec it
+   * holds: its {@code status.phase} and {@code status.problems}, read with one {@code GET}, which
+   * the backend's Role allows, not tried again, and given up after {@link #GLANCE_PATIENCE} to
+   * connect or as long again for the answer, about 4 s at most. Empty without a cluster, when the
+   * cluster holds no such resource, when the controller has written no status on it yet or none for
+   * its spec since the last save ({@link #ofTheCurrentSpec}), and when the read fails: the state is
+   * an addition to an answer, which goes on without it. A failure is logged naming the resource and
+   * the answer's code, or without an answer the class of what failed, never its body.
+   *
+   * @param name the AirlockVersion's {@code metadata.name}, {@code <airlock>-<version>}
+   */
+  public Optional<AirlockVersion.ClusterStatus> statusOf(String name) {
+    if (!properties.enabled()) {
+      return Optional.empty();
+    }
+    GenericKubernetesResource resource;
+    try {
+      resource =
+          glance()
+              .genericKubernetesResources(AIRLOCK_VERSIONS)
+              .inNamespace(properties.namespace())
+              .withName(name)
+              .get();
+    } catch (RuntimeException failed) {
+      // The exception's message may quote what the API server answered: its code alone is logged,
+      // else the class of what failed, which the client wraps in its own exception (a timeout).
+      log.warn(
+          "the state of AirlockVersion {} could not be read: {}",
+          name,
+          failed instanceof KubernetesClientException answered && answered.getCode() > 0
+              ? "HTTP " + answered.getCode()
+              : Objects.requireNonNullElse(failed.getCause(), failed).getClass().getSimpleName());
+      return Optional.empty();
+    }
+    if (resource == null
+        || !(resource.getAdditionalProperties().get("status") instanceof Map<?, ?> status)
+        || !(status.get("phase") instanceof String phase)
+        || !ofTheCurrentSpec(resource.getMetadata().getGeneration(), status)) {
+      return Optional.empty();
+    }
+    List<String> problems =
+        status.get("problems") instanceof List<?> listed
+            ? listed.stream().filter(String.class::isInstance).map(String.class::cast).toList()
+            : List.of();
+    return Optional.of(new AirlockVersion.ClusterStatus(phase, problems));
+  }
+
+  /**
+   * Whether the status is the controller's report on the spec the resource holds: its {@code
+   * observedGeneration} is the resource's {@code metadata.generation}, which every change of the
+   * spec raises. A status without it, beside a generation, says nothing of which spec it reports
+   * on. A resource without a generation is taken as it is.
+   */
+  private static boolean ofTheCurrentSpec(Long generation, Map<?, ?> status) {
+    if (generation == null) {
+      return true;
+    }
+    return status.get("observedGeneration") instanceof Number observed
+        && observed.longValue() >= generation;
+  }
+
+  /**
+   * The shared client's configuration with no try again and {@link #GLANCE_PATIENCE}: the shared
+   * client tries a 5xx again ten times, about 19 seconds, and waits 10 seconds for an answer, which
+   * suit a sync and not a page. Built on the first read, from the shared client, which a cluster
+   * configures.
+   */
+  private synchronized KubernetesClient glance() {
+    if (glance == null) {
+      int patience = (int) GLANCE_PATIENCE.toMillis();
+      glance =
+          new KubernetesClientBuilder()
+              .withConfig(
+                  new ConfigBuilder(client.getObject().getConfiguration())
+                      .withRequestRetryBackoffLimit(0)
+                      .withConnectionTimeout(patience)
+                      .withRequestTimeout(patience)
+                      .build())
+              .build();
+    }
+    return glance;
+  }
+
+  /** The client of {@link #statusOf}, when one was built; the shared one is the context's. */
+  @Override
+  public synchronized void close() {
+    if (glance != null) {
+      glance.close();
+      glance = null;
+    }
+  }
+
+  /**
    * No row defines a resource a rolled-back save created. The uid guard keeps one someone deleted
    * and created again under its name since. It cannot keep one a same-id save adopted between the
    * rollback and this delete: that save's sync or the scheduled resync brings the resource back,
@@ -636,10 +746,11 @@ public class ClusterSyncService {
   }
 
   /**
-   * The cluster's half of the reset, after the database's: the Secrets the Spaces and Airlocks
-   * name, then every such resource and every AirlockVersion in the namespace; the controller's
-   * objects follow their owners. Waits for the airlock and tool-server pods, so a deploy right
-   * after does not meet the old Deployments on their way out.
+   * The cluster's half of the reset, after the database's: the Secrets the Spaces and Airlocks name
+   * (their data sources', LLMs' and tool servers'), then every such resource and every
+   * AirlockVersion in the namespace; the controller's objects follow their owners. Waits for the
+   * airlock and tool-server pods, so a deploy right after does not meet the old Deployments on
+   * their way out.
    */
   public SpacesDeletedDTO.Cluster clear(Duration patience) {
     String namespace = properties.namespace();
@@ -651,7 +762,7 @@ public class ClusterSyncService {
       for (ResourceDefinitionContext kind : kinds) {
         for (GenericKubernetesResource resource :
             k8s.genericKubernetesResources(kind).inNamespace(namespace).list().getItems()) {
-          for (String list : List.of("dataSources", "llms")) {
+          for (String list : List.of("dataSources", "llms", "toolServers")) {
             if (resource.get("spec", list) instanceof List<?> rows) {
               rows.stream()
                   .filter(Map.class::isInstance)

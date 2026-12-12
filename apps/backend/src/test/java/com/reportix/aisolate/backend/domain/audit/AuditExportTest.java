@@ -10,6 +10,7 @@ import com.reportix.aisolate.backend.infrastructure.crypto.AuditTextOpener;
 import com.reportix.aisolate.backend.support.SealedLines;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Instant;
@@ -37,12 +38,13 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The PDF names who asked, a person by e-mail and a machine client by its client id, the airlock a
- * lent call came from, the airlock that lent a borrowed call and the borrowed tools an exchange
- * could not offer, names the event of a line that is no exchange, and prints the text of a line
- * stored before sealing from its body. A sealed line's text is printed and reported only when the
- * export's opening opened it. The XBRL report holds exchanges and refusals alone. The PDF and the
- * XBRL report are an airlock's: a gateway's lines are in the JSON export alone, with an opening or
- * without.
+ * lent call came from, the tool server a connector's call went to, the airlock that lent a borrowed
+ * call and whether it is a connector, and the borrowed tools an exchange could not offer, counts
+ * the passages a call answered, names the event of a line that is no exchange, and prints the text
+ * of a line stored before sealing from its body. A sealed line's text is printed and reported only
+ * when the export's opening opened it. The XBRL report holds exchanges and refusals alone. The PDF
+ * and the XBRL report are an airlock's: a gateway's lines are in the JSON export alone, with an
+ * opening or without.
  */
 class AuditExportTest {
 
@@ -51,6 +53,9 @@ class AuditExportTest {
   /** The person the vectors' gateway lines are about, a subject an identity was asserted for. */
   private static final String GATEWAY_USER =
       JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
+
+  /** A whole number no long holds, as a pod's line could give a count. */
+  private static final BigInteger BEYOND_A_LONG = new BigInteger("98765432109876543210");
 
   private final AuditExport export =
       new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32", ""));
@@ -540,6 +545,152 @@ class AuditExportTest {
     if (unavailable == null) assertThat(text).doesNotContain("Unavailable");
   }
 
+  // A connector's lines are a lending entry's, with the tool server they went to; a connector's
+  // call may answer passages, and the asking airlock's line says which lender is a connector
+  static Stream<Arguments> aConnectorsLines() {
+    String block = "Borrower planning/workforce-cost/v1 Tool server archive Outcome ";
+    return Stream.of(
+        arguments(
+            named(
+                "a connector's call that answered passages",
+                connectorCall(
+                    call -> call.put("name", "read_minute").putNull("rows").put("passages", 2))),
+            List.of(block + "answered", "Tools read_minute (2 passages)")),
+        arguments(
+            named(
+                "a connector's call that answered one passage",
+                connectorCall(call -> call.putNull("rows").put("passages", 1))),
+            List.of(block + "answered", "Tools search_minutes (1 passage)")),
+        arguments(
+            named("a connector's call that answered rows", connectorCall(call -> {})),
+            List.of(block + "answered", "Tools search_minutes (3 rows)")),
+        arguments(
+            named(
+                "a connector's call that failed",
+                SealedLines.sealedExample("tool-call-connector-error.json", Map.of())),
+            List.of(block + "error", "Tools read_minute (server_error)")),
+        arguments(
+            named(
+                "a connector's refusal",
+                SealedLines.sealedExample("refusal-connector.json", Map.of())),
+            List.of(block + "refused, client", "Tools search_minutes (refused)")),
+        arguments(
+            named(
+                "an exchange's call lent by a connector",
+                SealedLines.sealedExample("exchange-connector.json", Map.of())),
+            List.of(
+                "User eric@example.com Outcome answered",
+                "Tools archive/search_minutes (3 rows, lent by records/archive/v1, a connector)")),
+        arguments(
+            named(
+                "an exchange's call lent by a connector, answered with passages",
+                SealedLines.sealedExample("exchange-connector-passages.json", Map.of())),
+            List.of(
+                "Tools archive/search_minutes (2 passages, lent by records/archive/v1, a"
+                    + " connector)")),
+        arguments(
+            named(
+                "an exchange's call lent by a connector that failed",
+                connectorExchange(call -> call.putNull("rows").put("error", "lender_unreachable"))),
+            List.of(
+                "Tools archive/search_minutes (lender_unreachable, lent by records/archive/v1, a"
+                    + " connector)")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("aConnectorsLines")
+  void givenAConnectorsLines_whenExported_thenTheToolServerThePassagesAndTheLendersKind(
+      String body, List<String> printed) throws IOException {
+    // Arrange
+    AuditRepository.Row row =
+        new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
+
+    // Act
+    String text = text(export.pdf(List.of(row), Map.of(), heading("records", null)));
+
+    // Assert: the tool server right after the borrower, on the connector's lines alone
+    assertThat(text).contains(printed);
+    assertThat(text.split("Tool server", -1).length - 1)
+        .as("the Tool server fields printed")
+        .isEqualTo(printed.getFirst().startsWith("Borrower") ? 1 : 0);
+  }
+
+  // The ingest stores a readable field as the pod wrote it, unchecked: a tool server that is not
+  // text prints nothing, a count that is not a whole number reads as none, and a kind of a lender
+  // that is not a connector, or of a lender that prints nothing, says nothing of a connector
+  static Stream<Arguments> aConnectorsLinesAsAPodMightWriteThem() {
+    return Stream.of(
+        arguments(
+            named(
+                "tool_server null", connectorCall(line -> {}, line -> line.putNull("tool_server"))),
+            "Tools search_minutes (3 rows)",
+            "Tool server"),
+        arguments(
+            named(
+                "tool_server a number",
+                connectorCall(line -> {}, line -> line.put("tool_server", 7))),
+            "Tools search_minutes (3 rows)",
+            "Tool server"),
+        arguments(
+            named(
+                "tool_server empty",
+                connectorCall(line -> {}, line -> line.put("tool_server", ""))),
+            "Tools search_minutes (3 rows)",
+            "Tool server"),
+        // A count beyond a long, which no pod writes and the ingest stores unchecked: its digits
+        arguments(
+            named(
+                "passages beyond a long",
+                connectorCall(call -> call.putNull("rows").put("passages", BEYOND_A_LONG))),
+            "Tools search_minutes (" + BEYOND_A_LONG + " passages)",
+            "failed"),
+        arguments(
+            named(
+                "rows beyond a long",
+                connectorCall(call -> call.put("rows", BEYOND_A_LONG.negate()))),
+            "Tools search_minutes (" + BEYOND_A_LONG.negate() + " rows)",
+            "failed"),
+        arguments(
+            named(
+                "passages a decimal, beside no rows",
+                connectorCall(call -> call.putNull("rows").put("passages", 2.5))),
+            "Tools search_minutes (failed)",
+            "passage"),
+        arguments(
+            named(
+                "passages a string, beside rows", connectorCall(call -> call.put("passages", "2"))),
+            "Tools search_minutes (3 rows)",
+            "passage"),
+        arguments(
+            named(
+                "a lender of kind airlock",
+                connectorExchange(
+                    call -> ((ObjectNode) call.path("lender")).put("kind", "airlock"))),
+            "Tools archive/search_minutes (3 rows, lent by records/archive/v1)",
+            "a connector"),
+        arguments(
+            named(
+                "a lender of kind connector without its version",
+                connectorExchange(call -> ((ObjectNode) call.path("lender")).remove("version"))),
+            "Tools archive/search_minutes (3 rows)",
+            "a connector"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("aConnectorsLinesAsAPodMightWriteThem")
+  void givenAConnectorsLineAsAPodMightWriteIt_whenExported_thenNothingOfAFieldThatDoesNotRead(
+      String body, String tools, String absent) throws IOException {
+    // Arrange
+    AuditRepository.Row row =
+        new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
+
+    // Act
+    String text = text(export.pdf(List.of(row), Map.of(), heading("records", null)));
+
+    // Assert: the call as if the field were not there
+    assertThat(text).contains(tools + " Tokens").doesNotContain(absent);
+  }
+
   @Test
   void givenAnExchangeAndAToolCallLine_whenXbrlExported_thenTheReportHoldsTheExchangeAlone()
       throws Exception {
@@ -571,6 +722,32 @@ class AuditExportTest {
   private static String lentCall(Consumer<ObjectNode> change) {
     ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.sealed("tool-call-lent"));
     change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  /** The connector's call's line, sealed as a pod seals it, after {@code change} of its call. */
+  private static String connectorCall(Consumer<ObjectNode> change) {
+    return connectorCall(change, line -> {});
+  }
+
+  /** {@link #connectorCall(Consumer)}, the line itself then changed by {@code changeLine}. */
+  private static String connectorCall(
+      Consumer<ObjectNode> change, Consumer<ObjectNode> changeLine) {
+    ObjectNode line =
+        (ObjectNode) JSON.readTree(SealedLines.sealedExample("tool-call-connector.json", Map.of()));
+    change.accept((ObjectNode) line.path("tools").path(0));
+    changeLine.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  /**
+   * The exchange whose call a connector lent, sealed as a pod seals it, after {@code change} of
+   * that call.
+   */
+  private static String connectorExchange(Consumer<ObjectNode> change) {
+    ObjectNode line =
+        (ObjectNode) JSON.readTree(SealedLines.sealedExample("exchange-connector.json", Map.of()));
+    change.accept((ObjectNode) line.path("tools").path(0));
     return JSON.writeValueAsString(line);
   }
 

@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.reportix.aisolate.config.ConnectorRules;
 import com.reportix.aisolate.config.LendingRules;
 import com.reportix.aisolate.config.Names;
 import java.util.ArrayList;
@@ -20,10 +21,11 @@ import tools.jackson.databind.json.JsonMapper;
  * machine clients admitted without an e-mail (the token's azp, exact); the OAuth clients that may
  * call its versions' tools through their door (the token's azp, exact, none unless named); its own
  * LLMs and data sources, beside the space's and the global ones, an id of theirs replacing it;
- * whether it keeps conversations, which it does not unless the form says so; and the tools of one
- * of its versions it lends to other airlocks ({@link LendingFormDTO}), null when it lends nothing.
- * What runs is its versions' ({@link VersionFormDTO}). Stored flat as the airlock's definition
- * JSON, the id, name and description in their own columns.
+ * whether it keeps conversations, which it does not unless the form says so; the tools of one of
+ * its versions it lends to other airlocks ({@link LendingFormDTO}), null when it lends nothing; and
+ * the outside tool servers its connectors take their tools from ({@link ToolServerFormDTO}), none
+ * unless named. What runs is its versions' ({@link VersionFormDTO}). Stored flat as the airlock's
+ * definition JSON, the id, name and description in their own columns.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -39,7 +41,8 @@ public record AirlockFormDTO(
     List<LlmFormDTO> llms,
     List<DataSourceFormDTO> dataSources,
     ConversationsFormDTO conversations,
-    LendingFormDTO lending) {
+    LendingFormDTO lending,
+    List<ToolServerFormDTO> toolServers) {
 
   /** The longest id {@link Names#SLUG} allows. */
   public static final int MAX_ID = 41;
@@ -62,6 +65,9 @@ public record AirlockFormDTO(
     conversations = conversations == null ? ConversationsFormDTO.OFF : conversations;
     // Left null when absent: an airlock lends nothing unless its form names what, and a definition
     // stored before the block has no such key.
+
+    // None when absent, as a definition stored before them reads; a list on the wire either way.
+    toolServers = toolServers == null ? List.of() : List.copyOf(toolServers);
   }
 
   /**
@@ -135,6 +141,12 @@ public record AirlockFormDTO(
     if (lending != null) {
       errors.addAll(LendingRules.problems(id, lending.toDocument()));
     }
+    // The loader's sentences too, without its "spec.", so a list the pods would refuse is refused
+    // on the field the AIsolate UI shows.
+    errors.addAll(
+        ConnectorRules.toolServerProblems(
+            toolServers.stream().map(ToolServerFormDTO::toToolServer).toList()));
+    errors.addAll(ToolServerFormDTO.credentialProblems(toolServers));
     return errors;
   }
 

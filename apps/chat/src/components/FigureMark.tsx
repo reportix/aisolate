@@ -13,14 +13,22 @@ const TONE: Record<Tone, string> = {
   error: "bg-error-wash text-error ring-1 ring-inset ring-error-border",
 };
 
-type MarkProps = { numbers: number[]; tone: Tone; card: string };
+/**
+ * `outside`: every source is an outside tool server's, or some are, which the marker's name says to
+ * a screen reader.
+ */
+type MarkProps = { numbers: number[]; tone: Tone; card: string; outside?: "every" | "some" };
 
-const nameOf = ({ numbers, tone }: Omit<MarkProps, "card">) => {
+const nameOf = ({ numbers, tone, outside }: Omit<MarkProps, "card">) => {
   const sources =
     numbers.length === 0
       ? ""
       : `${numbers.length === 1 ? "Source" : "Sources"} ${numbers.join(" and ")}`;
-  if (tone === "source") return sources;
+  // A governed source is AIsolate's own: when the sources mix, the name claims for the server only
+  // those that are its, as the card's note does ("Some of its values are …").
+  const from = outside === "some" ? (numbers.length > 2 ? "some from" : "one from") : "from";
+  if (tone === "source")
+    return sources && outside ? `${sources}, ${from} an outside tool server` : sources;
   const problem = tone === "warn" ? "not in the data" : "does not match";
   return sources ? `${sources}, ${problem}` : capital(problem);
 };
@@ -30,7 +38,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * A numbered source marker and its card. Hovering, focusing or tapping it opens the card; Escape,
  * blur, a tap elsewhere or leaving closes it, and the pointer can cross onto it.
  */
-export function SourceMark({ numbers, tone, card: text }: MarkProps) {
+export function SourceMark({ numbers, tone, card: text, outside }: MarkProps) {
   const cardId = useId();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -88,7 +96,7 @@ export function SourceMark({ numbers, tone, card: text }: MarkProps) {
       <button
         ref={button}
         type="button"
-        aria-label={nameOf({ numbers, tone })}
+        aria-label={nameOf({ numbers, tone, outside })}
         aria-expanded={open}
         aria-describedby={cardId}
         onFocus={() => setOpen(true)}
@@ -121,14 +129,20 @@ export function SourceMark({ numbers, tone, card: text }: MarkProps) {
 
 const TONE_TEXT: Record<Tone, string> = { source: "", warn: "text-warn", error: "text-error" };
 
-/** The marker of a figure, a quote or a table: its sources' numbers, amber or red for a problem. */
+/**
+ * The marker of a figure, a quote or a table: its sources' numbers, amber or red for a problem, and
+ * whether every one of them, or some, are an outside tool server's.
+ */
 export function markOf(status: string, evidence: string[], ctx: Context): Omit<MarkProps, "card"> {
   const numbers = evidence
     .map(ctx.number)
     .filter((n): n is number => n !== undefined)
     .sort((a, b) => a - b);
   const tone = status === "unsourced" ? "warn" : status === "mismatch" ? "error" : "source";
-  return { numbers, tone };
+  const outsideCount = evidence.filter((id) => ctx.outside(id) !== null).length;
+  const outside =
+    outsideCount === 0 ? undefined : outsideCount === evidence.length ? "every" : "some";
+  return { numbers, tone, outside };
 }
 
 /** One figure of an answer: bold, and after it the marker of where it came from. */

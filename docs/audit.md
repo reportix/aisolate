@@ -394,9 +394,20 @@ borrowed tools the exchange could not offer (`unavailable`) are listed under the
 <error>`. The page tells each error by a short label, as the version's **Tools** page counts them, not in the words the
 chat said to the asker at the time: `not_lent`, "not lent"; `lender_unreachable`, "lending airlock unreachable";
 `limit`, "call limit reached"; `failed`, "failed". A word the page does not know reads as `failed`. The PDF export names
-the `Borrower` of a lent call's line. The lending team's own view of who borrows its tools, which models they answer
-with and what changed is the airlock's **Lending** section, not the audit trail
+the `Borrower` of a lent call's line, and the `Tool server` of a connector's. The lending team's own view of who borrows
+its tools, which models they answer with and what changed is the airlock's **Lending** section, not the audit trail
 ([Lending](lending.md#what-each-side-sees)).
+
+**A connector's line on the page.** A connector's `tool_call` shows a **Tool server** row, its id, after **Lent to**;
+its refusal shows the tool server as a Details row. Under **Returned** it reads `3 rows` or `2 passages`, with `, cut`
+when the server's answer was cut to the bounds, and it shows the **Tool description hash**. A failed call tells its
+error by the word with its label: `exchange_refused`, "token exchange refused"; `exchange_unreachable`, "identity
+provider unreachable"; `server_unreachable`, "tool server unreachable"; `server_failed`, "tool server failed";
+`server_error`, "tool server answered an error"; `unreadable`, "answer unreadable"; `too_large`, "answer too large". On
+an exchange line of a borrowing airlock, a borrowed call that a connector lent reads `lent by records/archive/v1, an
+outside tool server`, and its count is under **Returned** (`3 rows` or `2 passages`). A connector's lines are opened as
+any lending entry's: the connector's team opens its own, the asking team its own. The same call on the trace page shows
+its tool server, its passages and whether it was cut ([Observability](observability.md#traces)).
 
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
@@ -613,7 +624,7 @@ What each format holds of a line depends on whether it is sealed. A development 
 | Format | A sealed line | A line in clear (stored before sealing, or a development install's) |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, a `Borrower` line (`<space>/<airlock>/<version>`, on a lent call's line alone), outcome, tools, an `Unavailable` line (the borrowed tools the exchange could not offer and why, `budget/read_budget (not_lent)`, on a line that has some alone), tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran. A borrowed call reads `hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)`, the lending airlock after the outcome | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
+| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, a `Borrower` line (`<space>/<airlock>/<version>`, on a lent call's line alone), a `Tool server` line (its id, on a connector's lines alone), outcome, tools, an `Unavailable` line (the borrowed tools the exchange could not offer and why, `budget/read_budget (not_lent)`, on a line that has some alone), tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran. A call that answered passages counts them in place of rows, `read_minute (2 passages)`. A borrowed call reads `hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)`, the lending airlock after the outcome, and one a connector lent says so: `archive/search_minutes (3 rows, lent by records/archive/v1, a connector)` | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
 Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:

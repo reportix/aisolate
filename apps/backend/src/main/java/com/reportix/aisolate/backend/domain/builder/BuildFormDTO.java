@@ -181,6 +181,7 @@ public record BuildFormDTO(
             tools,
             List.of(),
             List.of(),
+            null,
             null)
         .withDefaultPrompt();
   }

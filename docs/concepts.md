@@ -35,6 +35,7 @@ give.
 | Borrowed tool | A tool another airlock lends this one, listed in a version's `spec.tools` as `<airlock>/<tool>` and offered to the model as `<airlock>__<tool>`. Its rows are an evidence of the borrowing airlock's exchange, read under the lending airlock's rules for the person asking, or, from a connector, as its outside tool server answered the person, with none of AIsolate's rules. |
 | Gateway | A version with a `gateway` block instead of a prompt and tools: it answers OpenAI's chat completions API for systems that are no airlock, for the models its block names, with the person's token as the API key. It runs no tool and no handler, keeps no conversation and tells the model nothing; a request that reaches a model leaves two sealed audit lines (in clear on a development install), one that is refused leaves a `refusal` line. Its endpoint is the version's base URL `…/versions/<version>/openai/v1`. See [Gateways](#gateways) and [Integrate](integrate.md#point-an-openai-client-at-a-gateway). |
 | Tool server | An outside server of the Model Context Protocol, defined on an airlock in `spec.toolServers` with its address, the audience its tokens name and the Secret that holds AIsolate's client secret for it. It is not the version's own MCP server (the `aisolate/tool-server` pod that publishes a chat version's code's tools). See [Documents](documents.md#an-airlocks-tool-servers). |
+| Outside tool | A borrowed tool whose lending version is a connector: an outside tool server answers it, as the person asking, and none of AIsolate's rules is applied to its rows. The AIsolate UI marks it **outside tool server**, and the chat says beside a figure from it that whom, when and unit were not checked ([Verification](verification.md#rows-from-an-outside-tool-server)). |
 | Connector | The third kind of version, beside a chat version and a gateway: a version with a `connector` block that names one tool server of its airlock and lists the tools it offers from it. It has no model, prompt, stage or code, and no person asks it. It lends as any lending version does, its tools called as the person asking. See [Connectors](#connectors) and [Documents](documents.md#a-connectors-document). |
 | Code | One version's tools, handlers and rule sets, built from one project and brought only by `aisolate deploy`, pinned by its digest. Every class of the project belongs to that version. The AIsolate UI shows the code's tools and handlers read-only. |
 | Roles | The role names a space lists in `access.roles` and those an airlock lists in its own `access.roles`, either list maybe empty. A space's roles may ask every airlock of the space; an airlock's own roles may ask that airlock only. The token's roles claim must hold one of the two lists' roles, exactly; the identity provider decides who holds them. |
@@ -197,6 +198,12 @@ tools as they borrow any lent tool ([Lending](lending.md)).
 
 A version is one of the three: a `connector` block beside a model, a prompt, handlers, code, a draft or a gateway is
 refused. A connector needs no backend, but its tool server's client secret lives in a Secret that reaches its pod alone.
+
+In the AIsolate UI it is the third kind on the new-version page, beside a chat version and a gateway, and an airlock's
+**Tool servers** tab defines its tool servers: the team types the client's secret there once, and only an admin can read
+it back. A connector's page shows its tool server, its tools and its state, and offers no chat: a connector cannot be
+tried there. The borrowing side sees the mark **outside tool server** beside each tool it borrows from one
+([Connectors](connectors.md#the-owning-team-in-the-aisolate-ui)).
 
 **A connector's pod serves the lending entry.** For each call it exchanges the token of the person asking, at the
 identity provider, for one meant for the tool server alone, lists and calls the server's read-only tools with it, turns

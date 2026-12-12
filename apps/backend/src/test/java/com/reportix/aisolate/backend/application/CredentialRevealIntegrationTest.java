@@ -30,7 +30,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.json.JsonMapper;
 
-/** The reveal through the whole stack with an injected principal: the 200 and stale-login paths. */
+/**
+ * The reveal through the whole stack with an injected principal: the 200 and stale-login paths, for
+ * a data source's login, a model's keys and a tool server's client secret.
+ */
 @SpringBootTest(classes = BackendApplication.class)
 @AutoConfigureMockMvc
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
@@ -38,6 +41,13 @@ import tools.jackson.databind.json.JsonMapper;
 class CredentialRevealIntegrationTest {
 
   private static final String REF = "aisolate-ds-reveal-abc123";
+
+  /** The Secret of the tool server archive of reveal-lab/reveal-archive. */
+  private static final String TS_REF = "reveal-lab-reveal-archive-ts-archive-abc123";
+
+  /** archive's client secret, as it was typed in the airlock's form. */
+  private static final String CLIENT_SECRET = "ts-r3veal-Q7x";
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   @Autowired MockMvc mvc;
@@ -173,7 +183,7 @@ class CredentialRevealIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(body).doesNotContain("hunter2");
+    assertThat(body.contains("hunter2")).as("the password in the answer").isFalse();
     CredentialRepository.Event last = rows.events(REF).getLast();
     assertThat(last.action()).isEqualTo("reveal_refused");
     assertThat(last.reason()).isEqualTo("stale_login");
@@ -196,7 +206,7 @@ class CredentialRevealIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(body).doesNotContain("hunter2");
+    assertThat(body.contains("hunter2")).as("the password in the answer").isFalse();
     assertThat(rows.events(REF).getLast().reason()).isEqualTo("wrong_client");
   }
 
@@ -225,5 +235,105 @@ class CredentialRevealIntegrationTest {
     // Assert
     result.andExpect(status().isForbidden());
     assertThat(rows.events(REF)).hasSize(before);
+  }
+
+  /** reveal-archive and its tool server archive, its client secret sealed as a save seals it. */
+  private void seedToolServer() {
+    db.sql(
+            "INSERT INTO spaces (id, name) VALUES ('reveal-lab', 'Reveal lab') ON CONFLICT (id) DO"
+                + " NOTHING")
+        .update();
+    db.sql(
+            "INSERT INTO airlocks (id, space_id, name, definition) VALUES ('reveal-archive',"
+                + " 'reveal-lab', 'Archive', ?::jsonb) ON CONFLICT (id) DO NOTHING")
+        .param(
+            "{\"callers\":[\"*\"],\"tool_servers\":[{\"id\":\"archive\","
+                + "\"url\":\"https://archive.internal.example/mcp\",\"audience\":\"archive-api\","
+                + "\"client_id\":null,\"secret_ref\":\""
+                + TS_REF
+                + "\"}]}")
+        .update();
+    if (rows.find(TS_REF).isEmpty()) {
+      CredentialCipher.Sealed sealed =
+          cipher.seal(
+              TS_REF, JSON.writeValueAsBytes(new TreeMap<>(Map.of("clientSecret", CLIENT_SECRET))));
+      rows.insert(
+          new CredentialRepository.Row(
+              TS_REF,
+              "airlock",
+              "reveal-lab/reveal-archive",
+              "ts",
+              "archive",
+              cipher.keyId(),
+              sealed.nonce(),
+              sealed.ciphertext(),
+              "jasmine@example.com"));
+    }
+  }
+
+  @Test
+  void givenAToolServersSecret_whenTheAdminReveals_thenClientSecretAndARevealedEvent()
+      throws Exception {
+    // Arrange
+    seedToolServer();
+    RequestPostProcessor admin = caller(Instant.now().getEpochSecond(), "ROLE_AISOLATE_ADMIN");
+
+    // Act
+    var result = mvc.perform(post("/v1/credentials/{ref}/reveal", TS_REF).with(admin));
+
+    // Assert: read back as any credential, under the key its Secret holds it by
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.values.clientSecret").value(CLIENT_SECRET))
+        .andExpect(jsonPath("$.values.length()").value(1))
+        .andExpect(header().string("Cache-Control", "no-store"));
+    CredentialRepository.Event last = rows.events(TS_REF).getLast();
+    assertThat(last.action()).isEqualTo("revealed");
+    assertThat(last.actor()).isEqualTo("andrew@example.com");
+    assertThat(last.kind()).isEqualTo("ts");
+    assertThat(last.ownerKind()).isEqualTo("airlock");
+    assertThat(last.itemId()).isEqualTo("archive");
+  }
+
+  @Test
+  void givenAToolServersSecret_whenADeveloperReveals_then403AndNothingRevealed() throws Exception {
+    // Arrange: the developer who typed it may not read it back
+    seedToolServer();
+    int before = rows.events(TS_REF).size();
+    RequestPostProcessor developer = caller(Instant.now().getEpochSecond());
+
+    // Act
+    var result = mvc.perform(post("/v1/credentials/{ref}/reveal", TS_REF).with(developer));
+
+    // Assert
+    String body =
+        result.andExpect(status().isForbidden()).andReturn().getResponse().getContentAsString();
+    assertThat(body.contains(CLIENT_SECRET)).as("the client secret in the answer").isFalse();
+    assertThat(rows.events(TS_REF)).hasSize(before);
+  }
+
+  @Test
+  void givenAToolServersSecretAndAStaleLogin_whenRevealed_then403AndAReasonedRefusal()
+      throws Exception {
+    // Arrange
+    seedToolServer();
+    RequestPostProcessor admin =
+        caller(Instant.now().minusSeconds(301).getEpochSecond(), "ROLE_AISOLATE_ADMIN");
+
+    // Act
+    var result = mvc.perform(post("/v1/credentials/{ref}/reveal", TS_REF).with(admin));
+
+    // Assert
+    String body =
+        result
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.reason").value("stale_login"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(body.contains(CLIENT_SECRET)).as("the client secret in the answer").isFalse();
+    CredentialRepository.Event last = rows.events(TS_REF).getLast();
+    assertThat(last.action()).isEqualTo("reveal_refused");
+    assertThat(last.reason()).isEqualTo("stale_login");
   }
 }

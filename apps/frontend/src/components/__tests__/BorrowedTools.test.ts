@@ -10,9 +10,9 @@ describe("BorrowedTools", () => {
   it("givenTwoToolsOfOneLendingAirlock_whenRendered_thenItsErrorsOnceInTheErrorsTable", () => {
     // Arrange
     const borrowed = [
-      { name: "hr-contracts/read_headcount", airlock: "hr-contracts", lent: true },
-      { name: "hr-contracts/read_salaries", airlock: "hr-contracts", lent: true },
-      { name: "budget/read_budget", airlock: "budget", lent: false },
+      { name: "hr-contracts/read_headcount", airlock: "hr-contracts", lent: true, outside: false },
+      { name: "hr-contracts/read_salaries", airlock: "hr-contracts", lent: true, outside: false },
+      { name: "budget/read_budget", airlock: "budget", lent: false, outside: false },
     ];
     const errors = [{ airlock: "hr-contracts", errors: { lender_unreachable: 3, limit: 1 } }];
 
@@ -49,9 +49,9 @@ describe("BorrowedTools", () => {
   ])("given%s_whenRendered_thenItsRowSaysSo", (_, errors, cell) => {
     // Arrange
     const borrowed = [
-      { name: "budget/read_budget", airlock: "budget", lent: true },
-      { name: "hr-contracts/read_salaries", airlock: "hr-contracts", lent: true },
-      { name: "hr-contracts/read_headcount", airlock: "hr-contracts", lent: true },
+      { name: "budget/read_budget", airlock: "budget", lent: true, outside: false },
+      { name: "hr-contracts/read_salaries", airlock: "hr-contracts", lent: true, outside: false },
+      { name: "hr-contracts/read_headcount", airlock: "hr-contracts", lent: true, outside: false },
     ];
 
     // Act
@@ -65,9 +65,9 @@ describe("BorrowedTools", () => {
   it("givenToolsOfTwoAirlocksInterleaved_whenRendered_thenRowsInTheOrderTheToolsFirstNameThem", () => {
     // Arrange
     const borrowed = [
-      { name: "hr-contracts/a", airlock: "hr-contracts", lent: true },
-      { name: "budget/b", airlock: "budget", lent: true },
-      { name: "hr-contracts/c", airlock: "hr-contracts", lent: true },
+      { name: "hr-contracts/a", airlock: "hr-contracts", lent: true, outside: false },
+      { name: "budget/b", airlock: "budget", lent: true, outside: false },
+      { name: "hr-contracts/c", airlock: "hr-contracts", lent: true, outside: false },
     ];
 
     // Act
@@ -85,5 +85,29 @@ describe("BorrowedTools", () => {
 
     // Assert
     expect(html).toBe("");
+  });
+
+  it("given_a_tool_lent_by_a_connector_when_shown_then_marked", () => {
+    // Arrange
+    const borrowed = [
+      { name: "records/read_archive", airlock: "records", lent: true, outside: true },
+    ];
+
+    // Act
+    const html = render({ borrowed, errors: [] });
+
+    // Assert: the airlock, then the mark, muted, in the From cell
+    expect(html).toMatch(/<td[^>]*>records<span[^>]*> \(outside tool server\)<\/span><\/td>/);
+  });
+
+  it("given_a_chat_lender_when_shown_then_not_marked", () => {
+    // Arrange
+    const borrowed = [{ name: "hr/read_headcount", airlock: "hr", lent: true, outside: false }];
+
+    // Act
+    const html = render({ borrowed, errors: [] });
+
+    // Assert
+    expect(html).not.toContain("outside tool server");
   });
 });

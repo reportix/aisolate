@@ -16,6 +16,7 @@ import {
   tracesQuery,
 } from "../trace";
 import {
+  connectorCallDetail,
   gatewayAnswer,
   gatewayAnswerDetail,
   gatewayRequest,
@@ -279,6 +280,131 @@ describe("a request at the door is shown as its call, never as a question and an
     expect(JSON.parse(io.inputs)).toEqual({ tool: "read_all_records", arguments: "sealed" });
     expect(JSON.parse(io.outputs)).toEqual({ outcome: "refused", reason: "tool" });
     expect(io.note).not.toContain("question");
+  });
+});
+
+describe("a connector's call is shown with its tool server, what it returned and its cut", () => {
+  const line = connectorCallDetail.event;
+  const tool = (over: Record<string, unknown>, outcome = "answered") =>
+    ({ ...line, outcome, tools: [{ ...line.tools[0], ...over }] }) as AuditLine;
+
+  it.each<[string, AuditLine, Record<string, unknown>]>([
+    ["rows", line, { outcome: "answered", tool_server: "archive", rows: 3, truncated: false }],
+    [
+      "passages_cut",
+      tool({ rows: null, passages: 2, truncated: true }),
+      { outcome: "answered", tool_server: "archive", passages: 2, truncated: true },
+    ],
+    [
+      "a_failure",
+      tool(
+        {
+          args: null,
+          rows: null,
+          rows_hash: null,
+          truncated: null,
+          description_hash: null,
+          error: "server_unreachable",
+        },
+        "error",
+      ),
+      { outcome: "error", tool_server: "archive", error: "server_unreachable" },
+    ],
+  ])("given_a_connectors_call_of_%s_when_its_io_is_shown_then_what_it_returned", (_, e, said) => {
+    // Arrange / Act
+    const io = ioOf(e);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({
+      tool: "search_minutes",
+      arguments: e.tools[0].args ?? null,
+    });
+    expect(JSON.parse(io.outputs)).toEqual(said);
+  });
+
+  it("given_a_connectors_tool_step_when_detailed_then_its_tool_server_passages_and_cut", () => {
+    // Arrange: the connector's pod's spans, as docs/observability.md lists them
+    const rows = rowsOf([
+      step("l", "lending records/archive", "lending", 0, [
+        step("x", "token exchange", "other", 10, [], { "aisolate.outcome": "exchanged" }),
+        step("t", "tool search_minutes", "tool", 20, [], {
+          "aisolate.tool": "search_minutes",
+          "aisolate.tool_server": "archive",
+          "aisolate.passages": "2",
+          "aisolate.outcome": "answered",
+        }),
+      ]),
+    ]);
+    const tool = rows.findIndex((r) => r.label === "Tool search_minutes");
+    const cut = {
+      ...line,
+      tools: [{ ...line.tools[0], rows: null, passages: 2, truncated: true }],
+    };
+
+    // Act
+    const details = detailsOf(rows, tool, cut as AuditLine);
+
+    // Assert
+    expect(details.facts).toEqual([
+      ["Tool", "search_minutes"],
+      ["Tool server", "archive"],
+      ["Data source", "archive"],
+      ["Passages returned", "2"],
+      ["Cut to the bounds", "yes"],
+    ]);
+  });
+
+  it("given_a_step_the_connectors_line_does_not_record_when_detailed_then_no_tool_server", () => {
+    // Arrange: a span without the tool server, of another call than the line's
+    const rows = rowsOf([step("t", "tool read_budget", "tool", 0, [], { "aisolate.rows": 1 })]);
+
+    // Act
+    const details = detailsOf(rows, 0, line);
+
+    // Assert
+    expect(details.facts).toEqual([
+      ["Tool", "read_budget"],
+      ["Rows returned", "1"],
+    ]);
+  });
+
+  it("given_a_borrowed_call_of_passages_when_detailed_then_its_passages_and_no_cut", () => {
+    // Arrange: the borrowing exchange's span and entry, which record no cut and no tool server
+    const rows = rowsOf([
+      step("ex", "exchange planning/workforce-cost", "exchange", 0, [
+        step("t", "tool archive/search_minutes", "tool", 10, [], {
+          "aisolate.tool": "archive/search_minutes",
+          "aisolate.lender": "archive",
+          "aisolate.passages": "2",
+        }),
+      ]),
+    ]);
+    const exchange = {
+      ...event,
+      tools: [
+        {
+          name: "archive/search_minutes",
+          args: { query: "headcount" },
+          lender: { space: "records", airlock: "archive", version: "v1", kind: "connector" },
+          data_source: "archive",
+          rows: null,
+          passages: 2,
+          rule_version: null,
+          sql_hash: null,
+          rows_hash: null,
+        },
+      ],
+    } as unknown as AuditLine;
+
+    // Act
+    const details = detailsOf(rows, 1, exchange);
+
+    // Assert
+    expect(details.facts).toEqual([
+      ["Tool", "archive/search_minutes"],
+      ["Data source", "archive"],
+      ["Passages returned", "2"],
+    ]);
   });
 });
 

@@ -100,6 +100,9 @@ class VersionFormDTOTest {
     assertThat(stored.has("gateway")).isFalse();
     assertThat(JSON.valueToTree(form).get("gateway").isNull()).isTrue();
     assertThat(form.isGateway()).isFalse();
+    // Nor a connector's: null on the wire, no key stored
+    assertThat(stored.has("connector")).isFalse();
+    assertThat(JSON.valueToTree(form).get("connector").isNull()).isTrue();
   }
 
   /** A gateway as the AIsolate UI's form sends it: its models and the clients that name people. */
@@ -223,6 +226,132 @@ class VersionFormDTOTest {
     // Assert
     assertThat(errors).isEmpty();
     assertThat(form.gateway().onBehalfOf()).isEmpty();
+  }
+
+  /** A connector as the AIsolate UI's form sends it: its tool server, and the tools it offers. */
+  private static final String CONNECTOR =
+      """
+      {"version":"v1","description":"The council's minutes.",
+       "connector":{"tool_server":" archive "},"tools":["search_minutes","read_minute"]}
+      """;
+
+  /** {@link #CONNECTOR} with one field set to a JSON value. */
+  private static VersionFormDTO connectorWith(String field, String value) {
+    ObjectNode node = (ObjectNode) JSON.readTree(CONNECTOR);
+    node.set(field, JSON.readTree(value));
+    return JSON.treeToValue(node, VersionFormDTO.class);
+  }
+
+  @Test
+  void givenAConnector_whenStoredAndReadBack_thenItsBlockOnTheWireAndTheFormItWasSavedAs() {
+    // Arrange
+    VersionFormDTO form = form(CONNECTOR);
+
+    // Act
+    List<String> errors = form.validate();
+    String definition = form.toDefinitionJson(JSON);
+    JsonNode wire = JSON.valueToTree(form);
+
+    // Assert: snake_case and stripped, as every text of a form
+    assertThat(errors).isEmpty();
+    assertThat(wire.path("connector")).isEqualTo(JSON.readTree("{\"tool_server\":\"archive\"}"));
+    assertThat(JSON.readTree(definition).path("connector")).isEqualTo(wire.path("connector"));
+    assertThat(JSON.readTree(definition).has("gateway")).isFalse();
+    // The description is the row's own column
+    assertThat(VersionFormDTO.from(row(definition), JSON))
+        .isEqualTo(form.withDescription("First version."));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{\"tool_server\":null}", "{\"tool_server\":\" \"}"})
+  void givenABlockNamingNoToolServer_whenRead_thenAConnectorNamingNone(String block) {
+    // Arrange: ConnectorRules refuses it as required, so the form keeps it as a connector
+
+    // Act
+    VersionFormDTO form = connectorWith("connector", block);
+
+    // Assert
+    assertThat(form.isConnector()).isTrue();
+    assertThat(form.connector().toolServer()).isEmpty();
+  }
+
+  static Stream<Arguments> givenAForm_whenItsKindIsAsked_thenOneOfThree() {
+    return Stream.of(
+        arguments(named("a chat version", VALID), "chat"),
+        arguments(named("a gateway", GATEWAY), "gateway"),
+        arguments(named("a connector", CONNECTOR), "connector"),
+        // Both blocks: a connector alone, whose rules refuse the gateway's block by name
+        arguments(
+            named(
+                "a connector with a gateway block",
+                CONNECTOR.replace("\"tools\"", "\"gateway\":{\"models\":[\"granite\"]},\"tools\"")),
+            "connector"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenAForm_whenItsKindIsAsked_thenOneOfThree(String json, String kind) {
+    // Arrange
+    VersionFormDTO form = form(json);
+
+    // Act
+    List<Boolean> asked = List.of(form.isChat(), form.isGateway(), form.isConnector());
+
+    // Assert
+    assertThat(asked)
+        .isEqualTo(List.of(kind.equals("chat"), kind.equals("gateway"), kind.equals("connector")));
+  }
+
+  @Test
+  void givenAConnectorWithoutPrompt_whenWithDefaultPrompt_thenItStaysWithoutOne() {
+    // Arrange: a connector tells no model anything; it runs none
+    VersionFormDTO form = form(CONNECTOR);
+
+    // Act
+    VersionFormDTO saved = form.withDefaultPrompt();
+
+    // Assert
+    assertThat(saved).isSameAs(form);
+    assertThat(saved.prompt()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "version|\"\"|version: required",
+        "version|\"new\"|version: new is reserved",
+        "tools|[\"search_minutes\",\"search_minutes\"]|tools: lists search_minutes twice",
+        "tools|[\" \"]|tools: must not contain a blank name"
+      })
+  void givenAConnectorBreakingANameRule_whenValidate_thenExactlyItsError(
+      String field, String value, String expected) {
+    // Arrange
+    VersionFormDTO form = connectorWith(field, value);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).containsExactly(expected);
+  }
+
+  @Test
+  void givenAConnectorHoldingWhatOtherKindsHold_whenValidate_thenNoneOfTheirRules() {
+    // Arrange: each field is the connector's rules' to refuse, once and by name (ConnectorRules,
+    // through AirlockService), so the form's own rules for them stay silent: a blank model, a
+    // malformed borrowed name, a gateway offering no model
+    ObjectNode node = (ObjectNode) JSON.readTree(CONNECTOR);
+    node.set("tools", JSON.readTree("[\"a/b/c\"]"));
+    node.set("llms", JSON.readTree("[{\"id\":\"granite\",\"provider\":\"vllm\"}]"));
+    node.set("gateway", JSON.readTree("{\"models\":[]}"));
+    VersionFormDTO form = JSON.treeToValue(node, VersionFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).isEmpty();
   }
 
   @ParameterizedTest
@@ -357,6 +486,7 @@ class VersionFormDTOTest {
             null,
             llms,
             List.of(),
+            null,
             null,
             null));
   }
@@ -584,6 +714,86 @@ class VersionFormDTOTest {
     assertThat(errors).isEqualTo(expected);
   }
 
+  /** hr-assistant with the tool server archive, its Secret named as AIsolate names one. */
+  private static Airlock archiveAirlock() {
+    Airlock airlock = airlock(List.of());
+    return new Airlock(
+        airlock.id(),
+        airlock.spaceId(),
+        airlock.revision(),
+        airlock.versions(),
+        airlock.createdBy(),
+        airlock.createdByName(),
+        airlock.createdAt(),
+        airlock.updatedAt(),
+        airlock
+            .form()
+            .withToolServers(
+                List.of(
+                    new ToolServerFormDTO(
+                        "archive",
+                        "https://archive.internal.example/mcp",
+                        "archive-api",
+                        null,
+                        "hr-acme-hr-assistant-ts-archive-k3x9pa",
+                        null))));
+  }
+
+  static Stream<Arguments> givenAConnector_whenValidateVersion_thenTheConnectorsSentencesAlone() {
+    JarInspector.Contents code =
+        new JarInspector.Contents(
+            "sha256:ab",
+            10,
+            List.of(new JarInspector.Tool("search_minutes", "", "minutes-tools", null, null)),
+            List.of(),
+            List.of(),
+            "java");
+    return Stream.of(
+        arguments(named("its airlock's tool server", "{}"), null, List.of()),
+        arguments(
+            named("another id", "{\"connector\":{\"tool_server\":\"minutes\"}}"),
+            null,
+            List.of("connector.toolServer minutes is no tool server of this airlock")),
+        // No model is resolved: the connector's line alone
+        arguments(
+            named("a model defined nowhere", "{\"llm\":\"gemma\"}"),
+            null,
+            List.of("connector: a connector has no llm")),
+        arguments(
+            named(
+                "a gateway offering a model defined nowhere",
+                "{\"gateway\":{\"models\":[\"gemma\"]}}"),
+            null,
+            List.of("connector: a connector has no gateway")),
+        // No code is looked at: its tools are the tool server's, its handlers none
+        arguments(
+            named("a verifier, without code", "{\"verifiers\":[\"Check\"]}"),
+            null,
+            List.of("connector: a connector has no postLLM")),
+        arguments(
+            named("code", "{\"tools\":[\"read_minute\"]}"),
+            code,
+            List.of("connector: a connector has no jar")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenAConnector_whenValidateVersion_thenTheConnectorsSentencesAlone(
+      String fields, JarInspector.Contents code, List<String> expected) {
+    // Arrange: nothing defines gemma
+    ObjectNode node = (ObjectNode) JSON.readTree(CONNECTOR);
+    node.setAll((ObjectNode) JSON.readTree(fields));
+    VersionFormDTO form = JSON.treeToValue(node, VersionFormDTO.class);
+
+    // Act
+    List<String> errors =
+        AirlockService.validateVersion(
+            global(List.of(GRANITE)), space(List.of()), archiveAirlock(), form, code);
+
+    // Assert
+    assertThat(errors).isEqualTo(expected);
+  }
+
   @Test
   void givenVersionNamedPast63Characters_whenValidateVersion_thenRefusedOnItsField() {
     // Arrange: 22 characters of space, 26 of airlock: the longest the create allows, so a short
@@ -604,6 +814,7 @@ class VersionFormDTOTest {
                 "",
                 List.of(),
                 List.of("*"),
+                null,
                 null,
                 null,
                 null,
@@ -711,6 +922,6 @@ class VersionFormDTOTest {
 
     // Assert
     assertThat(errors).singleElement().asString().startsWith("llms[0].url: carries");
-    assertThat(errors.getFirst()).doesNotContain("hunter2");
+    assertThat(errors.getFirst().contains("hunter2")).as("the password in the error").isFalse();
   }
 }

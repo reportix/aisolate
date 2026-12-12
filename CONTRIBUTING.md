@@ -238,6 +238,39 @@ Keycloak in a request's body and the cluster on `kubectl create`'s standard inpu
 person's token the probe pod on `kubectl exec`'s, never a command line, and none of them is printed. Lint it with
 `uvx ruff@0.17.6 check scripts/e2e-connector.py scripts/connector_tool_server.py`.
 
+`scripts/e2e-connector-answer.py` (`uv run scripts/e2e-connector-answer.py`) drives a connector's answer end to end
+([Connectors](docs/connectors.md)) on an install with the backend: the connector `records/archive/v1` and the fake tool
+server in one space, the `company-planning` template's Python airlock `planning/workforce-cost` in another, with its
+governed `read_budget`, the chat lender `hr/hr-contracts`' `read_contract_terms` and the archive's two tools, every
+write made through the backend's API as a developer makes it and the lines read as the auditor. The fake is deployed and
+the four steps of [A connector's identity provider](docs/install.md#a-connectors-identity-provider) applied in the users
+realm; the airlock's `PUT` with the tool server answers a `secret_ref` and no secret, the admin's reveal answers the
+secret typed and the credential's events (read in the backend's database, which no endpoint reads) are `stored` then
+`revealed`; the form's three refusals are each its one sentence; the connector `v1` saved reaches `cluster_status`
+`Ready`. Then the connector lends both tools to the asker, whose deploy with them is the save that writes the chat
+lender's `borrower_version` with `connectors`; the version answer says them `lent` and `outside`; one streamed answer
+holds a sourced figure of `read_budget` (`outside: false`), one of `search_minutes` and a quoted quote of `read_minute`
+(`outside: true`), the JSON document of the same question names the `outside` of an evidence of each of the three tools,
+the exchange line's archive calls name their lender with `kind: connector` and join the connector's own `tool_call`
+lines on `rows_hash`, and the fake saw only tokens of its own audience for the person. A withdrawal, a lost mark (the
+fake restarted with `UNMARKED=read_minute`) and a stopped server (the fake at zero pods) each leave the exchange line
+the `unavailable` words they must (`not_lent`, `not_lent` for the unmarked tool alone, `failed`), and no connector line
+of their traces; last, the run's own output, the connector's log and the backend's, none of them empty, hold no token,
+client secret, Basic credentials, lending secret or password. The admin signs in through the AIsolate UI's client as a
+browser does (the authorization code flow with PKCE, through the realm's login page), since the reveal needs the
+`auth_time` that a direct grant's token lacks. `--setup` readies the install, last asking the asker until the model has
+read its prompt once, since a model on a CPU may take longer over it than the airlock's model read timeout (90 s); the
+steps' asks share the first part of that prompt alone, the part before the tools the asker lists. `--clean-up` withdraws
+the lending and deletes the fake and the realm's objects; no API deletes an airlock or a version, so the connector's
+airlock, its tool server and `v1` stay, and the next run saves `v1` again and types a new secret. It needs an install
+with the chart that seals and maps the fake's host, `kubectl` on its namespace (`exec` into the backend's database and
+`port-forward` to Keycloak included), the asker's project built and a model that calls tools, so CI does not run it; its
+header names its options, the four people it signs in as and what it leaves behind. The identity provider's steps, the
+fake's deployment, the reading of its stdout and of the connector's log, and the check that no log holds a token or a
+secret are `scripts/connector_e2e.py`'s, shared with `scripts/e2e-connector.py`, stdlib-only and tested by
+`./gradlew pythonTest` (`scripts/test_connector_e2e.py`), as `scripts/lending_e2e.py` is. Lint the scripts with
+`uvx ruff@0.17.6 check scripts/`.
+
 The gateway has two opt-in proofs of its own, neither run in CI:
 
 - `GatewayLiveTest` runs an in-process gateway pod against real models, with OpenAI's Java client and the sealed lines
@@ -291,7 +324,9 @@ scripts/e2e-openai.py`. Lint it with `uvx ruff@0.17.6 check scripts/e2e-openai.p
 - Vocabulary: **airlock** (`hr-space/hr-contracts` in messages), **version** (what runs, with the name its developer chooses: `hr-space/hr-contracts/v1`; a project deploys one), **space**, **roles** (what admits: those a space lists may ask every airlock of it, those an airlock lists, that airlock alone), **developers** (the e-mails a space lists, who edit it in the AIsolate UI), **builders** (the e-mails a space lists, who build versions in the AIsolate UI from those a developer opened), **callers** (the OAuth clients an airlock admits), **data source** (a database the version's code reads, by
   id), **exchange** (one request and its answer), **gateway** (a version that answers OpenAI's chat completions for
   systems that are not airlocks, for the models its `gateway` block names), **conversation** (a person's exchanges
-  with one airlock under one id, the client's own), **AIsolate UI**. Not application, app or turn.
+  with one airlock under one id, the client's own), **tool server** (an outside server of the Model Context Protocol
+  an airlock defines, whose tools a connector offers), **connector** (a version that offers a tool server's read-only
+  tools for other airlocks to borrow), **AIsolate UI**. Not application, app or turn.
 - No new dependency for what a few lines do. Versions are pinned (`gradle.lockfile`,
   `package-lock.json`) and scanned in CI.
 

@@ -57,7 +57,8 @@
 #   12. The connector's log, every container of its pod, holds none of the person's tokens the run held, nor any of
 #       their signatures alone, the client's secret, its Basic credentials (the form it travels in to the identity
 #       provider: Base64 of the id and the secret, each form-encoded) or the lending's secret, nor any text of a JWT's
-#       form; nor does the fake's hold a token or a signature.
+#       form; nor does the fake's. An empty log, the connector's read from no pod among them, fails the step: it would
+#       prove nothing.
 #   13. The tool server's URL at --unmapped-url: Invalid with the host's sentence, its Deployment and Service gone
 #       within a minute of the patch. 14. The URL restored: Ready again.
 #   15. connector.toolServer at ledger: Invalid with "spec.connector.toolServer ledger is no tool server of this
@@ -153,6 +154,8 @@
 # chart's Keycloak serving the users and its demo users; the fake's host mapped; a node that can pull the probe's and
 # the fake's images.
 # Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
+# The identity provider's four steps, the fake's deployment and the reading of its stdout are
+# scripts/connector_e2e.py's, which scripts/e2e-connector-answer.py shares.
 # Checked with uvx ruff@0.17.6 check scripts/e2e-connector.py scripts/connector_tool_server.py.
 import argparse
 import asyncio
@@ -166,20 +169,31 @@ import subprocess
 import sys
 import time
 import traceback
-import urllib.error
-import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from email.message import Message
-from pathlib import Path
-from urllib.parse import quote_plus, urlencode, urlsplit
+from urllib.parse import urlsplit
 
+import connector_e2e
+from connector_e2e import (
+    AUDIENCE,
+    CLIENT,
+    FAKE,
+    FAKE_IMAGE,
+    KEYCLOAK_SECRET,
+    PERSON_CLIENT,
+    RUN_LABEL,
+    Keycloak,
+    audiences,
+    json_lines,
+    mark_of,
+    none_held,
+    signature,
+)
 from connector_tool_server import MINUTES
 from connector_tool_server import TOOLS as SERVED
 from lending_e2e import (
     HIDDEN,
-    JWT,
     LOG,
     Failed,
     Kube,
@@ -198,7 +212,6 @@ AIRLOCK = "archive-e2e"
 VERSION = "v1"
 TOOL_SERVER = "archive"
 OTHER_TOOL_SERVER = "ledger"
-AUDIENCE = "archive-api"
 # The tools the fake lists, all lent and all the version's; those it marks read-only, which alone are offered
 TOOLS = [tool["name"] for tool in SERVED]
 OFFERED = [tool["name"] for tool in SERVED if (tool.get("annotations") or {}).get("readOnlyHint") is True]
@@ -206,22 +219,10 @@ SEARCH = "search_minutes"
 QUERY = {"query": "budget"}
 # The rows the fake answers to QUERY: its records whose title holds the word
 FOUND = [minute for minute in MINUTES if QUERY["query"] in minute["title"].casefold()]
-# The exchange's client: the tool server names no clientId, so the pod's one accepted audience
-CLIENT = "aisolate"
-# The chart's users realm's chat client, which may sign a person in with a password
-PERSON_CLIENT = "aisolate-chat"
-# The master realm's admin the chart bootstraps, and the Secret of the chart's Keycloak passwords
-ADMIN = "admin"
-KEYCLOAK_SECRET = "keycloak"
-# The fake tool server: its ConfigMap, Deployment, Service, NetworkPolicy and app label, and its script
-FAKE = "connector-tool-server"
-FAKE_FILE = Path(__file__).resolve().parent / "connector_tool_server.py"
-FAKE_IMAGE = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
 # What marks the run's objects, so that a later run deletes them and nothing else: a label on the cluster's, a word in
 # the description of the realm's
-RUN_LABEL = "e2e.aisolate.dev/run"
 RUN = "connector"
-MARK = f"{RUN_LABEL}={RUN}"
+MARK = mark_of(RUN)
 MARKED = f"Made by the connector's cluster check (scripts/e2e-connector.py), {MARK}: deleted at its end."
 ROLE, SPACE, AIRLOCK_LABEL, VERSION_LABEL = ("aisolate.dev/role", "aisolate.dev/space", "aisolate.dev/airlock",
                                              "aisolate.dev/version")
@@ -251,198 +252,6 @@ UNREACHED = {7: "refused", 28: "timed out"}
 
 class Stop(Exception):
     """A step failed, and its FAIL line and output are printed."""
-
-
-# The opener of every request this process sends: no proxy, whatever the environment names, since a proxy on
-# 127.0.0.1's path would receive the passwords, the client's secret and the tokens
-DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-def basic_credentials(client: str, secret: str) -> str:
-    """client_secret_basic (RFC 6749 2.3.1): the id and the secret, each form-encoded, joined, then Base64. The form the
-    client's secret travels in to the token endpoint, so the one a log would show."""
-    return base64.b64encode(f"{quote_plus(client)}:{quote_plus(secret)}".encode()).decode()
-
-
-def signature(token: str) -> str:
-    """A JWT's signature, its third part: a log that cut a token's header and payload away would still hold it."""
-    return token.rsplit(".", 1)[-1]
-
-
-def audiences(claims: dict) -> list:
-    aud = claims.get("aud")
-    return [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
-
-
-def json_lines(text: str) -> list[dict]:
-    """The lines of a log that are JSON objects: the audit lines of an airlock pod, the fake's request lines."""
-    found = []
-    for line in text.splitlines():
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            found.append(value)
-    return found
-
-
-class Keycloak:
-    """Keycloak's HTTP API from this process, through a port-forward to its Service: the master realm's admin REST API
-    for the realm's objects, and the users realm's token endpoint. A request's body and its answer are never logged:
-    they hold passwords, secrets and tokens, and every token is added to what is replaced in whatever is printed."""
-
-    def __init__(self, kube: Kube, service: str, realm: str, admin_password: str):
-        self.kube = kube
-        self.service = service
-        self.realm = realm
-        self.admin_password = admin_password
-        self.base = ""
-        self.forward: asyncio.subprocess.Process | None = None
-        self.drains: list[asyncio.Task] = []
-
-    async def start(self) -> None:
-        command = self.kube.command("port-forward", f"service/{self.service}", "0:8080")
-        log("$ " + " ".join(command))
-        self.forward = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE,
-                                                            stderr=asyncio.subprocess.PIPE)
-        said = []
-        try:
-            async with asyncio.timeout(30):
-                while line := (await self.forward.stdout.readline()).decode():
-                    said.append(line.strip())
-                    match = re.match(r"Forwarding from 127\.0\.0\.1:(\d+) ", line)
-                    if match:
-                        self.base = f"http://127.0.0.1:{match.group(1)}"
-                        break
-        except TimeoutError:
-            pass
-        if not self.base:
-            await self.stop()
-            said.append((await self.forward.stderr.read()).decode(errors="replace").strip())
-            raise Failed(f"kubectl port-forward service/{self.service} gave no local port: {short(said)}")
-
-        # kubectl writes a line a connection: read, so that its pipe never fills
-        async def drain(stream):
-            while await stream.readline():
-                pass
-        self.drains = [asyncio.create_task(drain(self.forward.stdout)), asyncio.create_task(drain(self.forward.stderr))]
-
-    async def stop(self) -> None:
-        if self.forward and self.forward.returncode is None:
-            self.forward.terminate()
-            await self.forward.wait()
-        for task in self.drains:
-            task.cancel()
-
-    @staticmethod
-    def _send(method: str, url: str, data: bytes | None, headers: dict) -> tuple[int, Message, bytes]:
-        request = urllib.request.Request(url, data=data, method=method, headers=headers)
-        try:
-            with DIRECT.open(request, timeout=30) as response:
-                return response.status, response.headers, response.read()
-        except urllib.error.HTTPError as answer:
-            return answer.code, answer.headers, answer.read()
-        except OSError as failure:
-            raise Failed(f"{method} {urlsplit(url).path}: no answer, {type(failure).__name__}: {failure}") from None
-
-    async def request(self, method: str, path: str, form: dict | None = None, body=None, token: str = "",
-                      basic: tuple[str, str] | None = None) -> tuple[int, Message, bytes]:
-        """``path`` on the port-forward, or a whole URL; a form or a JSON body, a bearer token or a client's id and
-        secret (client_secret_basic: each form-encoded, then Base64)."""
-        headers = {"Accept": "application/json"}
-        data = None
-        if form is not None:
-            data = urlencode(form).encode()
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-        elif body is not None:
-            data = json.dumps(body).encode()
-            headers["Content-Type"] = "application/json"
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        if basic:
-            headers["Authorization"] = "Basic " + basic_credentials(*basic)
-        url = path if path.startswith(("http://", "https://")) else self.base + path
-        status, answer_headers, answer = await asyncio.to_thread(self._send, method, url, data, headers)
-        log(f"{method} {urlsplit(url).path} -> {status}")
-        return status, answer_headers, answer
-
-    @staticmethod
-    def token_of(status: int, body: bytes, what: str) -> str:
-        if status != 200:
-            raise Failed(f"{what}: Keycloak answered {status}: {short(body.decode(errors='replace'), 300)}")
-        try:
-            token = json.loads(body).get("access_token")
-        except (ValueError, AttributeError):
-            token = None
-        if not isinstance(token, str) or not token:
-            raise Failed(f"{what}: Keycloak answered 200 with no access_token")
-        HIDDEN.update(part for part in (token, signature(token)) if part)
-        return token
-
-    async def admin(self) -> str:
-        """A token of the master realm's admin, asked anew each time: the master realm's last a minute."""
-        status, _, body = await self.request("POST", "/realms/master/protocol/openid-connect/token", form={
-            "grant_type": "password", "client_id": "admin-cli", "username": ADMIN, "password": self.admin_password})
-        return self.token_of(status, body, "the admin's sign-in")
-
-    async def admin_call(self, token: str, method: str, path: str, body=None) -> tuple[Message, bytes]:
-        status, headers, answer = await self.request(method, f"/admin/realms/{self.realm}/{path}", body=body,
-                                                     token=token)
-        if status >= 300:
-            raise Failed(f"{method} {path} in realm {self.realm}: Keycloak answered {status}: "
-                         f"{short(answer.decode(errors='replace'), 300)}")
-        return headers, answer
-
-    async def create(self, token: str, path: str, body: dict) -> str:
-        """The object made, by its id, which Keycloak names in the answer's Location."""
-        headers, _ = await self.admin_call(token, "POST", path, body)
-        location = (headers.get("Location") or "").rstrip("/")
-        if not location:
-            raise Failed(f"POST {path}: Keycloak answered no Location")
-        return location.rsplit("/", 1)[-1]
-
-    async def owned(self, token: str) -> list[tuple[str, str, str]]:
-        """The realm's objects of the run's names, (path, id, name), clients first; Precondition for one without the
-        run's mark."""
-        found = []
-        for client in (CLIENT, AUDIENCE):
-            _, body = await self.admin_call(token, "GET", f"clients?clientId={client}")
-            found += [("clients", c["id"], client, c.get("description") or "") for c in json.loads(body)
-                      if c.get("clientId") == client]
-        _, body = await self.admin_call(token, "GET", "client-scopes")
-        found += [("client-scopes", s["id"], AUDIENCE, s.get("description") or "") for s in json.loads(body)
-                  if s.get("name") == AUDIENCE]
-        foreign = [f"{path[:-1].replace('-', ' ')} {name}" for path, _, name, description in found
-                   if MARK not in description]
-        if foreign:
-            raise Precondition(f"the realm {self.realm} holds the {' and the '.join(foreign)}, not this run's (no "
-                               f"{MARK} in the description): an install's own exchange client is never touched; "
-                               "name another --realm, or remove them yourself")
-        return [(path, ident, name) for path, ident, name, _ in found]
-
-    async def remove(self) -> list[str]:
-        token = await self.admin()
-        removed = []
-        for path, ident, name in await self.owned(token):
-            await self.admin_call(token, "DELETE", f"{path}/{ident}")
-            removed.append(f"{path[:-1].replace('-', ' ')} {name}")
-        return removed
-
-    async def person(self, url: str, person: str, password: str) -> str:
-        status, _, body = await self.request("POST", url, form={
-            "grant_type": "password", "client_id": PERSON_CLIENT, "username": person, "password": password,
-            "scope": "openid"})
-        return self.token_of(status, body, f"{person}'s sign-in")
-
-    async def exchange(self, subject: str, secret: str) -> str:
-        """The exchange the connector asks (Decision 5), asked from here."""
-        status, _, body = await self.request("POST", f"/realms/{self.realm}/protocol/openid-connect/token", form={
-            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": subject,
-            "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
-            "requested_token_type": "urn:ietf:params:oauth:token-type:access_token", "audience": AUDIENCE},
-            basic=(CLIENT, secret))
-        return self.token_of(status, body, f"the exchange for {AUDIENCE}")
 
 
 @dataclass
@@ -500,18 +309,8 @@ class Run:
                 and all(c.get("ready") for c in (p.get("status") or {}).get("containerStatuses") or [{}])]
 
     async def until(self, what: str, check, seconds: float, every: float = 2):
-        """Calls ``check`` (awaited) every few seconds until it answers something other than None, up to ``seconds``;
-        its answer and the seconds it took. At the deadline, Failed naming ``what`` and the last thing seen, which
-        ``check`` keeps in its ``seen`` attribute when it has one."""
-        started = time.monotonic()
-        while True:
-            answer = await check()
-            if answer is not None:
-                return answer, time.monotonic() - started
-            if time.monotonic() - started > seconds:
-                seen = short(getattr(check, "seen", None), 900)
-                raise Failed(f"{what}: not within {seconds:.0f} s; last seen {seen}")
-            await asyncio.sleep(every)
+        """connector_e2e.until: ``check`` awaited every few seconds until it answers, up to ``seconds``."""
+        return await connector_e2e.until(what, check, seconds, every)
 
     def phase(self, wanted: str, sentence: str = "", ending: bool = False):
         """A check for ``until``: the version's status once its phase is ``wanted`` and, when given, one of its problems
@@ -565,23 +364,14 @@ class Run:
     async def connector_log(self) -> tuple[list[str], str]:
         """Every container's log of each pod of the connector, the one before a restart too: its pods and the text,
         kept in this process. Not the run's probe, which carries the connector's labels."""
-        pods = (await self.kube.json("get", "pods", "-l", f"{self.selector},!{RUN_LABEL}", "-o", "json",
-                                     quiet=True)).get("items") or []
-        texts = []
-        for pod in pods:
-            name = pod["metadata"]["name"]
-            texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--tail=-1", quiet=True))
-            if any(s.get("restartCount") for s in (pod.get("status") or {}).get("containerStatuses") or []):
-                texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--previous", "--tail=-1",
-                                                 quiet=True))
-        return [p["metadata"]["name"] for p in pods], "\n".join(texts)
+        return await connector_e2e.pod_logs(self.kube, f"{self.selector},!{RUN_LABEL}")
 
     async def fake_log(self) -> str:
-        return await self.kube.run("logs", f"deployment/{FAKE}", "--tail=-1", quiet=True)
+        return await connector_e2e.fake_log(self.kube)
 
     async def fake_lines(self) -> list[dict]:
         """The fake's request lines, one a request, in order."""
-        return [line for line in json_lines(await self.fake_log()) if "http" in line]
+        return await connector_e2e.fake_lines(self.kube)
 
     # --- the person and the probes
 
@@ -708,18 +498,8 @@ class Run:
     # --- writing it
 
     async def feed(self, stdin: str, *words: str) -> str:
-        """kubectl with ``stdin`` on its standard input, where a secret may travel: the command is logged, never what it
-        is fed."""
-        command = self.kube.command(*words)
-        log("$ " + " ".join(command) + " < (standard input)")
-        try:
-            done = await asyncio.to_thread(subprocess.run, command, input=stdin, check=False, capture_output=True,
-                                           text=True, timeout=120)
-        except subprocess.TimeoutExpired:
-            raise Failed(f"kubectl {' '.join(words[:3])}… gave no answer in 120 s") from None
-        if done.returncode != 0:
-            raise Failed(f"kubectl {' '.join(words[:3])}… exited {done.returncode}: {short(done.stderr.strip(), 600)}")
-        return done.stdout
+        """kubectl with ``stdin`` on its standard input, where a secret may travel (connector_e2e.feed)."""
+        return await connector_e2e.feed(self.kube, stdin, *words)
 
     def documents(self) -> list[dict]:
         labels = {RUN_LABEL: RUN}
@@ -740,41 +520,6 @@ class Run:
              "metadata": {"name": self.version_name, "labels": labels},
              "spec": {"airlock": AIRLOCK, "version": VERSION, "connector": {"toolServer": TOOL_SERVER},
                       "tools": TOOLS}},
-        ]
-
-    def fake(self) -> list[dict]:
-        """The fake tool server's objects: the script, its one pod as restricted as the probe, its Service, and a
-        policy that admits the airlock pods on 8080 alone, as the stub model's does, so that what keeps a pod from it
-        is that pod's own policy."""
-        labels = {RUN_LABEL: RUN, "app": FAKE}
-        meta = {"name": FAKE, "labels": labels}
-        return [
-            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta,
-             "data": {FAKE_FILE.name: FAKE_FILE.read_text(encoding="utf-8")}},
-            {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta, "spec": {
-                "replicas": 1, "selector": {"matchLabels": {"app": FAKE}},
-                "template": {"metadata": {"labels": {"app": FAKE}}, "spec": {
-                    "automountServiceAccountToken": False, "enableServiceLinks": False,
-                    "terminationGracePeriodSeconds": 1,
-                    "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
-                                        "seccompProfile": {"type": "RuntimeDefault"}},
-                    "containers": [{
-                        "name": "server", "image": FAKE_IMAGE, "imagePullPolicy": "IfNotPresent",
-                        "command": ["python3", "-I", "-B", "-u", f"/srv/{FAKE_FILE.name}"],
-                        "env": [{"name": "PORT", "value": "8080"}, {"name": "AUDIENCE", "value": AUDIENCE}],
-                        "ports": [{"name": "http", "containerPort": 8080}],
-                        "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
-                        "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "128Mi"}},
-                        "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
-                                            "capabilities": {"drop": ["ALL"]}},
-                        "volumeMounts": [{"name": "script", "mountPath": "/srv", "readOnly": True}]}],
-                    "volumes": [{"name": "script", "configMap": {"name": FAKE}}]}}}},
-            {"apiVersion": "v1", "kind": "Service", "metadata": meta, "spec": {
-                "selector": {"app": FAKE}, "ports": [{"name": "http", "port": 8080, "targetPort": 8080}]}},
-            {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta, "spec": {
-                "podSelector": {"matchLabels": {"app": FAKE}}, "policyTypes": ["Ingress"],
-                "ingress": [{"from": [{"podSelector": {"matchLabels": {ROLE: "airlock"}}}],
-                             "ports": [{"port": 8080, "protocol": "TCP"}]}]}},
         ]
 
     async def remove(self, wait: bool) -> list[str]:
@@ -814,68 +559,21 @@ class Run:
         return "both served versions hold them"
 
     async def fake_deployed(self) -> str:
-        await self.feed(json.dumps({"apiVersion": "v1", "kind": "List", "items": self.fake()}), "create", "-f", "-")
-
-        async def ready():
-            pods = (await self.kube.json("get", "pods", "-l", f"app={FAKE}", "-o", "json", quiet=True)).get("items")
-            live = [p for p in pods or [] if not p["metadata"].get("deletionTimestamp")]
-            states = [s.get("state") or {} for p in live
-                      for s in (p.get("status") or {}).get("containerStatuses") or []]
-            ready.seen = {"pods": [p["metadata"]["name"] for p in live], "states": states}
-            waiting = [s["waiting"].get("reason") for s in states if s.get("waiting")]
-            if any(r in ("ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError") for r in waiting):
-                raise Failed(f"the fake's pod cannot start: {waiting}")
-            done = [p["metadata"]["name"] for p in live
-                    if any(c.get("type") == "Ready" and c.get("status") == "True"
-                           for c in (p.get("status") or {}).get("conditions") or [])]
-            return done[0] if done else None
-        pod, took = await self.until("the fake's pod ready", ready, PULLED)
+        pod, took = await connector_e2e.deploy_fake(self.kube, RUN)
         return (f"ConfigMap, Deployment ({FAKE_IMAGE}), Service {FAKE}:8080 and NetworkPolicy (the airlock pods on "
                 f"8080), labelled {MARK}; its pod {pod} ready after {took:.0f}s")
 
     async def realm(self) -> str:
-        kc, realm = self.keycloak, self.args.realm
-        token = await kc.admin()
-        self.client_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
-        # The secret as it travels to the token endpoint, which a log of the pod's requests would show
-        self.client_basic = basic_credentials(CLIENT, self.client_secret)
-        HIDDEN.update((self.client_secret, self.client_basic))
-        flows_off = {"publicClient": False, "clientAuthenticatorType": "client-secret", "standardFlowEnabled": False,
-                     "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
-                     "serviceAccountsEnabled": False}
-        # 1 and 2: the confidential client that may exchange, its secret written in the request's body alone
-        exchange = await kc.create(token, "clients", {
-            "clientId": CLIENT, "description": MARKED, "enabled": True, "protocol": "openid-connect", **flows_off,
-            "secret": self.client_secret, "attributes": {"standard.token.exchange.enabled": "true"}})
-        # 4: the tool server as a client of its own, and a scope that puts its audience in a token, a default scope of
-        # the exchange's client alone
-        await kc.create(token, "clients", {"clientId": AUDIENCE, "description": MARKED, "enabled": True,
-                                           "protocol": "openid-connect", **flows_off})
-        scope = await kc.create(token, "client-scopes", {
-            "name": AUDIENCE, "description": MARKED, "protocol": "openid-connect",
-            "attributes": {"include.in.token.scope": "false"}})
-        await kc.admin_call(token, "POST", f"client-scopes/{scope}/protocol-mappers/models", {
-            "name": f"{AUDIENCE}-audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
-            "config": {"included.client.audience": AUDIENCE, "access.token.claim": "true",
-                       "id.token.claim": "false"}})
-        await kc.admin_call(token, "PUT", f"clients/{exchange}/default-client-scopes/{scope}")
-        # 3: nothing to do: people's tokens name aisolate already
-        person = await self.person_token()
-        if CLIENT not in audiences(claims_of(person)):
-            raise Failed(f"{self.args.person}'s token names {audiences(claims_of(person))} in its aud, not {CLIENT}: "
-                         "the realm gives people's tokens no aisolate audience, so no exchange can take them")
-        exchanged = await kc.exchange(person, self.client_secret)
-        self.tokens.append(exchanged)
-        got = claims_of(exchanged)
-        said = {"aud": audiences(got), "azp": got.get("azp"), "sub": got.get("sub")}
-        if said != {"aud": [AUDIENCE], "azp": CLIENT, "sub": self.person_sub}:
-            raise Failed(f"the exchange answered a token with {said}, not aud [{AUDIENCE}] alone, azp {CLIENT} and the "
-                         f"person's sub {self.person_sub}")
-        return (f"in realm {realm}: client {CLIENT} (confidential, every flow off, standard token exchange on, its "
-                f"secret made here, not shown), client {AUDIENCE}, client scope {AUDIENCE} (audience mapper, a default "
-                f"scope of {CLIENT} alone), each marked {MARK}; {self.args.person}'s token names aud "
-                f"{audiences(claims_of(person))}, azp {claims_of(person).get('azp')}; an exchange for {AUDIENCE} from "
-                f"here answers aud {said['aud']}, azp {said['azp']}, sub the person's ({self.person_sub})")
+        steps = await self.keycloak.four_steps(self.person_token, self.args.person)
+        self.client_secret, self.client_basic = steps.secret, steps.basic
+        self.tokens.append(steps.exchanged)
+        said = connector_e2e.exchanged_said(steps.exchanged_claims)
+        person = steps.person_claims
+        return (f"in realm {self.args.realm}: client {CLIENT} (confidential, every flow off, standard token exchange "
+                f"on, its secret made here, not shown), client {AUDIENCE}, client scope {AUDIENCE} (audience mapper, a "
+                f"default scope of {CLIENT} alone), each marked {MARK}; {self.args.person}'s token names aud "
+                f"{audiences(person)}, azp {person.get('azp')}; an exchange for {AUDIENCE} from here answers aud "
+                f"{said['aud']}, azp {said['azp']}, sub the person's ({self.person_sub})")
 
     async def write(self) -> str:
         await self.feed(json.dumps({"apiVersion": "v1", "kind": "List", "items": self.documents()}),
@@ -1142,24 +840,19 @@ class Run:
     async def logs_clean(self) -> str:
         pods, text = await self.connector_log()
         fake = await self.fake_log()
-        signatures = [signature(t) for t in self.tokens]
-        held = {"one of the person's tokens": any(t in text for t in self.tokens),
-                "a token's signature alone": any(s in text for s in signatures),
-                "the client's secret": self.client_secret in text,
-                "the client's Basic credentials": self.client_basic in text,
-                "the lending's secret": self.lending_secret in text,
-                "text of a JWT's form": JWT.search(text) is not None}
-        found = [what for what, there in held.items() if there]
-        in_fake = [what for what, there in {"one of the person's tokens": any(t in fake for t in self.tokens),
-                                            "a token's signature alone": any(s in fake for s in signatures),
-                                            "text of a JWT's form": JWT.search(fake) is not None}.items() if there]
-        if found or in_fake:
-            # Named, never shown
-            raise Failed(f"the connector's log holds {found or 'none of them'}; the fake's {in_fake or 'none'}")
-        return (f"{len(text.splitlines())} lines of {', '.join(pods)} hold none of the person's {len(self.tokens)} "
-                f"tokens the run held nor their signatures alone, the client's secret, its Basic credentials, the "
-                f"lending's secret, nor any text of a JWT's form; the fake's {len(fake.splitlines())} lines hold no "
-                "token and no signature")
+        # An empty log, the connector's read from no pod among them, is refused: it would prove nothing. The fake is
+        # looked in for the secrets too, which never reach it
+        looked = none_held({"the connector's log": text, "the fake's log": fake},
+                           {"one of the person's tokens": self.tokens,
+                            "a token's signature alone": [signature(t) for t in self.tokens],
+                            "the client's secret": [self.client_secret],
+                            "the client's Basic credentials": [self.client_basic],
+                            "the lending's secret": [self.lending_secret]})
+        tokens = looked["one of the person's tokens"]
+        return (f"{len(text.splitlines())} lines of {', '.join(pods)} hold none of the person's {tokens} tokens the "
+                f"run held nor their signatures alone, the client's secret, its Basic credentials, the lending's "
+                f"secret, nor any text of a JWT's form; the fake's {len(fake.splitlines())} lines hold none of them "
+                "either")
 
     async def patch_url(self, frm: str, to: str) -> None:
         await self.kube.run("patch", "airlocks.aisolate.dev", AIRLOCK, "--type", "json", "-p", json.dumps([
@@ -1328,7 +1021,7 @@ async def prepare(args: argparse.Namespace) -> Run:
                                + ("" if os.environ.get("E2E_PERSON_PASSWORD") else
                                   f" or no {args.person}-password (or set E2E_PERSON_PASSWORD)"))
         HIDDEN.update((admin_password, run.person_password))
-        keycloak = Keycloak(kube, args.keycloak_service, args.realm, admin_password)
+        keycloak = Keycloak(kube, args.keycloak_service, args.realm, admin_password, MARK, MARKED)
         await keycloak.start()
         run.keycloak = keycloak
         run.users_token_url = (args.users_token_url
