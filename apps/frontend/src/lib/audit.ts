@@ -138,9 +138,12 @@ export type AuditTool = {
 };
 
 /**
- * What a call returned, counted: `3 rows` or `2 passages`, then `cut` when the answer was cut to
- * the bounds; null for a call that returned neither, which is every call of an airlock's own
- * (their rows are shown as a number).
+ * What a call returned, counted with its unit: `3 rows` or `2 passages`, then `cut` when the answer
+ * was cut to the bounds (`truncated` `true`, never another value). Passages are counted on any
+ * entry that holds them; rows only on a connector's own line, which `description_hash` marks (its
+ * entry alone has the key). Null otherwise: the call returned no passages and is no connector's
+ * own, so its rows, if any, read as the bare number in `rows` (a call of an airlock's own, an
+ * exchange's call lent by a connector that returned rows), or it failed and returned nothing.
  */
 export function countOf(t: AuditTool): string | null {
   const [n, one, many] =
@@ -150,7 +153,7 @@ export function countOf(t: AuditTool): string | null {
         ? [t.rows, "row", "rows"]
         : [null, "", ""];
   if (n === null) return null;
-  return `${n} ${n === 1 ? one : many}${t.truncated ? ", cut" : ""}`;
+  return `${n} ${n === 1 ? one : many}${t.truncated === true ? ", cut" : ""}`;
 }
 
 /** A borrowed tool the exchange did not offer the model, and why. */

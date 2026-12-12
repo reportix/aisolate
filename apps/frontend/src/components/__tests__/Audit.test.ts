@@ -1274,10 +1274,54 @@ describe("a connector's lines", () => {
     // Act
     const html = read(view(intact, failed as unknown as AuditDetail));
 
-    // Assert
+    // Assert: the word, and its label beside it
     expect(html).not.toContain(" rows");
     expect(html).not.toContain("Tool description hash");
-    expect(html).toContain("server_unreachable");
+    expect(html).toMatch(
+      />Error<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*>server_unreachable<(?:(?!<\/dd>)[\s\S])*>tool server unreachable</,
+    );
+  });
+
+  it.each<[string, AuditDetail]>([
+    ["call", connectorCallDetail],
+    ["refusal", connectorRefusalDetail],
+  ])(
+    "given_a_connectors_%s_whose_tool_server_is_no_string_when_shown_then_no_tool_server",
+    (_, d) => {
+      // Arrange: a line no pod writes, read as it is
+      const odd = { ...d, event: { ...d.event, tool_server: 7 } } as unknown as AuditDetail;
+
+      // Act
+      const html = view(intact, odd);
+
+      // Assert
+      expect(html).not.toContain("Tool server");
+    },
+  );
+
+  it("given_a_truncated_that_is_no_boolean_when_shown_then_the_count_is_not_cut", () => {
+    // Arrange / Act
+    const html = read(view(intact, tool({ truncated: "yes" }) as unknown as AuditDetail));
+
+    // Assert
+    expect(html).toContain("3 rows");
+    expect(html).not.toContain(", cut");
+  });
+
+  it.each<[string, AuditDetail, string]>([
+    ["a_connectors_call", connectorCallDetail, "3 rows"],
+    [
+      "a_connectors_call_of_passages",
+      tool({ rows: null, passages: 2 }) as AuditDetail,
+      "2 passages",
+    ],
+  ])("given_%s_when_shown_then_its_count_is_what_it_returned", (_, d, said) => {
+    // Arrange / Act
+    const html = view(intact, d);
+
+    // Assert: a count of passages is no count of rows
+    expect(html).toMatch(new RegExp(`>Returned</dt><dd[^>]*>${said}</dd>`));
+    expect(html).not.toContain(">Rows</dt>");
   });
 
   it("given_a_connectors_refusal_when_shown_then_its_tool_server_and_the_lending_entry", () => {
@@ -1324,6 +1368,46 @@ describe("a connector's lines", () => {
     // Assert
     expect(html).toContain("lent by records/archive/v1, an outside tool server");
     expect(html).toContain("2 passages");
+  });
+
+  it("given_an_exchange_with_a_call_lent_by_a_connector_when_shown_then_returned_with_each_unit", () => {
+    // Arrange: an own call's rows beside a connector's passages
+    const [own] = detail.event.tools;
+    const exchange = {
+      ...detail,
+      event: {
+        ...detail.event,
+        tools: [
+          own,
+          {
+            ...own,
+            name: "archive/search_minutes",
+            data_source: "archive",
+            rows: null,
+            passages: 2,
+            lender: { space: "records", airlock: "archive", version: "v1", kind: "connector" },
+          },
+        ],
+      },
+    } as unknown as AuditDetail;
+
+    // Act
+    const html = view(intact, exchange);
+
+    // Assert
+    expect(html).toContain(">Returned</th>");
+    expect(html).not.toContain(">Rows</th>");
+    expect(html).toMatch(/>1 row<\/td>[\s\S]*>2 passages<\/td>/);
+  });
+
+  it("given_an_exchange_with_no_call_lent_by_a_connector_when_shown_then_its_rows_as_a_number", () => {
+    // Arrange / Act
+    const html = view(intact, detail);
+
+    // Assert
+    expect(html).toContain(">Rows</th>");
+    expect(html).not.toContain(">Returned</th>");
+    expect(html).not.toContain(" row<");
   });
 
   it("given_an_exchange_call_lent_by_an_airlock_when_shown_then_no_outside_tool_server", () => {
@@ -1383,6 +1467,18 @@ describe("an event of a lending", () => {
     expect(htmlRefused).toContain("Refused at the lending entry");
     expect(htmlRefused).toContain("planning/workforce-cost");
     expect(htmlRefused).not.toContain("Refused at the tools'");
+  });
+
+  it("givenALentCallOfAnAirlock_whenShown_thenItsCountIsRowsAsANumber", () => {
+    // Arrange: an airlock's lending entry returns rows alone
+    const lent = door({ event: "tool_call", outcome: "answered", borrower }, [call]);
+
+    // Act
+    const html = view(intact, lent);
+
+    // Assert
+    expect(html).toMatch(/>Rows<\/dt><dd[^>]*>1<\/dd>/);
+    expect(html).not.toContain(">Returned</dt>");
   });
 
   it("givenALentCallWithItsBorrowersVersion_whenShown_thenLentToNamesItAsStated", () => {
