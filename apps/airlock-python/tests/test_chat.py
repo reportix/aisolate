@@ -131,7 +131,7 @@ async def test_given_accept_json_when_asked_then_one_document_with_the_twelve_fi
                           "tool_errors", "verification", "revision", "trace_id"]
     assert body["tool_errors"] == []
     assert body["evidence"] == [{"id": "ev-1", "source": "read_my_records", "name": "hr.compensation", "rows": 1,
-                                 "data_source": "hr"}]
+                                 "data_source": "hr", "outside": False}]
     assert body["verification"] == {"verified": False, "verdicts": []}
     assert len(body["trace_id"]) == 32
 
