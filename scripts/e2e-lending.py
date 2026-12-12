@@ -40,7 +40,7 @@
 #      of that trace name the borrower and hold H, the person, sealed.
 #   5. What each side sees. Each lending endpoint counts the borrower's calls today, one or more, by one person, and
 #      lists the borrowing version with its model, the entry lending; the borrower's version answer
-#      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true.
+#      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true, outside: false.
 #   6. A new model. The borrower deployed again with llm: --other-llm (an airlock model naming another model, which is
 #      never asked): one more borrower_version at each lending airlock, with that model; deployed back with its llm, one
 #      more, with the first model. Then its pods are waited for again.
@@ -1002,10 +1002,11 @@ class Run:
             said.append(f"{v.airlock}: {days[0]['calls']} calls by {days[0]['people']} person today, {b.name} with "
                         f"{self.first_model[0]['model']}, lends true")
         version = await self.version_answer(b)
-        wanted = [{"name": v.borrowed, "airlock": v.airlock, "lent": True} for v in self.lenders]
+        # Both lenders lend from a chat version, so neither tool is an outside tool server's
+        wanted = [{"name": v.borrowed, "airlock": v.airlock, "lent": True, "outside": False} for v in self.lenders]
         if version.get("borrowed") != wanted:
             raise Failed(f"the version answer's borrowed is {short(version.get('borrowed'))}, not {wanted}")
-        return f"{'; '.join(said)}; the version answer's borrowed: both lent: true"
+        return f"{'; '.join(said)}; the version answer's borrowed: both lent: true, outside: false"
 
     # Step 6
     async def new_model(self) -> str:
