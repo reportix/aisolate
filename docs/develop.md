@@ -129,15 +129,17 @@ evidence as JSON text (`groundingJson()` and `contentJson()` in Java, `grounding
 evidence names the airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python,
 `hr-contracts` for a tool the version borrows (its `source` is then `hr-contracts/read_headcount`), the connector
 airlock's name for a connector's tool, its passages included, and `""` for an own tool's result and for a context
-preparator's passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the
-rows are the lending airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
-`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed
-tool's result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an
-own tool's. A handler or verifier that tells borrowed rows from an own tool's reads the evidence's lending airlock,
-never the tool's name, and its test builds the borrowed evidence with `Evidence.borrowed`, as the `company-planning`
-template's verifier test does. Java project code reads it with `com.reportix.aisolate.sdk.Json.parse`, Python with
-`json`. The grounded answer is the JSON answer's `{answer, segments, figures, tables, quotes, provenance}`
-([API](api.md#the-chat-endpoint)); a tool's evidence is its result,
+preparator's passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the rows are
+the lending airlock's; a connector's passages hold the connector's own result instead,
+`{entity, row_count, passages, truncated, data_source}`. In a verifier's test,
+`Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python `Evidence.borrowed(id, tool, content_json)`) builds the
+evidence the pod would hand the verifier for that borrowed tool's result, and refuses a tool that is not written
+`<airlock>/<tool>`; the three-argument constructor still builds an own tool's. A handler or verifier that tells borrowed
+rows from an own tool's reads the evidence's lending airlock, never the tool's name, and its test builds the borrowed
+evidence with `Evidence.borrowed`, as the `company-planning` template's verifier test does. Java project code reads it
+with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
+`{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
+its result,
 `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
 `{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
 column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
