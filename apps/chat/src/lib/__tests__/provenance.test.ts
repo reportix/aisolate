@@ -5,17 +5,20 @@ import {
   callWords,
   citedEvidence,
   computedWords,
+  contextOf,
   figureCard,
   groundingOf,
   heading,
   numericColumns,
   plainReason,
+  quoteCard,
   sourceRows,
   ownTitle,
+  tableCard,
   unavailableLines,
 } from "../provenance";
-import type { Grounding, Message, ToolError } from "../types";
-import { markAverage } from "./answers.fixture";
+import type { Evidence, Grounding, Message, Quote, ToolError } from "../types";
+import { markAverage, outsideHeadcount } from "./answers.fixture";
 import { elena, figures, quotes, topTwo } from "./grounding.fixture";
 
 describe("groundingOf", () => {
@@ -229,6 +232,7 @@ describe("plainReason", () => {
   const ctx = {
     call: () => undefined,
     number: (id: string) => (id === "ev-2" ? 1 : id === "ev-3" ? 2 : undefined),
+    outside: () => null,
   };
 
   it.each([
@@ -261,7 +265,7 @@ describe("plainReason", () => {
 });
 
 describe("figureCard", () => {
-  const ctx = { call: () => undefined, number: () => undefined };
+  const ctx = { call: () => undefined, number: () => undefined, outside: () => null };
 
   it.each([
     [undefined, "The model typed this instead of citing it."],
@@ -287,6 +291,181 @@ describe("figureCard", () => {
       expect(card).toBe(expected);
     },
   );
+});
+
+describe("an outside tool server's evidence", () => {
+  // ev-9 is the rows or passages of the outside tool server "archive", lent through a connector.
+  const ctx = {
+    call: () => undefined,
+    number: (id: string) => (id === "ev-9" ? 1 : 2),
+    outside: (id: string) => (id === "ev-9" ? "archive" : null),
+  };
+  const VALUE =
+    "The value is the outside tool server archive's: whom, when and unit were not checked.";
+  const VALUES =
+    "Its values are the outside tool server archive's: whom, when and unit were not checked.";
+
+  it("given_a_figure_of_outside_rows_when_carded_then_the_note", () => {
+    // Arrange
+    const figure = {
+      display: "42",
+      status: "sourced" as const,
+      source: { evidence: "ev-9", entity: "planning.headcount", column: "planned" },
+    };
+
+    // Act
+    const card = figureCard(figure, ctx);
+
+    // Assert
+    expect(card).toBe(`From headcount · planned. ${VALUE}`);
+  });
+
+  it("given_a_computed_figure_with_an_outside_operand_when_carded_then_the_note", () => {
+    // Arrange: one operand from the governed rows of ev-2, the other from the outside rows
+    const figure = {
+      display: "12",
+      status: "computed" as const,
+      computed: {
+        op: "subtract",
+        of: [
+          { evidence: "ev-2", column: "granted", value: "30" },
+          { evidence: "ev-9", column: "taken", value: "18" },
+        ],
+      },
+    };
+
+    // Act
+    const card = figureCard(figure, ctx);
+
+    // Assert
+    expect(card).toBe(`Difference: granted 30 − taken 18. ${VALUES}`);
+  });
+
+  it("given_a_computed_figure_over_two_outside_tool_servers_when_carded_then_both_are_named", () => {
+    // Arrange: ev-8 is the rows of a second outside tool server, "records"
+    const two = { ...ctx, outside: (id: string) => (id === "ev-8" ? "records" : ctx.outside(id)) };
+    const figure = {
+      display: "12",
+      status: "computed" as const,
+      computed: {
+        op: "subtract",
+        of: [
+          { evidence: "ev-9", column: "granted", value: "30" },
+          { evidence: "ev-8", column: "taken", value: "18" },
+        ],
+      },
+    };
+
+    // Act
+    const card = figureCard(figure, two);
+
+    // Assert
+    expect(card).toBe(
+      "Difference: granted 30 − taken 18. Its values are the outside tool servers archive's and records's: whom, when and unit were not checked.",
+    );
+  });
+
+  it("given_a_table_of_outside_rows_when_carded_then_the_note", () => {
+    // Arrange
+    const table = { ...topTwo, evidence: "ev-9" };
+
+    // Act
+    const card = tableCard(table, ctx);
+
+    // Assert
+    expect(card).toBe(`Rows of income. ${VALUES}`);
+  });
+
+  it.each<[string, Partial<Quote>, string]>([
+    ["quoted", { status: "quoted" }, "Quoted from the outside tool server archive's answer"],
+    [
+      "not_in_it",
+      { status: "mismatch", reason: "these words are not in ev-9, passage 1" },
+      "These words aren't in the outside tool server archive's answer",
+    ],
+    [
+      "a_mismatch_without_a_reason",
+      { status: "mismatch", reason: undefined },
+      "These words aren't in the outside tool server archive's answer",
+    ],
+  ])(
+    "given_a_quote_of_outside_passages_%s_when_carded_then_the_tool_servers_answer",
+    (_, over, said) => {
+      // Arrange: a tool's passage has no title and no section
+      const quote: Quote = {
+        id: "q1",
+        status: "quoted",
+        evidence: "ev-9",
+        index: 1,
+        text: "the plan holds 42 people",
+        ...over,
+      };
+
+      // Act
+      const card = quoteCard(quote, ctx);
+
+      // Assert
+      expect(card).toBe(said);
+    },
+  );
+
+  it.each<[string, () => string]>([
+    ["figure", () => figureCard(figures.sourced, ctx)],
+    ["computed_figure", () => figureCard(figures.computed, ctx)],
+    ["table", () => tableCard(topTwo, ctx)],
+    ["quote", () => quoteCard(quotes.quoted, ctx)],
+  ])("given_a_governed_%s_when_carded_then_no_note", (_, card) => {
+    // Arrange / Act
+    const said = card();
+
+    // Assert
+    expect(said).not.toContain("outside");
+    expect(said).not.toContain("not checked");
+  });
+
+  it.each<[string, Partial<Evidence>, Partial<Message>, string]>([
+    ["rows", {}, {}, "2 rows · outside tool server archive"],
+    ["one_row", { row_count: 1 }, {}, "1 row · outside tool server archive"],
+    [
+      "passages",
+      { columns: [] },
+      {
+        segments: [{ quote: "q1" }],
+        figures: [],
+        quotes: [{ id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "42 people" }],
+      },
+      "2 passages · outside tool server archive",
+    ],
+  ])("given_outside_%s_when_listed_then_the_tool_server", (_, ev, grounding, detail) => {
+    // Arrange
+    const [, message] = outsideHeadcount;
+    const read = {
+      ...message,
+      ...grounding,
+      evidence: [{ ...message.evidence[0], ...ev }],
+    };
+
+    // Act
+    const [row] = sourceRows(read, ["ev-1"]);
+
+    // Assert
+    expect([row.label, row.detail]).toEqual(["Headcount", detail]);
+  });
+
+  it("given_outside_rows_when_the_context_is_asked_then_the_tool_servers_id", () => {
+    // Arrange
+    const [, message] = outsideHeadcount;
+    const governed = { ...message.evidence[0], id: "ev-2", outside: false };
+    const ctxOf = contextOf(
+      sourceRows({ ...message, evidence: [...message.evidence, governed] }, []),
+    );
+
+    // Act
+    const said = [ctxOf.outside("ev-1"), ctxOf.outside("ev-2"), ctxOf.outside("ev-3")];
+
+    // Assert
+    expect(said).toEqual(["archive", null, null]);
+  });
 });
 
 describe("ownTitle", () => {

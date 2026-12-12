@@ -34,6 +34,16 @@ export type Evidence = {
   rows?: Record<string, unknown>[];
   /** A document search's passages, as the model read them. */
   passages?: Passage[];
+  /**
+   * The data source the tool read; for an outside tool server's result, the tool server's id. Null
+   * for a context preparator's passages.
+   */
+  data_source?: string | null;
+  /**
+   * The result is an outside tool server's, which a connector lends: no rule of AIsolate's applied
+   * to it, and whom, when and unit of its rows were not checked (design 6.2).
+   */
+  outside?: boolean;
 };
 
 export type Passage = { title: string; section: string; body: string };
@@ -137,7 +147,12 @@ export type Verdict = { handler: string; status: "PASS" | "WARN" | "FAIL"; note?
 
 export type StreamEvent =
   | { type: "tool_call"; id: string; tool: string; args: Record<string, unknown> }
-  | ({ type: "evidence" } & Evidence)
+  // A connector's result sends no rule version, rules or query hash: each null.
+  | ({ type: "evidence" } & Omit<Evidence, "rule_version" | "rules" | "sql_hash"> & {
+        rule_version: string | null;
+        rules: string[] | null;
+        sql_hash: string | null;
+      })
   // `call_id` null: a borrowed tool the airlock could not offer, told before any call.
   | { type: "tool_error"; call_id: string | null; tool: string; error: ToolError }
   | { type: "answer_chunk"; content: string }

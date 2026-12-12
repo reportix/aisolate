@@ -395,3 +395,48 @@ export const dontKnow = answer("What is Mark Hollander's salary?", {
   quotes: [],
   provenance: { status: "no_figures", sourced: 0, computed: 0, unsourced: 0, mismatch: 0 },
 });
+
+const planned = call("call-1", "archive/read_headcount", { quarter: "2026-Q3" });
+
+/**
+ * The planned headcount, from the rows of an outside tool server that a connector lends: the value
+ * is the server's, and whom it is about, its period and its unit were not checked. As the airlock
+ * streams them, no rule of AIsolate's applied and the evidence names the tool server's id.
+ */
+export const outsideHeadcount = answer("What headcount is planned for the third quarter?", {
+  content: "",
+  toolCalls: [{ ...planned, entity: "planning.headcount" }],
+  evidence: [
+    {
+      id: "ev-1",
+      call_id: planned.id,
+      tool: planned.tool,
+      entity: "planning.headcount",
+      row_count: 2,
+      columns: ["team", "planned"],
+      rule_version: "",
+      rules: [],
+      sql_hash: "",
+      data_source: "archive",
+      outside: true,
+    },
+  ],
+  grounded: true,
+  segments: [
+    { text: "The plan for the third quarter is " },
+    { figure: "f1" },
+    { text: " people." },
+  ],
+  figures: [
+    {
+      id: "f1",
+      display: "42",
+      value: "42",
+      status: "sourced",
+      source: { evidence: "ev-1", entity: "planning.headcount", column: "planned" },
+    },
+  ],
+  tables: [],
+  quotes: [],
+  provenance: { status: "all_sourced", sourced: 1, computed: 0, unsourced: 0, mismatch: 0 },
+});

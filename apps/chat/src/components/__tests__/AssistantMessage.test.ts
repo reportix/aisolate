@@ -8,6 +8,7 @@ import {
   markOverdue,
   mismatch,
   northwind,
+  outsideHeadcount,
   unsourced,
 } from "@/lib/__tests__/answers.fixture";
 import { elena, quotes, topTwo } from "@/lib/__tests__/grounding.fixture";
@@ -241,6 +242,34 @@ describe("AssistantMessage", () => {
     expect(html).not.toMatch(/All figures sourced|ok-wash|>Tools</);
   });
 
+  it("given_an_answer_with_an_outside_figure_when_shown_then_every_figure_checked_stays", () => {
+    // Arrange
+    const [, message] = outsideHeadcount;
+
+    // Act
+    const html = render(message);
+
+    // Assert: the line stays true, and the note beside the figure says what was not checked
+    expect(text(html)).toContain("✓ Every figure checked against its source");
+    expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+    expect(text(html)).toContain(
+      "From headcount · planned. The value is the outside tool server archive's: whom, when and unit were not checked.",
+    );
+    expect(text(html)).toContain("1Headcount · 2 rows · outside tool server archive");
+  });
+
+  it("given_an_answer_of_governed_figures_when_shown_then_its_marker_names_no_outside_tool_server", () => {
+    // Arrange
+    const [, message] = elenaSalary;
+
+    // Act
+    const html = render(message);
+
+    // Assert
+    expect(labels(html)).toEqual(["Source 1"]);
+    expect(text(html)).not.toContain("outside");
+  });
+
   it.each([
     ["ElenasSalary", elenaSalary],
     ["MarksOverdueInvoices", markOverdue],
@@ -249,6 +278,7 @@ describe("AssistantMessage", () => {
     ["AnUnsourcedFigure", unsourced],
     ["AMismatch", mismatch],
     ["IDontKnow", dontKnow],
+    ["AnOutsideFigure", outsideHeadcount],
   ])("given%s_whenRendered_thenNoRawIdReachesTheReader", (_, [, message]) => {
     // Arrange / Act
     const shown = text(render(message));

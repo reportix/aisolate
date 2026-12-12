@@ -340,11 +340,17 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
       const label = [ownTitle(quote.title!, userName), quote.section].filter(Boolean).join(" · ");
       return { key: id, label, detail: "document", ...doc };
     }
+    // What an outside tool server returned, and which: no rule of AIsolate's applied to it.
+    const server = outsideServer(ev);
+    const outside =
+      ev && server !== null
+        ? `${count(ev.row_count, holdsPassages(ev, m) ? "passage" : "row")} · outside tool server ${server}`
+        : null;
     if (!call && ev)
       return {
         key: id,
         label: capital(words(ev.tool)),
-        detail: `${count(ev.row_count, "section")} read`,
+        detail: outside ?? `${count(ev.row_count, "section")} read`,
         ...doc,
       };
     const entity =
@@ -352,7 +358,9 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
       tables.find((t) => t.evidence === id)?.entity ??
       figures.find((f) => f.source?.evidence === id)?.source?.entity;
     // The asking user's own row: a figure of it names them, or the tool marked the one row self.
+    // An outside server's row is never the asking user's own: nothing of AIsolate's marked it.
     const own =
+      !outside &&
       ev &&
       call &&
       !(Array.isArray(call.args?.filters) && call.args.filters.length) &&
@@ -368,7 +376,9 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
     return {
       key: id,
       label,
-      detail: none ? "nothing you may read" : own ? "" : ev ? count(ev.row_count, "row") : "",
+      detail:
+        outside ??
+        (none ? "nothing you may read" : own ? "" : ev ? count(ev.row_count, "row") : ""),
       call: call && { tool: call.tool, args: call.args },
       rows: ev?.row_count,
       evidence: ev,
@@ -393,19 +403,71 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
   return [...evidenceRows, ...pending];
 }
 
-/** What the card of a figure needs from the answer around it: the calls and the sources' numbers. */
+/**
+ * What the card of a figure needs from the answer around it: the calls, the sources' numbers, and
+ * the outside tool server an evidence came from.
+ */
 export type Context = {
   call: (evidence: string) => Call | undefined;
   number: (evidence: string) => number | undefined;
+  /** The tool server's id of an outside evidence, else null. */
+  outside: (evidence: string) => string | null;
 };
 
-/** The context of an answer: its calls by evidence, its sources numbered from 1. */
+/** The context of an answer: its calls by evidence, its sources numbered from 1, the outside ones. */
 export function contextOf(rows: SourceRow[]): Context {
   const numbers = new Map(rows.map((r, i) => [r.key, i + 1]));
   return {
     call: (id) => rows.find((r) => r.key === id)?.call,
     number: (id) => numbers.get(id),
+    outside: (id) => outsideServer(rows.find((r) => r.key === id)?.evidence),
   };
+}
+
+/** The tool server's id of an outside tool server's evidence, as the evidence names it; else null. */
+function outsideServer(ev?: Evidence): string | null {
+  return ev?.outside === true && typeof ev.data_source === "string" ? ev.data_source : null;
+}
+
+/**
+ * Whether an outside evidence holds passages rather than rows. A quote cites passages; a
+ * connector's passages arrive from a call with no columns. A kept answer's evidence names neither
+ * its call nor its columns, so there one that no quote cites reads as rows, the form most outside
+ * results take.
+ */
+function holdsPassages(ev: Evidence, { quotes = [] }: Partial<Grounding>): boolean {
+  return (
+    Array.isArray(ev.passages) ||
+    quotes.some((q) => q.evidence === ev.id) ||
+    (ev.call_id !== "" && ev.columns.length === 0)
+  );
+}
+
+/** What was not checked of an outside tool server's values (design 6.2): its rows carry no labels. */
+const NOT_CHECKED = "whom, when and unit were not checked.";
+
+/** The outside tool servers the evidence comes from, each once, in order; none for AIsolate's own. */
+const outsideOf = (evidence: string[], ctx: Context): string[] => [
+  ...new Set(evidence.map(ctx.outside).filter((id): id is string => id !== null)),
+];
+
+/** "the outside tool server archive's"; of two, "the outside tool servers archive's and records's". */
+const servers = (ids: string[]) =>
+  ids.length === 1
+    ? `the outside tool server ${ids[0]}'s`
+    : `the outside tool servers ${ids.map((id) => `${id}'s`).join(" and ")}`;
+
+/**
+ * A card ended with the note of what was not checked: "The value is …" for one cell's figure, "Its
+ * values are …" for a computation over cells and for a table; the card unchanged when none of its
+ * evidence is an outside tool server's. The answer's line that every figure was checked stays: it
+ * remains true, and this says what was not.
+ */
+function withNote(card: string, evidence: string[], ctx: Context, one: boolean): string {
+  const ids = outsideOf(evidence, ctx);
+  if (ids.length === 0) return card;
+  const note = `${one ? "The value is" : "Its values are"} ${servers(ids)}: ${NOT_CHECKED}`;
+  return `${card.endsWith(".") ? card : `${card}.`} ${note}`;
 }
 
 /** A sourced cell in words: "From compensation · Elena Varga · gross salary". */
@@ -514,8 +576,17 @@ export function plainReason(reason: string, ctx: Context): string {
     .replace(/\b\w+_\w+\b/g, (w) => w.replaceAll("_", " "));
 }
 
-/** What a figure's card says, in plain words, never an id. */
+/**
+ * What a figure's card says, in plain words, never an id; ended with the note of what was not
+ * checked when it stands on an outside tool server's rows.
+ */
 export function figureCard(f: Omit<Figure, "id">, ctx: Context): string {
+  const card = cardWords(f, ctx);
+  // A figure the model typed stands on no evidence: its card says so, and nothing else.
+  return f.status === "unsourced" ? card : withNote(card, evidenceOfFigure(f), ctx, !f.computed);
+}
+
+function cardWords(f: Omit<Figure, "id">, ctx: Context): string {
   switch (f.status) {
     case "sourced":
       return f.source ? cellWords(f.source, ctx) : "From the data";
@@ -534,20 +605,32 @@ export function figureCard(f: Omit<Figure, "id">, ctx: Context): string {
   }
 }
 
-/** What a quote's card says: the document and section it is from, or why its words are not there. */
+/**
+ * What a quote's card says: the document and section it is from, or the outside tool server whose
+ * answer it is, or why its words are not there.
+ */
 export function quoteCard(q: Quote, ctx: Context): string {
-  const passage = [q.title, q.section].filter(Boolean).join(" · ") || "its document";
+  const [server] = outsideOf([q.evidence], ctx);
+  const passage = server
+    ? `the outside tool server ${server}'s answer`
+    : [q.title, q.section].filter(Boolean).join(" · ") || "its document";
   if (q.status === "quoted") return `Quoted from ${passage}`;
   if (!q.reason || q.reason.startsWith("these words are not in"))
     return `These words aren't in ${passage}`;
   return `This quote doesn't hold: ${plainReason(q.reason, ctx)}`;
 }
 
-/** What a table's card says: the rows it shows, or why they are not what they claim. */
+/**
+ * What a table's card says: the rows it shows, or why they are not what they claim; ended with the
+ * note of what was not checked when they are an outside tool server's.
+ */
 export function tableCard(t: Table, ctx: Context): string {
   const read = t.call ? callWords(t.call, t.entity) : capital(words(t.entity ?? "data"));
-  if (t.status !== "mismatch") return `Rows of ${lower(read)}`;
-  return `This table doesn't match its source: ${t.reason ? plainReason(t.reason, ctx) : "the check failed"}`;
+  const card =
+    t.status !== "mismatch"
+      ? `Rows of ${lower(read)}`
+      : `This table doesn't match its source: ${t.reason ? plainReason(t.reason, ctx) : "the check failed"}`;
+  return withNote(card, t.evidence ? [t.evidence] : [], ctx, false);
 }
 
 /**

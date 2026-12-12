@@ -233,6 +233,40 @@ describe("reduce", () => {
     expect(next.evidence[0]).toMatchObject({ labels: { row_key: "full_name" }, rows });
   });
 
+  it.each<[string, Partial<Evidence>]>([
+    ["outside", { data_source: "archive", outside: true }],
+    ["governed", { data_source: "hr", outside: false }],
+  ])(
+    "given_an_evidence_event_%s_when_reduced_then_its_outside_and_data_source_are_kept",
+    (_, over) => {
+      // Arrange / Act
+      const next = reduce(streaming(), { type: "evidence", ...ev1, ...over });
+
+      // Assert
+      expect(next.evidence[0]).toMatchObject(over);
+    },
+  );
+
+  it("given_a_connectors_evidence_event_when_reduced_then_its_null_rule_and_query_read_as_none", () => {
+    // Arrange: no rule of AIsolate's applied to an outside server's answer, and no query ran
+    const frame: StreamEvent = {
+      type: "evidence",
+      ...ev1,
+      columns: [],
+      rule_version: null,
+      rules: null,
+      sql_hash: null,
+      data_source: "archive",
+      outside: true,
+    };
+
+    // Act
+    const next = reduce(streaming(), frame);
+
+    // Assert: as a kept answer's evidence reads, never a null where a list is read
+    expect(next.evidence[0]).toMatchObject({ rule_version: "", rules: [], sql_hash: "" });
+  });
+
   it("givenPassagesEvidence_whenReduced_thenThePassagesStayOnTheEvidence", () => {
     // Arrange
     const passages = [{ title: "Handbook", section: "Notice", body: "Three months." }];
