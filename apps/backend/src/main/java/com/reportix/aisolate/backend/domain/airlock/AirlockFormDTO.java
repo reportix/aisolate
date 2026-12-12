@@ -146,6 +146,7 @@ public record AirlockFormDTO(
     errors.addAll(
         ConnectorRules.toolServerProblems(
             toolServers.stream().map(ToolServerFormDTO::toToolServer).toList()));
+    errors.addAll(ToolServerFormDTO.credentialProblems(toolServers));
     return errors;
   }
 

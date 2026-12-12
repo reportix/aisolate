@@ -329,6 +329,38 @@ class DeployServiceTest {
     assertThat(changes).isEqualTo(expected);
   }
 
+  static Stream<Arguments> givenToolServersFromTheForm_whenChanges_thenATypedSecretAloneChanges() {
+    ToolServerFormDTO stored = STORED.toolServers().getFirst();
+    return Stream.of(
+        arguments(named("the stored row", stored), false),
+        arguments(named("the row without its Secret's name", stored.withSecretRef("")), false),
+        arguments(
+            named(
+                "a typed client secret",
+                new ToolServerFormDTO(
+                    stored.id(),
+                    stored.url(),
+                    stored.audience(),
+                    stored.clientId(),
+                    null,
+                    "s3cret-Value-7")),
+            true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenToolServersFromTheForm_whenChanges_thenATypedSecretAloneChanges(
+      ToolServerFormDTO row, boolean expected) {
+    // Arrange: a row without a Secret name keeps the stored one, as a data source's does
+    AirlockFormDTO form = STORED.form().withToolServers(List.of(row));
+
+    // Act
+    boolean changes = DeployService.changes(STORED, form);
+
+    // Assert: a typed secret is always a change, as a typed password is
+    assertThat(changes).isEqualTo(expected);
+  }
+
   @ParameterizedTest
   @CsvSource({"hr-agent,false", "'',true", "hr-agent;ledger-agent,true", "ledger-agent,true"})
   void givenToolCallersFromTheFile_whenChanges_thenTrueWhenTheListDiffers(

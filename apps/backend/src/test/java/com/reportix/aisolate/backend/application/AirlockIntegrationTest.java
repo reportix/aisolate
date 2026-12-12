@@ -688,6 +688,29 @@ class AirlockIntegrationTest {
     assertThat(response.body()).doesNotContain("hunter2");
   }
 
+  @Test
+  @Order(15)
+  void givenNoCluster_whenASecretIsTyped_thenRefused() {
+    // Arrange: a new airlock with a tool server, its client secret typed
+    String typed =
+        """
+        {"id":"hr-archive","name":"Archive","callers":["*"],
+         "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                          "audience":"archive-api","client_secret":"ts-n0-cluster-Q7"}]}
+        """;
+
+    // Act
+    HttpResponse<String> response = post(jasmine, SPACE + "/airlocks", typed);
+
+    // Assert: a secret has nowhere to go without a cluster, and nothing is saved
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "tool_servers[0].client_secret: no cluster is configured to keep it in a Secret");
+    assertThat(response.body()).doesNotContain("ts-n0-cluster-Q7");
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-archive").statusCode()).isEqualTo(404);
+  }
+
   static Stream<Arguments> givenFormJustRead_whenSavedTwiceWithWhatItRead_then200Then409() {
     return Stream.of(
         // The space's own form is the admin's to save

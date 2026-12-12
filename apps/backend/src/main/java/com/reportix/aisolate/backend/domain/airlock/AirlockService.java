@@ -43,11 +43,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Airlocks and their versions as the AIsolate UI edits them, always inside one space, and the
- * versions a deploy saves with their code. A save that brings data source credentials or a model's
- * API key stores them in one transaction with the row: the row, the Airlock resource, the Secrets,
- * then their names in the row ({@link DataSourceSecrets}). A version holds no credential. Every
- * save marks its transaction for the lending record ({@link LendingRecord#changed}), which compares
- * what is lent, and the models of the versions that borrow, just before it commits.
+ * versions a deploy saves with their code. A save that brings data source credentials, a model's
+ * API key or a tool server's client secret stores them in one transaction with the row: the row,
+ * the Airlock resource, the Secrets, then their names in the row ({@link DataSourceSecrets}), last
+ * of the save, after every refusal. A version holds no credential. Every save marks its transaction
+ * for the lending record ({@link LendingRecord#changed}), which compares what is lent, and the
+ * models of the versions that borrow, just before it commits.
  *
  * <p>Every version it answers says which of its borrowed tools are lent to its airlock now ({@link
  * AirlockVersion#borrowed}), worked out from the lending side's rows alone ({@link
@@ -136,6 +137,7 @@ public class AirlockService {
                 + Names.MAX_NAME);
       }
       errors.addAll(secrets.problems(owner, form.llms(), List.of()));
+      errors.addAll(secrets.problems(owner, form.toolServers(), List.of()));
       secrets.requireValid(owner, errors, form.dataSources(), List.of());
       airlocks
           .find(form.id())
@@ -219,9 +221,12 @@ public class AirlockService {
           submitted
               .withDataSources(
                   DataSourceSecrets.keepRefs(stored.dataSources(), submitted.dataSources()))
-              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()));
+              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()))
+              .withToolServers(
+                  DataSourceSecrets.keepRefs(stored.toolServers(), submitted.toolServers()));
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
+      errors.addAll(secrets.problems(owner, form.toolServers(), stored.toolServers()));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
       Space space = spaces.require(spaceId);
       Airlock updated = airlocks.update(id, form);
@@ -234,6 +239,7 @@ public class AirlockService {
       Airlock saved = storeCredentials(updated, form, owner);
       secrets.publishReplaced(stored.dataSources(), saved.dataSources());
       secrets.publishReplaced(stored.llms(), saved.llms());
+      secrets.publishReplaced(stored.toolServers(), saved.toolServers());
       return saved;
     });
   }
@@ -706,6 +712,10 @@ public class AirlockService {
     }
   }
 
+  /**
+   * The Secrets of the logins, then of the models' keys, then of the tool servers' client secrets,
+   * each kind's names written to the row before the next kind's Secrets are made.
+   */
   private Airlock storeCredentials(
       Airlock airlock, AirlockFormDTO form, DataSourceSecrets.Owner owner) {
     Airlock withLogins =
@@ -715,12 +725,19 @@ public class AirlockService {
             airlock,
             () -> clusterSync.findOrCreate(Documents.toAirlock(airlock)),
             refs -> airlocks.updateDataSources(airlock.id(), refs));
+    Airlock withKeys =
+        secrets.storeIfAny(
+            owner,
+            form.llms(),
+            withLogins,
+            () -> clusterSync.findOrCreate(Documents.toAirlock(withLogins)),
+            refs -> airlocks.updateLlms(airlock.id(), refs));
     return secrets.storeIfAny(
         owner,
-        form.llms(),
-        withLogins,
-        () -> clusterSync.findOrCreate(Documents.toAirlock(withLogins)),
-        refs -> airlocks.updateLlms(airlock.id(), refs));
+        form.toolServers(),
+        withKeys,
+        () -> clusterSync.findOrCreate(Documents.toAirlock(withKeys)),
+        refs -> airlocks.updateToolServers(airlock.id(), refs));
   }
 
   private AirlockVersionRepository.Row requireVersion(String airlockId, String version) {

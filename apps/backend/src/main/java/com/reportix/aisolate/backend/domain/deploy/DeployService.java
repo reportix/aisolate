@@ -13,6 +13,7 @@ import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
+import com.reportix.aisolate.backend.domain.airlock.ToolServerFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingChecks;
@@ -234,17 +235,20 @@ public class DeployService {
    * Whether saving the form would change the stored airlock: no save when nothing differs, so a
    * form the AIsolate UI has open is not refused as saved by someone else. Every field of the form
    * counts, the tool callers included, so the deploy reports the airlock updated when the file
-   * changes who may call its tools. A password is always a change: the Secret it replaces is not
-   * read back to compare. A model the UI gave its keys keeps them while the project's row of its id
-   * keeps the provider and the URL. The tool servers are compared as they are: a deploy's form
-   * holds the stored ones ({@link DocumentForms#toAirlockForm}), so they never make a change of it.
+   * changes who may call its tools. A password or a client secret is always a change: the Secret it
+   * replaces is not read back to compare. A model the UI gave its keys keeps them while the
+   * project's row of its id keeps the provider and the URL. The tool servers keep their Secrets as
+   * the models do: a deploy's form holds the stored ones ({@link DocumentForms#toAirlockForm}), so
+   * they never count as a change.
    */
   static boolean changes(Airlock stored, AirlockFormDTO form) {
     AirlockFormDTO wanted =
         form.withDataSources(DataSourceSecrets.keepRefs(stored.dataSources(), form.dataSources()))
-            .withLlms(DataSourceSecrets.keepRefs(stored.llms(), form.llms()));
+            .withLlms(DataSourceSecrets.keepRefs(stored.llms(), form.llms()))
+            .withToolServers(DataSourceSecrets.keepRefs(stored.toolServers(), form.toolServers()));
     return !wanted.equals(stored.form())
-        || wanted.dataSources().stream().anyMatch(DataSourceFormDTO::bringsCredentials);
+        || wanted.dataSources().stream().anyMatch(DataSourceFormDTO::bringsCredentials)
+        || wanted.toolServers().stream().anyMatch(ToolServerFormDTO::bringsCredentials);
   }
 
   private static InvalidFormException prefixed(String document, InvalidFormException refused) {

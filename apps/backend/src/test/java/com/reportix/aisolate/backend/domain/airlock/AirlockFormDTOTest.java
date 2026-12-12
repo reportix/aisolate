@@ -379,22 +379,27 @@ class AirlockFormDTOTest {
     assertThat(form.validate()).isEmpty();
   }
 
+  /** A tool server's row, its secret typed, so the loader's sentences alone are left. */
+  private static String toolServer(String url, String audience) {
+    return "{\"id\":\"archive\",\"url\":\""
+        + url
+        + "\",\"audience\":\""
+        + audience
+        + "\",\"client_secret\":\"s3cret-Value-7\"}";
+  }
+
   static Stream<Arguments> givenToolServersWrittenWrong_whenValidated_thenTheLoadersSentences() {
-    String archive =
-        "{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
-            + "\"audience\":\"archive-api\",\"client_secret\":\"s3cret-Value-7\"}";
+    String archive = toolServer("https://archive.internal.example/mcp", "archive-api");
     return Stream.of(
         arguments(
             named(
                 "plain http outside the cluster",
-                "[{\"id\":\"archive\",\"url\":\"http://archive.internal.example/mcp\","
-                    + "\"audience\":\"archive-api\"}]"),
+                "[" + toolServer("http://archive.internal.example/mcp", "archive-api") + "]"),
             List.of("toolServers[0].url must be https, or http for a service inside the cluster")),
         arguments(
             named(
                 "a blank audience",
-                "[{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
-                    + "\"audience\":\"  \"}]"),
+                "[" + toolServer("https://archive.internal.example/mcp", "  ") + "]"),
             List.of("toolServers[0].audience is required")),
         arguments(
             named("an id twice", "[" + archive + "," + archive + "]"),
@@ -403,14 +408,14 @@ class AirlockFormDTOTest {
         arguments(
             named(
                 "a user in the address",
-                "[{\"id\":\"archive\",\"url\":\"https://u:p4ss@archive.internal.example/mcp\","
-                    + "\"audience\":\"archive-api\"}]"),
+                "["
+                    + toolServer("https://u:p4ss@archive.internal.example/mcp", "archive-api")
+                    + "]"),
             List.of("toolServers[0].url must hold no user, no query and no fragment")),
         arguments(
             named(
                 "plain http to a service inside the cluster",
-                "[{\"id\":\"archive\",\"url\":\"http://archive.records.svc:8080/mcp\","
-                    + "\"audience\":\"archive-api\"}]"),
+                "[" + toolServer("http://archive.records.svc:8080/mcp", "archive-api") + "]"),
             List.of()));
   }
 
@@ -427,9 +432,28 @@ class AirlockFormDTOTest {
     List<String> errors = form.validate();
 
     // Assert: the loader's own sentences, without its "spec.", so the AIsolate UI and the pods
-    // refuse one list alike
+    // refuse one list alike; none holds the address's password or the typed secret
     assertThat(errors).containsExactlyElementsOf(expected);
-    assertThat(errors).noneMatch(error -> error.contains("p4ss"));
+    assertThat(errors)
+        .noneMatch(error -> error.contains("p4ss") || error.contains("s3cret-Value-7"));
+  }
+
+  @Test
+  void givenAToolServerWithNeitherSecretNorSecretName_whenValidated_thenItsSecretIsRequired() {
+    // Arrange: a new tool server, its secret not typed
+    ObjectNode node = (ObjectNode) JSON.readTree(VALID);
+    node.set(
+        "tool_servers",
+        JSON.readTree(
+            "[{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
+                + "\"audience\":\"archive-api\"}]"));
+    AirlockFormDTO form = JSON.treeToValue(node, AirlockFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: in the API's words, as a data source's password is asked for
+    assertThat(errors).containsExactly("tool_servers[0].client_secret: required");
   }
 
   @Test

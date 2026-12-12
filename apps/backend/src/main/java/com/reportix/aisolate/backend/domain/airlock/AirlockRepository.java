@@ -147,9 +147,19 @@ public class AirlockRepository {
     return find(id).orElseThrow();
   }
 
+  /** The Secret names of the tool servers' client secrets a save wrote; not a save of its own. */
+  public Airlock updateToolServers(String id, List<ToolServerFormDTO> rows) {
+    db.sql(
+            "UPDATE airlocks SET definition = jsonb_set(definition, '{tool_servers}', ?::jsonb)"
+                + " WHERE id = ?")
+        .params(json.writeValueAsString(rows), id)
+        .update();
+    return find(id).orElseThrow();
+  }
+
   /**
-   * A global data source or model, or a space's or an airlock's, still names the Secret. A version
-   * holds no credential, so none of its rows can.
+   * A global data source or model, or a space's or an airlock's, or an airlock's tool server, still
+   * names the Secret. A version holds no credential, so none of its rows can.
    */
   public boolean isSecretReferenced(String name) {
     String probe = json.writeValueAsString(List.of(Map.of("secret_ref", name)));
@@ -159,8 +169,9 @@ public class AirlockRepository {
                 + " UNION ALL SELECT 1 FROM spaces WHERE definition->'data_sources' @> ?::jsonb"
                 + " OR definition->'llms' @> ?::jsonb"
                 + " UNION ALL SELECT 1 FROM airlocks WHERE definition->'data_sources' @> ?::jsonb"
-                + " OR definition->'llms' @> ?::jsonb)")
-        .params(name, name, probe, probe, probe, probe)
+                + " OR definition->'llms' @> ?::jsonb"
+                + " OR definition->'tool_servers' @> ?::jsonb)")
+        .params(name, name, probe, probe, probe, probe, probe)
         .query(Boolean.class)
         .single();
   }

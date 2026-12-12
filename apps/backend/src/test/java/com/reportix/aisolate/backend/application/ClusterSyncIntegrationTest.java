@@ -1,9 +1,12 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
+import com.reportix.aisolate.backend.domain.credential.CredentialService;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.identity.testing.Http;
@@ -20,24 +23,34 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
@@ -62,6 +75,7 @@ import tools.jackson.databind.node.ObjectNode;
     properties = {"aisolate.cluster.namespace=aisolate", "aisolate.cluster.resync=PT24H"})
 @Import(ClusterSyncIntegrationTest.MockCluster.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@ExtendWith(OutputCaptureExtension.class)
 class ClusterSyncIntegrationTest {
 
   static KubernetesClient client; // injected by the mock server extension
@@ -121,6 +135,18 @@ class ClusterSyncIntegrationTest {
 
   static final String VARIABLES = "{\"HR_USERNAME\":\"reader\",\"HR_PASSWORD\":\"hunter2\"}";
 
+  static final String SECRETS = "/api/v1/namespaces/aisolate/secrets";
+
+  /** A tool server's client secret, typed once: no answer, log line or Secret name holds it. */
+  static final String CLIENT_SECRET = "ts-Cl13nt-s3cret-Q7";
+
+  /**
+   * A lending of a version no airlock of these tests has: the form passes, the save's end refuses.
+   */
+  static final String LENDS_A_MISSING_VERSION =
+      "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+          + "\"tools\":[\"search_minutes\"]}]}";
+
   /** The airlock's data source block of {@link #DOCUMENTS}: without it the file brings no login. */
   static final String LOGIN =
       DOCUMENTS.substring(DOCUMENTS.indexOf("  dataSources:"), DOCUMENTS.indexOf("---"));
@@ -129,6 +155,8 @@ class ClusterSyncIntegrationTest {
   @Autowired ClusterSyncService clusterSync;
   @Autowired ScheduledTaskHolder scheduled;
   @Autowired CredentialRepository rows;
+  @Autowired CredentialService credentials;
+  @Autowired JdbcClient db;
   private final String jasmine = Tokens.forOperator("jasmine", "password");
   private final String rita = Tokens.forOperator("andrew", "password");
 
@@ -534,6 +562,252 @@ class ClusterSyncIntegrationTest {
             !line.startsWith("GET ")
                 && line.contains("/apis/aisolate.dev/v1/namespaces/aisolate/airlocks"));
     assertThat(resource(AIRLOCKS, "cluster-assistant")).isEqualTo(before);
+  }
+
+  @Test
+  @Order(10)
+  void
+      givenATypedClientSecret_whenTheAirlockIsSaved_thenASecretTheAirlockOwnsHoldsItAndTheRowIsSealed() {
+    // Arrange: the airlock without tool servers; its developer types archive's secret once
+    String id = "cluster-archive";
+    createAirlock(id);
+
+    // Act
+    HttpResponse<String> saved =
+        put(airlockPath(id), archiveForm(id, Map.of("client_secret", CLIENT_SECRET)));
+
+    // Assert: the answer names the Secret and holds nothing of the secret
+    assertThat(saved.statusCode()).isEqualTo(200);
+    JsonNode answer = JSON.readTree(saved.body());
+    String ref = answer.path("tool_servers").path(0).path("secret_ref").asString();
+    assertThat(ref).matches("cluster-lab-" + id + "-ts-archive-[a-z0-9]{6}");
+    assertThat(answer.path("form").path("tool_servers").path(0).path("secret_ref").asString())
+        .isEqualTo(ref);
+    assertThat(holdsTheSecret(saved.body(), CLIENT_SECRET))
+        .as("the secret in the answer")
+        .isFalse();
+    assertThat(saved.body()).doesNotContain("client_secret");
+    // The Secret the Airlock resource owns holds it under the key the pods read
+    GenericKubernetesResource airlock = resource(AIRLOCKS, id);
+    assertThat(toolServerRefOf(airlock)).isEqualTo(ref);
+    Secret secret = client.secrets().inNamespace("aisolate").withName(ref).get();
+    assertThat(secret.getData().keySet()).containsExactly("clientSecret");
+    assertThat(secret.getData().get("clientSecret").equals(encode(CLIENT_SECRET)))
+        .as("the Secret holds the secret as typed")
+        .isTrue();
+    assertThat(secret.getMetadata().getOwnerReferences())
+        .singleElement()
+        .satisfies(owner -> {
+          assertThat(owner.getKind()).isEqualTo("Airlock");
+          assertThat(owner.getName()).isEqualTo(id);
+          assertThat(owner.getUid()).isEqualTo(airlock.getMetadata().getUid());
+        });
+    // One row holds it sealed, and its store is on the record of credentials
+    assertThat(credentialsOf(id)).containsExactly(ref);
+    CredentialRepository.Row row = rows.find(ref).orElseThrow();
+    assertThat(row.kind()).isEqualTo("ts");
+    assertThat(row.ownerKind()).isEqualTo("airlock");
+    assertThat(row.owner()).isEqualTo("cluster-lab/" + id);
+    assertThat(row.itemId()).isEqualTo("archive");
+    assertThat(new String(row.ciphertext(), StandardCharsets.ISO_8859_1).contains(CLIENT_SECRET))
+        .as("the secret in the ciphertext")
+        .isFalse();
+    assertThat(rows.events(ref))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.action()).isEqualTo("stored");
+          assertThat(event.actor()).isEqualTo("jasmine@example.com");
+        });
+  }
+
+  @Test
+  @Order(10)
+  void givenTheRowsAsRead_whenTheAirlockIsSavedAgain_thenTheSecretStaysAndNoEventIsWritten()
+      throws InterruptedException {
+    // Arrange: the form as the AIsolate UI read it, saved from another tab with a new description
+    String id = "cluster-archive-read";
+    String ref = saveArchive(id, CLIENT_SECRET);
+    ObjectNode read = (ObjectNode) JSON.readTree(get(airlockPath(id)).body()).path("form");
+    read.put("description", "Saved from the Overview.");
+    recordedRequests();
+
+    // Act
+    HttpResponse<String> saved = put(airlockPath(id), JSON.writeValueAsString(read));
+    List<String> requests = requestLines();
+
+    // Assert: the tool server stays with its Secret; nothing is made, replaced or recorded
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(JSON.readTree(saved.body()).path("description").asString())
+        .isEqualTo("Saved from the Overview.");
+    assertThat(toolServerOf(saved).path("secret_ref").asString()).isEqualTo(ref);
+    assertThat(requests)
+        .noneMatch(
+            line -> line.startsWith("POST " + SECRETS) || line.startsWith("DELETE " + SECRETS));
+    assertThat(client.secrets().inNamespace("aisolate").withName(ref).get()).isNotNull();
+    assertThat(credentialsOf(id)).containsExactly(ref);
+    assertThat(rows.events(ref))
+        .extracting(CredentialRepository.Event::action)
+        .containsExactly("stored");
+  }
+
+  @ParameterizedTest(name = "a new {0}")
+  @Order(10)
+  @CsvSource({"url, https://records.internal.example/mcp", "audience, records-api"})
+  void givenANewUrlOrAudience_whenSavedWithoutTheSecret_thenItIsKept(String field, String value) {
+    // Arrange: the secret goes to the identity provider alone, never to the tool server
+    String id = "cluster-archive-moved";
+    String ref = saveArchive(id, CLIENT_SECRET);
+
+    // Act
+    HttpResponse<String> saved = put(airlockPath(id), archiveForm(id, Map.of(field, value)));
+
+    // Assert
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(toolServerOf(saved).path("secret_ref").asString()).isEqualTo(ref);
+    assertThat(toolServerOf(saved).path(field).asString()).isEqualTo(value);
+    List<Map<String, Object>> written = resource(AIRLOCKS, id).get("spec", "toolServers");
+    assertThat(written.getFirst()).containsEntry(field, value).containsEntry("secretRef", ref);
+    assertThat(client.secrets().inNamespace("aisolate").withName(ref).get()).isNotNull();
+    assertThat(rows.events(ref))
+        .extracting(CredentialRepository.Event::action)
+        .containsExactly("stored");
+  }
+
+  @Test
+  @Order(10)
+  void givenANewClientId_whenSavedWithoutTheSecret_thenRequiredAgain() {
+    // Arrange: the secret is the secret of the client client_id names, AIsolate's own here
+    String id = "cluster-archive-client";
+    String ref = saveArchive(id, CLIENT_SECRET);
+
+    // Act
+    HttpResponse<String> refused =
+        put(airlockPath(id), archiveForm(id, Map.of("client_id", "records-exchange")));
+
+    // Assert
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(errorsOf(refused))
+        .containsExactly("tool_servers[0].client_secret: required again with a new client_id");
+    assertThat(toolServerOf(get(airlockPath(id))).path("secret_ref").asString()).isEqualTo(ref);
+  }
+
+  static Stream<Arguments> givenANewIdForAKeptSecret_whenSaved_thenItsSecretIsRequired() {
+    return Stream.of(
+        arguments(
+            named("the row as the AIsolate UI adds it", false),
+            "tool_servers[0].client_secret: required"),
+        arguments(
+            named("the old row's Secret name under the new id", true),
+            "tool_servers[0].secret_ref: not a Secret of this airlock"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(10)
+  @MethodSource
+  void givenANewIdForAKeptSecret_whenSaved_thenItsSecretIsRequired(
+      boolean namesTheOldSecret, String expected) {
+    // Arrange: archive's address under another id is a removal and an addition, so the new id's
+    // secret is asked for
+    String id = "cluster-archive-renamed";
+    String ref = saveArchive(id, CLIENT_SECRET);
+    Map<String, String> renamed = new LinkedHashMap<>(Map.of("id", "records"));
+    if (namesTheOldSecret) {
+      renamed.put("secret_ref", ref);
+    }
+
+    // Act
+    HttpResponse<String> refused = put(airlockPath(id), archiveForm(id, renamed));
+
+    // Assert
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(errorsOf(refused)).containsExactly(expected);
+    assertThat(toolServerOf(get(airlockPath(id))).path("id").asString()).isEqualTo("archive");
+  }
+
+  @Test
+  @Order(10)
+  void givenAReplacedSecret_whenSaved_thenTheOldSecretAndRowGoWithADeletedEvent() {
+    // Arrange
+    String id = "cluster-archive-replaced";
+    String old = saveArchive(id, CLIENT_SECRET);
+
+    // Act
+    String renewed = saveArchive(id, "ts-r3placed-Q8");
+
+    // Assert
+    assertThat(renewed).isNotEqualTo(old).matches("cluster-lab-" + id + "-ts-archive-[a-z0-9]{6}");
+    assertThat(client.secrets().inNamespace("aisolate").withName(old).get()).isNull();
+    assertThat(rows.find(old)).isEmpty();
+    assertThat(rows.events(old))
+        .extracting(CredentialRepository.Event::action)
+        .containsExactly("stored", "deleted");
+    Secret secret = client.secrets().inNamespace("aisolate").withName(renewed).get();
+    assertThat(secret.getData().get("clientSecret").equals(encode("ts-r3placed-Q8")))
+        .as("the new Secret holds the new secret")
+        .isTrue();
+    assertThat(credentialsOf(id)).containsExactly(renewed);
+  }
+
+  static Stream<Arguments>
+      givenATypedSecretAndASaveRefusedLate_whenSaved_thenNoSecretNoRowNoEvent() {
+    return Stream.of(
+        arguments(named("a create", "POST"), "cluster-late-new"),
+        arguments(named("an update", "PUT"), "cluster-late"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(10)
+  @MethodSource
+  void givenATypedSecretAndASaveRefusedLate_whenSaved_thenNoSecretNoRowNoEvent(
+      String method, String id) throws InterruptedException {
+    // Arrange: the form passes; its lending names a version the airlock lacks, which the save's
+    // last
+    // check refuses after the row is written
+    if (method.equals("PUT")) {
+      createAirlock(id);
+    }
+    ObjectNode form =
+        (ObjectNode) JSON.readTree(archiveForm(id, Map.of("client_secret", CLIENT_SECRET)));
+    form.set("lending", JSON.readTree(LENDS_A_MISSING_VERSION));
+    String path = method.equals("PUT") ? airlockPath(id) : SPACE_PATH + "/airlocks";
+    recordedRequests();
+
+    // Act
+    HttpResponse<String> refused = send(path, method, JSON.writeValueAsString(form));
+    List<String> requests = requestLines();
+
+    // Assert: no Secret, no sealed row and no stored event outlive the refusal
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(errorsOf(refused))
+        .containsExactly("lending.version v1 is no version of this airlock");
+    assertThat(holdsTheSecret(refused.body(), CLIENT_SECRET))
+        .as("the secret in the answer")
+        .isFalse();
+    assertThat(requests).noneMatch(line -> line.startsWith("POST " + SECRETS));
+    assertThat(client.secrets().inNamespace("aisolate").list().getItems())
+        .extracting(secret -> secret.getMetadata().getName())
+        .noneMatch(name -> name.startsWith("cluster-lab-" + id + "-ts-"));
+    assertThat(credentialsOf(id)).isEmpty();
+    assertThat(credentialEventsOf(id)).isZero();
+  }
+
+  @Test
+  @Order(10)
+  void givenAnotherOwnersSecretName_whenSent_thenRefused() {
+    // Arrange: archive's Secret of one airlock, named in another airlock's new form
+    String source = saveArchive("cluster-archive-source", CLIENT_SECRET);
+    String id = "cluster-archive-other";
+
+    // Act
+    HttpResponse<String> refused =
+        post(SPACE_PATH + "/airlocks", archiveForm(id, Map.of("secret_ref", source)));
+
+    // Assert: an airlock keeps only the Secrets made for it
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(errorsOf(refused))
+        .containsExactly("tool_servers[0].secret_ref: not a Secret of this airlock");
+    assertThat(get(airlockPath(id)).statusCode()).isEqualTo(404);
+    assertThat(client.secrets().inNamespace("aisolate").withName(source).get()).isNotNull();
   }
 
   @Test
@@ -973,6 +1247,44 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
+  @Order(20)
+  void givenEveryPathOfTheSecret_whenRun_thenTheLogHoldsItNowhere(CapturedOutput output) {
+    // Arrange: one secret down every path it takes
+    String secret = "ts-l0g-n0where-Q9";
+    String id = "cluster-archive-logged";
+
+    // Act: a save; a save the cluster refuses; a reveal; a refused reveal (no auth_time)
+    String ref = saveArchive(id, secret);
+    server.expect().post().withPath(SECRETS).andReturn(422, "{}").once();
+    HttpResponse<String> refused =
+        put(airlockPath(id), archiveForm(id, Map.of("client_secret", secret)));
+    CredentialService.Revealed revealed =
+        credentials.reveal(
+            ref,
+            Map.of(
+                "email",
+                "andrew@example.com",
+                "azp",
+                "aisolate-ui",
+                "auth_time",
+                Instant.now().getEpochSecond()));
+    HttpResponse<String> refusedReveal =
+        admin("POST", "/v1/credentials/" + ref + "/reveal", "", null);
+
+    // Assert: each path ran, and nothing written holds the secret, as typed or as a Secret holds it
+    assertThat(errorsOf(refused))
+        .containsExactly(
+            "tool_servers[0].client_secret: the cluster did not take the credentials; nothing was"
+                + " saved");
+    assertThat(secret.equals(revealed.values().get("clientSecret"))).as("revealed").isTrue();
+    assertThat(refusedReveal.statusCode()).isEqualTo(403);
+    // The capture is live: the refusal's own line is in it
+    assertThat(output.getAll())
+        .contains("airlock cluster-lab/" + id + ": the cluster did not take the credentials");
+    assertThat(holdsTheSecret(output.getAll(), secret)).as("the secret in the log").isFalse();
+  }
+
+  @Test
   @Order(22)
   void givenApiServerGone_whenDeployed_thenCredentialsRefusedElseStoredAndReportedNotApplied() {
     // Arrange: the database is the source of truth; the cluster is reported, never required, but
@@ -1006,6 +1318,90 @@ class ClusterSyncIntegrationTest {
                       "username":"reader","password":"%s"}]}
     """
         .formatted(description, password);
+  }
+
+  private static String airlockPath(String id) {
+    return SPACE_PATH + "/airlocks/" + id;
+  }
+
+  /** The airlock as its developer creates it, without tool servers; 409 when it exists. */
+  private void createAirlock(String id) {
+    assertThat(
+            post(SPACE_PATH + "/airlocks", "{\"id\":\"" + id + "\",\"name\":\"Archive\"}")
+                .statusCode())
+        .isIn(201, 409);
+  }
+
+  /**
+   * The airlock {@code id} as the AIsolate UI sends it, with the one tool server archive, {@code
+   * fields} written over the row's own.
+   */
+  private static String archiveForm(String id, Map<String, String> fields) {
+    ObjectNode row =
+        JSON.createObjectNode()
+            .put("id", "archive")
+            .put("url", "https://archive.internal.example/mcp")
+            .put("audience", "archive-api");
+    fields.forEach(row::put);
+    ObjectNode form = JSON.createObjectNode().put("id", id).put("name", "Archive");
+    form.putArray("callers").add("*");
+    form.putArray("tool_servers").add(row);
+    return JSON.writeValueAsString(form);
+  }
+
+  /** The airlock with archive, its client secret typed: the name of the Secret the save made. */
+  private String saveArchive(String id, String secret) {
+    createAirlock(id);
+    HttpResponse<String> saved =
+        put(airlockPath(id), archiveForm(id, Map.of("client_secret", secret)));
+    assertThat(saved.statusCode()).isEqualTo(200);
+    return toolServerOf(saved).path("secret_ref").asString();
+  }
+
+  /** The answer's first tool server. */
+  private static JsonNode toolServerOf(HttpResponse<String> answer) {
+    return JSON.readTree(answer.body()).path("tool_servers").path(0);
+  }
+
+  /** The Secret name of the resource's first tool server. */
+  private static String toolServerRefOf(GenericKubernetesResource resource) {
+    List<Map<String, Object>> toolServers = resource.get("spec", "toolServers");
+    return (String) toolServers.getFirst().get("secretRef");
+  }
+
+  private static List<String> errorsOf(HttpResponse<String> refused) {
+    return JSON.readTree(refused.body())
+        .path("errors")
+        .valueStream()
+        .map(JsonNode::asString)
+        .toList();
+  }
+
+  /**
+   * Whether the text holds the secret as typed or as its Secret holds it, never printing either.
+   */
+  private static boolean holdsTheSecret(String text, String secret) {
+    return text.contains(secret) || text.contains(encode(secret));
+  }
+
+  private static String encode(String value) {
+    return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** The Secrets the credentials table holds sealed for the airlock of cluster-lab. */
+  private List<String> credentialsOf(String airlock) {
+    return db.sql("SELECT secret_ref FROM credentials WHERE owner = ? ORDER BY secret_ref")
+        .param("cluster-lab/" + airlock)
+        .query(String.class)
+        .list();
+  }
+
+  /** How many lines the record of credentials holds of the airlock of cluster-lab. */
+  private long credentialEventsOf(String airlock) {
+    return db.sql("SELECT count(*) FROM credential_events WHERE owner = ?")
+        .param("cluster-lab/" + airlock)
+        .query(Long.class)
+        .single();
   }
 
   /** The HR tools plugin as a project's build writes it. */
