@@ -437,6 +437,51 @@ class ClusterSyncIntegrationTest {
     assertThat(rows.events(ref).getLast().action()).isEqualTo("reveal_refused");
   }
 
+  // A connector's page shows its state: the single answer of a connector carries what the
+  // controller wrote on its AirlockVersion. A list never asks the cluster, and no other version's
+  // state is shown, whatever its resource holds.
+  @Test
+  @Order(10)
+  void givenAConnectorTheControllerHeldBack_whenRead_thenItsAnswerAloneCarriesThatState() {
+    // Arrange: cluster-state defines archive, with a connector and a chat version; the controller
+    // held the connector back for its tool server's host, and runs the chat version
+    String id = "cluster-state";
+    saveArchive(id, CLIENT_SECRET);
+    HttpResponse<String> connector =
+        post(
+            airlockPath(id) + "/versions",
+            "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
+                + "\"tools\":[\"search_minutes\"]}");
+    assertThat(connector.statusCode()).as(connector.body()).isEqualTo(201);
+    HttpResponse<String> chat =
+        post(
+            airlockPath(id) + "/versions",
+            "{\"version\":\"chat\",\"llm\":\"granite\",\"tools\":[]}");
+    assertThat(chat.statusCode()).as(chat.body()).isEqualTo(201);
+    String problem =
+        "AirlockVersion cluster-state-v1: toolServers[archive].url: the host"
+            + " archive.internal.example is not allowed: the admin maps it in"
+            + " platform.egress.hosts or proxies it in platform.egress.proxy.domains";
+    reported(id + "-v1", Map.of("phase", "Invalid", "problems", List.of(problem)));
+    reported(id + "-chat", Map.of("phase", "Ready", "problems", List.of()));
+
+    // Act
+    HttpResponse<String> readConnector = get(airlockPath(id) + "/versions/v1");
+    HttpResponse<String> readChat = get(airlockPath(id) + "/versions/chat");
+    HttpResponse<String> listed = get(airlockPath(id) + "/versions");
+
+    // Assert
+    assertThat(JSON.readTree(readConnector.body()).path("cluster_status"))
+        .isEqualTo(
+            JSON.createObjectNode()
+                .put("phase", "Invalid")
+                .set("problems", JSON.createArrayNode().add(problem)));
+    assertThat(JSON.readTree(readChat.body()).get("cluster_status").isNull()).isTrue();
+    assertThat(JSON.readTree(listed.body()).valueStream().toList())
+        .hasSize(2)
+        .allSatisfy(version -> assertThat(version.get("cluster_status").isNull()).isTrue());
+  }
+
   @Test
   @Order(10)
   void givenGatewayCreatedThroughTheApi_whenApplied_thenItsDocumentHoldsItsBlockAlone() {
@@ -1424,6 +1469,17 @@ class ClusterSyncIntegrationTest {
     Map<String, byte[]> entries = new LinkedHashMap<>(PluginJars.compile(PluginJars.HR_TOOLS));
     entries.putAll(extraEntries);
     return PluginJars.buildJar(entries);
+  }
+
+  /** The controller writes this status on the AirlockVersion of that name, as after a pass. */
+  private static void reported(String name, Map<String, Object> status) {
+    GenericKubernetesResource version = resource(AIRLOCK_VERSIONS, name);
+    version.setAdditionalProperty("status", status);
+    client
+        .genericKubernetesResources(AIRLOCK_VERSIONS)
+        .inNamespace("aisolate")
+        .resource(version)
+        .updateStatus();
   }
 
   private static GenericKubernetesResource resource(ResourceDefinitionContext kind, String name) {

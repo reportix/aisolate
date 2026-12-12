@@ -302,13 +302,14 @@ public class AirlockService {
 
   /**
    * One version, with its borrowed tools, whether each is lent, and their errors since it was
-   * created, over the last day at most ({@link #withBorrowedErrors}).
+   * created, over the last day at most ({@link #withBorrowedErrors}); a connector with its state as
+   * the controller reports it ({@link #withClusterStatus}).
    */
   public AirlockVersion findVersion(String spaceId, String airlockId, String version) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
     AirlockVersionRepository.Row row = requireVersion(airlockId, version);
     AirlockVersion found = buildVersion(row, airlock, spaces.require(spaceId), globals.document());
-    return withBorrowedErrors(spaceId, found);
+    return withClusterStatus(withBorrowedErrors(spaceId, found));
   }
 
   /**
@@ -317,7 +318,8 @@ public class AirlockService {
    */
   public AirlockVersion createVersion(
       String spaceId, String airlockId, VersionFormDTO form, Creator actor) {
-    return withBorrowedErrors(spaceId, createVersion(spaceId, airlockId, form, null, actor));
+    return withClusterStatus(
+        withBorrowedErrors(spaceId, createVersion(spaceId, airlockId, form, null, actor)));
   }
 
   /**
@@ -373,8 +375,9 @@ public class AirlockService {
    */
   public AirlockVersion updateVersion(
       String spaceId, String airlockId, String version, VersionFormDTO form, String ifMatch) {
-    return withBorrowedErrors(
-        spaceId, updateVersion(spaceId, airlockId, version, form, null, ifMatch));
+    return withClusterStatus(
+        withBorrowedErrors(
+            spaceId, updateVersion(spaceId, airlockId, version, form, null, ifMatch)));
   }
 
   /**
@@ -916,6 +919,23 @@ public class AirlockService {
   }
 
   /**
+   * A connector with its state as the controller reports it on its AirlockVersion ({@link
+   * ClusterSyncService#statusOf}), which its page shows; any other version as it is, without asking
+   * the cluster. Called once a save's transaction has committed, as {@link #withBorrowedErrors}: no
+   * row stays locked while the API server answers. Without a state, the answer says none.
+   */
+  private AirlockVersion withClusterStatus(AirlockVersion version) {
+    if (!version.form().isConnector()) {
+      return version;
+    }
+    // Its resource's name, as AirlockVersionRepository.Row#name gives it
+    return clusterSync
+        .statusOf(version.airlockId() + "-" + version.version())
+        .map(version::withClusterStatus)
+        .orElse(version);
+  }
+
+  /**
    * {@link #buildVersion(AirlockVersionRepository.Row, VersionFormDTO, Airlock, Space,
    * GlobalDocument, LentNow)} for one version: its form read once, for what is lent and for the
    * answer.
@@ -929,8 +949,9 @@ public class AirlockService {
   /**
    * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
    * controller resolves them, and its borrowed tools; without the errors of its borrowed tools,
-   * which {@link #withBorrowedErrors} adds to a single version's answer. A connector is never
-   * asked, so it has no endpoint, and runs no model.
+   * which {@link #withBorrowedErrors} adds to a single version's answer, nor a connector's state,
+   * which {@link #withClusterStatus} adds to it. A connector is never asked, so it has no endpoint,
+   * and runs no model.
    *
    * @param form the row's form ({@link VersionFormDTO#from}), read once per answer
    * @param lent what is lent to the version's airlock, and from which connectors ({@link #lentTo})
@@ -976,6 +997,7 @@ public class AirlockService {
         built == null ? null : built.state(),
         built == null ? null : built.invalidReason(),
         borrowed(form, lent),
+        null,
         null);
   }
 }

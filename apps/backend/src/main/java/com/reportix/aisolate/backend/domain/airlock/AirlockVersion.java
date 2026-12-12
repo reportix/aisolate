@@ -32,6 +32,10 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param borrowedErrors the errors of its borrowed tools since it was created, over the last day at
  *     most, by lending airlock; empty when there were none. Null in a list of versions: the single
  *     version's answer alone reads the audit for them; null on it too when that read failed.
+ * @param clusterStatus a connector's state as the controller reports it on its AirlockVersion: its
+ *     page shows it, since a connector can be held back for what no save checks, a host the admin
+ *     has not mapped. Null on any other version, in a list of versions, without a cluster, while
+ *     the controller has written none, and when the read failed.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(
@@ -54,7 +58,8 @@ public record AirlockVersion(
     AirlockVersionRepository.Built.State state,
     String invalidReason,
     List<Borrowed> borrowed,
-    List<BorrowedErrors> borrowedErrors) {
+    List<BorrowedErrors> borrowedErrors,
+    ClusterStatus clusterStatus) {
 
   /**
    * A borrowed tool the version lists ({@code BorrowedTool}), whether the airlock it names lends it
@@ -83,6 +88,19 @@ public record AirlockVersion(
    */
   public record BorrowedErrors(String airlock, Map<String, Long> errors) {}
 
+  /**
+   * What the controller wrote on the version's AirlockVersion after its last pass, as it wrote it.
+   *
+   * @param phase {@code Pending}, {@code Ready} or {@code Invalid}
+   * @param problems its sentences, each naming the resource and the field: why it is held back,
+   *     when Invalid, or what it serves without; empty when none
+   */
+  public record ClusterStatus(String phase, List<String> problems) {
+    public ClusterStatus {
+      problems = problems == null ? List.of() : List.copyOf(problems);
+    }
+  }
+
   /** The same version with these errors of its borrowed tools ({@link #borrowedErrors}). */
   public AirlockVersion withBorrowedErrors(List<BorrowedErrors> errors) {
     return new AirlockVersion(
@@ -105,7 +123,34 @@ public record AirlockVersion(
         state,
         invalidReason,
         borrowed,
-        errors);
+        errors,
+        clusterStatus);
+  }
+
+  /** The same version with this state from the cluster ({@link #clusterStatus}). */
+  public AirlockVersion withClusterStatus(ClusterStatus status) {
+    return new AirlockVersion(
+        airlockId,
+        version,
+        description,
+        revision,
+        endpoint,
+        createdBy,
+        createdByName,
+        createdAt,
+        updatedAt,
+        form,
+        mainLlm,
+        gatewayModels,
+        jar,
+        opened,
+        builtFrom,
+        builtBy,
+        state,
+        invalidReason,
+        borrowed,
+        borrowedErrors,
+        status);
   }
 
   /**

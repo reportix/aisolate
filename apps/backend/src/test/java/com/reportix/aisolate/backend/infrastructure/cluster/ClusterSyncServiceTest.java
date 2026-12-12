@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
@@ -743,6 +744,77 @@ class ClusterSyncServiceTest {
             "POST " + VERSIONS);
   }
 
+  // A connector's page shows its state: a connector held back for what no save checks, a host the
+  // admin has not mapped, is Invalid on its resource with the controller's sentence.
+  @Test
+  void givenAVersionHeldBack_whenItsStatusIsRead_thenInvalidWithItsProblems()
+      throws InterruptedException {
+    // Arrange: the controller held archive-v1 back for its tool server's host
+    String problem =
+        "AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is"
+            + " not allowed: the admin maps it in platform.egress.hosts or proxies it in"
+            + " platform.egress.proxy.domains";
+    createWithStatus("archive-v1", Map.of("phase", "Invalid", "problems", List.of(problem)));
+    ClusterSyncService sync = syncOf();
+    received();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+
+    // Assert: one GET of that resource, the Role's verb
+    assertThat(status).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(problem)));
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .containsExactly("GET " + VERSIONS + "/archive-v1");
+  }
+
+  @Test
+  void givenNoSuchResource_whenRead_thenEmpty() {
+    // Arrange: the cluster holds no archive-v1, not yet or no more
+    ClusterSyncService sync = syncOf();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+
+    // Assert
+    assertThat(status).isEmpty();
+  }
+
+  @Test
+  void givenAVersionTheControllerHasNotReportedOn_whenItsStatusIsRead_thenEmpty() {
+    // Arrange: just applied, no status written on it yet
+    create("archive-v1");
+    ClusterSyncService sync = syncOf();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+
+    // Assert
+    assertThat(status).isEmpty();
+  }
+
+  // The state is an addition to the answer: a read that fails must not fail it, and the log names
+  // what was asked, never what the API server answered.
+  @Test
+  void givenTheServerFails_whenRead_thenEmpty(CapturedOutput output) {
+    // Arrange
+    server
+        .expect()
+        .get()
+        .withPath(VERSIONS + "/archive-v1")
+        .andReturn(500, "{\"message\":\"the-answers-own-body\"}")
+        .always();
+    ClusterSyncService sync = syncOf();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+
+    // Assert
+    assertThat(status).isEmpty();
+    assertThat(output)
+        .contains("the state of AirlockVersion archive-v1 could not be read")
+        .doesNotContain("the-answers-own-body");
+  }
+
   /**
    * What the API server answers when the draft is tried: {@code answer} over the resource sent, and
    * nothing stored. Said by each test, since the mock stores a dry run as it stores a write.
@@ -936,6 +1008,21 @@ class ClusterSyncServiceTest {
     resource.setKind("AirlockVersion");
     resource.setMetadata(new ObjectMetaBuilder().withName(name).withNamespace("aisolate").build());
     resource.setAdditionalProperty("spec", Map.of("airlock", "hr-contracts"));
+    client
+        .genericKubernetesResources(ClusterSyncService.AIRLOCK_VERSIONS)
+        .inNamespace("aisolate")
+        .resource(resource)
+        .create();
+  }
+
+  /** An AirlockVersion the cluster holds under that name, with the status the controller wrote. */
+  private void createWithStatus(String name, Map<String, Object> status) {
+    GenericKubernetesResource resource = new GenericKubernetesResource();
+    resource.setApiVersion("aisolate.dev/v1");
+    resource.setKind("AirlockVersion");
+    resource.setMetadata(new ObjectMetaBuilder().withName(name).withNamespace("aisolate").build());
+    resource.setAdditionalProperty("spec", Map.of("airlock", "archive"));
+    resource.setAdditionalProperty("status", status);
     client
         .genericKubernetesResources(ClusterSyncService.AIRLOCK_VERSIONS)
         .inNamespace("aisolate")

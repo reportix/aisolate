@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.infrastructure.cluster;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.deploy.DeployResultDTO.Cluster;
@@ -604,6 +605,50 @@ public class ClusterSyncService {
       events.publishEvent(new ResourceCreated(kind, name, created.getMetadata().getUid()));
     }
     return created;
+  }
+
+  /**
+   * The state the controller reports on the AirlockVersion of that name: its {@code status.phase}
+   * and {@code status.problems}, read with one {@code GET}, which the backend's Role allows. Empty
+   * without a cluster, when the cluster holds no such resource or the controller has written no
+   * status on it yet, and when the read fails: the state is an addition to an answer, which goes on
+   * without it. A failure is logged naming the resource and the answer's code, never its body.
+   *
+   * @param name the AirlockVersion's {@code metadata.name}, {@code <airlock>-<version>}
+   */
+  public Optional<AirlockVersion.ClusterStatus> statusOf(String name) {
+    if (!properties.enabled()) {
+      return Optional.empty();
+    }
+    GenericKubernetesResource resource;
+    try {
+      resource =
+          client
+              .getObject()
+              .genericKubernetesResources(AIRLOCK_VERSIONS)
+              .inNamespace(properties.namespace())
+              .withName(name)
+              .get();
+    } catch (RuntimeException failed) {
+      // The exception's message may quote what the API server answered: its code alone is logged.
+      log.warn(
+          "the state of AirlockVersion {} could not be read: {}",
+          name,
+          failed instanceof KubernetesClientException answered && answered.getCode() > 0
+              ? "HTTP " + answered.getCode()
+              : failed.getClass().getSimpleName());
+      return Optional.empty();
+    }
+    if (resource == null
+        || !(resource.getAdditionalProperties().get("status") instanceof Map<?, ?> status)
+        || !(status.get("phase") instanceof String phase)) {
+      return Optional.empty();
+    }
+    List<String> problems =
+        status.get("problems") instanceof List<?> listed
+            ? listed.stream().filter(String.class::isInstance).map(String.class::cast).toList()
+            : List.of();
+    return Optional.of(new AirlockVersion.ClusterStatus(phase, problems));
   }
 
   /**

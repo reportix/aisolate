@@ -1920,6 +1920,59 @@ class AirlockIntegrationTest {
     assertThat(chat.path("form").path("connector").isNull()).isTrue();
   }
 
+  // A connector's state is the controller's, on its AirlockVersion: without a cluster there is
+  // none, so the single answer, the save's answers and the list say null, never a made-up phase.
+  @Test
+  @Order(56)
+  void givenNoCluster_whenAConnectorIsRead_thenNoClusterStatus() {
+    // Arrange: an airlock of its own that defines archive
+    String path = SPACE + "/airlocks/state-archive";
+    toolServerAirlock(path);
+
+    // Act: the connector created, saved again, read, and listed
+    HttpResponse<String> created = post(jasmine, path + "/versions", connectorForm("v1", "{}"));
+    HttpResponse<String> saved =
+        put(
+            jasmine,
+            path + "/versions/v1",
+            connectorForm("v1", "{\"description\":\"The minutes, saved again.\"}"));
+    HttpResponse<String> read = get(jasmine, path + "/versions/v1");
+    HttpResponse<String> listed = get(jasmine, path + "/versions");
+
+    // Assert: each answer names cluster_status, and it is null
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    assertThat(listed.statusCode()).as(listed.body()).isEqualTo(200);
+    List<JsonNode> answers = new ArrayList<>();
+    answers.add(JSON.readTree(created.body()));
+    answers.add(JSON.readTree(saved.body()));
+    answers.add(JSON.readTree(read.body()));
+    JSON.readTree(listed.body()).valueStream().forEach(answers::add);
+    assertThat(answers)
+        .hasSize(4)
+        .allSatisfy(answer -> {
+          assertThat(answer.has("cluster_status")).as(answer.toString()).isTrue();
+          assertThat(answer.get("cluster_status").isNull()).as(answer.toString()).isTrue();
+        });
+  }
+
+  @Test
+  @Order(56)
+  void givenAChatVersion_whenRead_thenNoClusterStatus() {
+    // Arrange: the seeded airlock's v1, a chat version
+
+    // Act
+    HttpResponse<String> read = get(jasmine, SEEDED + "/versions/v1");
+
+    // Assert: the key is there for every version, and only a connector's may hold a state
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    JsonNode v1 = JSON.readTree(read.body());
+    assertThat(v1.path("form").path("connector").isNull()).isTrue();
+    assertThat(v1.has("cluster_status")).isTrue();
+    assertThat(v1.get("cluster_status").isNull()).isTrue();
+  }
+
   static Stream<Arguments>
       givenAConnectorsToolServerRenamed_whenTheAirlockIsSaved_thenSentenceThree() {
     // The new id is a new tool server: it asks for its secret, in the same answer
