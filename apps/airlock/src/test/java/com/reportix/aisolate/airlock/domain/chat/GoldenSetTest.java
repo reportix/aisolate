@@ -41,7 +41,8 @@ class GoldenSetTest {
           "company-planning",
           "company-planning-budget",
           "group-subject",
-          "connector-rows");
+          "connector-rows",
+          "connector-passages");
 
   /** Every template's set covers each of these. */
   static final Set<String> ERRORS =
@@ -113,6 +114,7 @@ class GoldenSetTest {
       List<String> reasons = new ArrayList<>();
       grounded.figures().forEach(figure -> reasons.add(String.valueOf(figure.reason())));
       grounded.tables().forEach(table -> reasons.add(String.valueOf(table.reason())));
+      grounded.quotes().forEach(quote -> reasons.add(String.valueOf(quote.reason())));
       assertThat(reasons).anyMatch(reason -> reason.contains(golden.path("reason").asString()));
     }
     // A masked value never stands for a figure, in the text or beside it
@@ -173,6 +175,17 @@ class GoldenSetTest {
     List<Grounding.Passages> documents = new ArrayList<>();
     for (JsonNode evidence : fixture.path("evidence")) {
       String id = evidence.path("id").asString();
+      if (evidence.has("passages") && evidence.has("tool")) {
+        // A tool's passages, a connector's: each a string, with no title and no section
+        List<Passage> passages =
+            JSON
+                .treeToValue(evidence.path("passages"), new TypeReference<List<String>>() {})
+                .stream()
+                .map(text -> new Passage(null, null, text))
+                .toList();
+        documents.add(new Grounding.Passages(id, passages, true));
+        continue;
+      }
       if (evidence.has("passages")) {
         documents.add(
             new Grounding.Passages(

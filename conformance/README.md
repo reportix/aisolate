@@ -2236,6 +2236,11 @@ evidence says `"outside": true`, its `labels` `null` as a connector writes them;
 read. On such a row whom, when and in what unit a figure is are not judged, `self` included, and the row's `self`
 member is never read; the same claims on an airlock's rows without labels are judged as before; the reference, the
 concept, the words beside a figure, a ranking, a table and a computation are checked as for any rows.
+`connector-passages.json`, beside it, holds passages of an outside tool server, read through a connector, under the
+call's evidence id (`ev-2`), beside a document (`ev-1`), a connector's rows (`ev-3`) and an own tool's labelled rows
+(`ev-4`): such evidence says `"outside": true` and names its `tool`, each passage a string. A quote of them is checked
+as a document's; a figure, a table or a computation citing them is a mismatch, `holds passages, not rows: quote it`;
+digits typed from them are unsourced, as from a document; the reasons of a document and of rows are unchanged.
 
 - `evidence[]`, what the exchange gathered before the final turn, in `ev-n` order:
   - a tool result: `id` (`ev-n`), `tool`, `args`, `entity`, `columns[]`, `labels` (`row_key`, `subject`, `period`,
@@ -2243,17 +2248,20 @@ concept, the words beside a figure, a ranking, a table and a computation are che
     absent: no labels), `outside` (`true` for an outside tool server's rows; absent for an airlock's), `rows` as an
     object of row handles (`{"r1": {col: value}}`,
     handles numbered `r1…rn` across the file);
-  - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`).
+  - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`);
+  - a tool's passages, a connector's: `id`, `tool`, `args`, `entity`, `outside` (`true`), `passages[]`, each a string.
 - `cases[]`: `name`, `error` (the error class the case exercises, `correct` for none;
   `typed_text_fact` only in `hospital.json`, the one template that marks fact columns), `question`, `answer` (the
   structured final turn: `text`, `figures[]`, `quotes[]`, `dont_know`), and what grounding must give:
   - `expect`: figure or table id → status (`sourced`, `computed`, `unsourced`, `mismatch`);
-  - `reason` (optional): a substring some figure's reason contains;
+  - `reason` (optional): a substring some figure's, table's or quote's reason contains;
   - `rendered` (optional): the exact answer text the user gets;
   - `quotes` (optional): quote id → `quoted` | `mismatch`.
 
 A runner reads a `null` or absent `labels` as no labels, as the exchange reads a tool result without them, and passes
-`outside` to its rows. Every runner also checks, on every case: `****` never appears in the rendered answer or in any
-figure's `display`, and grounding the same input twice gives the same output. Numbers are exact decimals (Java
-`USE_BIG_DECIMAL_FOR_FLOATS`, Python `parse_float=Decimal`). `GoldenSetTest` additionally checks that every
-template covers every error class but `typed_text_fact`.
+`outside` to its rows. It reads an evidence with both `tool` and `passages` as a tool's passages, each a passage with
+no title and no section, and passes `outside`; an evidence with `passages` and no `tool` is a document. Every runner
+also checks, on every case: `****` never appears in the rendered answer or in any figure's `display`, and grounding
+the same input twice gives the same output. Numbers are exact decimals (Java `USE_BIG_DECIMAL_FOR_FLOATS`, Python
+`parse_float=Decimal`). `GoldenSetTest` additionally checks that every template covers every error class but
+`typed_text_fact`.

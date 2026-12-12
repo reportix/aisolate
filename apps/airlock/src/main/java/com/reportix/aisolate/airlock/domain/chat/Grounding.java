@@ -42,7 +42,8 @@ import java.util.stream.Stream;
  * typed itself flagged. Deterministic: the same answer over the same evidence gives the same
  * result, and no model is asked. What it proves and what it does not: docs/verification.md. On an
  * outside row, an outside tool server's through a connector, whom, when and in what unit a figure
- * is are not judged.
+ * is are not judged. A tool's passages, an outside tool server's through a connector, are quoted as
+ * a document is, and no figure cites them.
  *
  * <p>A figure is {@code sourced} (a cell that resolves, its labels agreeing with what the model
  * claimed), {@code computed} (an operation AIsolate evaluated over such cells, exact decimals), or
@@ -96,8 +97,19 @@ final class Grounding {
     }
   }
 
-  /** The passages of one evidence; index 1 is the first. */
-  record Passages(String evidence, List<Passage> passages) {}
+  /**
+   * The passages of one evidence; index 1 is the first.
+   *
+   * @param outside an outside tool server's passages, through a connector: a tool result that holds
+   *     no row, quoted as a document is (design 6.1)
+   */
+  record Passages(String evidence, List<Passage> passages, boolean outside) {
+
+    /** A document's: a context preparator's or a memory's. */
+    Passages(String evidence, List<Passage> passages) {
+      this(evidence, passages, false);
+    }
+  }
 
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z][A-Za-z0-9_-]*)}");
 
@@ -848,10 +860,13 @@ final class Grounding {
   private Rows rowsOf(String evidence) {
     Rows result = rows.get(evidence);
     if (result == null) {
+      Passages held = passages.get(evidence);
       throw new Mismatch(
-          passages.containsKey(evidence)
-              ? evidence + " is a document, not a tool result: quote it"
-              : "there is no evidence " + evidence + " in this exchange");
+          held == null
+              ? "there is no evidence " + evidence + " in this exchange"
+              : held.outside()
+                  ? evidence + " holds passages, not rows: quote it"
+                  : evidence + " is a document, not a tool result: quote it");
     }
     return result;
   }
