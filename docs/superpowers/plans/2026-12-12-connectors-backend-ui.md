@@ -207,6 +207,10 @@ approval**, with the release of Decision 14.
    not the demo, which has no Helm release and is shared.
 3. **The execution method.**
 
+**Answered at approval (Federico Cavalieri, 2026-12-12): "Approved, as recommended."** Decisions 5, 7 and 10 stand as
+written; the release as Decision 14 has it, the tag and the chart's sync made when he asks; Task 17 on a kind cluster
+built on this machine; executed subagent-driven.
+
 ## Review Focus
 
 1. **A save from any of the airlock's tabs** (Overview's Edit, Models, Data sources, the Lending fields) sends the tool
