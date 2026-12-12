@@ -185,13 +185,15 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
   knows the rows are not all the server had.
 - **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
   ([API](api.md#sse-events)); its rule fields are `null`.
-- **A result with passages is read as passages.** The pod reads them in the one form a connector writes them, and
-  shows the model `{"evidence_id", "passages": [{"index", "text"}]}`, with `"more": true` after `evidence_id` when the
-  connector cut them. A quote of them is checked as a document's is, and a figure, a table or a computation that cites
-  one is refused ([Verification, Passages from an outside tool
-  server](verification.md#passages-from-an-outside-tool-server)). Any result not in the form of rows or of passages is a
-  failed call: the tool error is `failed` and the model is told "the tool server returned an unreadable result";
-  nothing of the result is shown, kept or logged.
+- **A result with passages is read as passages.** The pod reads them in the one form a connector writes them: a JSON
+  object with `entity` and `data_source` as text, `passages` an array of text, `row_count` their number, `truncated`
+  `true` or `false`, `columns`, `rows`, `labels`, `rule_version`, `rules`, `sql_hash` and `obligations_hash` absent or
+  `null`, and no member given twice in any object. It shows the model
+  `{"evidence_id", "passages": [{"index", "text"}]}`, with `"more": true` after `evidence_id` when the connector cut
+  them. A quote of them is checked as a document's is, and a figure, a table or a computation that cites one is refused
+  ([Verification, Passages from an outside tool server](verification.md#passages-from-an-outside-tool-server)). Any
+  result not in the form of rows or of passages is a failed call: the tool error is `failed` and the model is told "the
+  tool server returned an unreadable result"; nothing of the result is shown, kept or logged.
 - **A tool that stops being offered** (the server drops it, or its mark) is not offered from the next exchange, and the
   person is told it was not available.
 

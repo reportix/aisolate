@@ -441,9 +441,9 @@ Content-Type: application/json
 - `provenance`: `status` `all_sourced`, `has_unsourced`, `has_mismatch` or `no_figures`, and the four counts;
   a table counts once. What each check proves: [Verification](verification.md).
 - `evidence` lists provenance only, never rows or text: `source` is the tool (or the context preparator that
-  added passages), `name` what it read (the entity; the preparator again for passages), `rows` the rows or
-  passages it holds, `data_source` the data source a tool read (`null` for a handler's passages; a tool's passages
-  name the tool server's id).
+  added passages), `name` what it read (the entity; for a tool's passages the result's entity, the connector's tool
+  name; the context preparator again for its passages), `rows` the rows or passages it holds, `data_source` the data
+  source a tool read (`null` for a context preparator's passages; a tool's passages name the tool server's id).
 - `tool_errors` lists the tool calls that returned no evidence, as the `tool_error` frames below: `call_id`,
   `tool`, `error`; and, when the airlock borrows tools, each borrowed tool it did not offer the model, with a `call_id`
   of `null`, as the stream told them, before the calls'.
@@ -493,9 +493,9 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - `call_id` is numbered per exchange, so a tool called twice still pairs each result with its call.
 - `outside` is on every `evidence` frame: `true` for the result of an outside tool server, which an airlock borrows
   through a connector ([Connectors](connectors.md)), `false` for everything else (an own tool's result, an airlock's
-  lent tool, a context preparator's passages). It comes right after `data_source` and is set from the lender's `kind` in `borrowed.json`, not
-  from `data_source`. A connector's result names its tool server's id as `data_source`, and the frame has `null`
-  `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
+  lent tool, a context preparator's passages). It comes right after `data_source` and is set from the lender's `kind` in
+  `borrowed.json`, not from `data_source`. A connector's result names its tool server's id as `data_source`, and the
+  frame has `null` `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
 - The tool server's result carries an `obligations_hash` too, the fingerprint of the restrictions the call applied
   ([Security, Audit trail](security.md#audit-trail)); the `evidence` frame does not hold it. It is the audit line's alone, as `rows_hash` is.
 - A tool call that returns no evidence is followed by a `tool_error` frame instead,

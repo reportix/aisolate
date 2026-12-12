@@ -127,8 +127,9 @@ AIsolate's grounding writes every figure of the answer in from the evidence and 
 itself, and every value of a fact column ([Verification](verification.md)). A verifier gets the grounded answer and each
 evidence as JSON text (`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an
 evidence names the airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python,
-`hr-contracts` for a tool the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own
-tool's result and for passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the
+`hr-contracts` for a tool the version borrows (its `source` is then `hr-contracts/read_headcount`), the connector
+airlock's name for a connector's tool, its passages included, and `""` for an own tool's result and for a context
+preparator's passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the
 rows are the lending airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
 `Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed
 tool's result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an
@@ -140,13 +141,14 @@ template's verifier test does. Java project code reads it with `com.reportix.ais
 `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
 `{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
 column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
-result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
-(`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the row filter with its
-bound values, the hidden and masked columns and the minimum group size the governed query applied, which the airlock
-writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries none
-(`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool
-copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no document parser
-and no injection filter: the handler's predicates are the developer's invariant
+result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a verifier as the connector
+wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number. `obligations_hash` is the
+result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the
+row filter with its bound values, the hidden and masked columns and the minimum group size the governed query applied,
+which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds
+itself carries none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default),
+unless the tool copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no
+document parser and no injection filter: the handler's predicates are the developer's invariant
 ([Context preparators](security.md#context-preparators)).
 
 ### Conversations

@@ -149,7 +149,8 @@ name.
 ## See what ran
 
 Every airlock pod logs each exchange: `exchange_start`, `handlers_resolved`, `handler_ran`, `tool_called`
-(with the row count and the evidence id), `verifier_ran` (with the verdict), `exchange_done`; at start,
+(with the row count and the evidence id; `passages=<n>` instead of the row count for a connector's passages),
+`verifier_ran` (with the verdict), `exchange_done`; at start,
 `config_loaded` with the revision. A refusal's reason is logged at WARN. The pod also writes the audit trail, one JSON line
 per exchange and per refused request on its own logger `aisolate.audit` to stdout
 ([Audit trail](security.md#audit-trail), [Audit](audit.md)). Logs name handlers and count rows; they carry no

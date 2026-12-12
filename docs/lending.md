@@ -34,7 +34,8 @@ a team writes, what it sees and what happens when a lending changes.
   passages, in the form any lent tool answers ([Connectors](connectors.md)). The borrowing pod reads a connector's
   result by the `kind` `borrowed.json` gives, never by what the result says of itself, and only in the one form a
   connector writes rows or passages; anything else is a failed call. It judges no claim of whom, when or in what unit
-  on those rows, tells the model when a result was cut, and checks a quote of passages as a document's ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
+  on those rows, tells the model when a result was cut, and checks a quote of passages as a document's
+  ([Connectors](connectors.md#what-the-borrowing-team-sees-now)).
 
 ## Lend a tool
 

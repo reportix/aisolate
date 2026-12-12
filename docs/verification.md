@@ -37,7 +37,7 @@ A placeholder refers to one of:
 | `computed` with `op` `top_n` or `bottom_n`, `by` (`evidence`, `column`) and `rows` | The highest or lowest rows of one tool result, in rank order | The rows' names, in order |
 | `computed` with `op` `max` or `min` and `by` | The highest or lowest value of a column of one tool result, and the row holding it (`rows` names it) | The value |
 | `table` with `evidence`, `rows`, `columns` and an optional `rank` (`op` `top_n` or `bottom_n`, `by` a column) | Rows of one tool result | A markdown table of their cells |
-| a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a document passage | The words, in quotation marks |
+| a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a passage, of a document or of a connector's tool result | The words, in quotation marks |
 
 `about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for
 the asking user's own row; for a value computed over cells, also what every row it is computed from names, such as
@@ -185,12 +185,13 @@ Proven, for every figure marked `sourced` or `computed`:
   value computed over cells may instead be about what every row it is computed from holds. Nothing proves that
   those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
   from an outside tool server](#rows-from-an-outside-tool-server)).
-- A quote of an outside passage has its words in what the tool server answered for the person; nothing proves that the
-  server's text is right.
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
   ([Security, Sealed text](security.md#sealed-text)).
+
+For a quote of an outside passage marked `quoted`: its words are in what the tool server answered for the person;
+nothing proves that the server's text is right.
 
 Not proven:
 
@@ -316,8 +317,8 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ./gradlew :apps:airlock:test --tests '*GoldenSetTest*'
 ```
 
-`connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, in
-another passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
+`connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
+in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
 passage, and a document's passage and rows beside them.
 
 `connector-rows.json` is the set for a connector's rows (24 cases): the claims not judged, `self` included, the checks
