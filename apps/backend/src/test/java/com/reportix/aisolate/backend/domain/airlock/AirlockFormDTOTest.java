@@ -59,7 +59,7 @@ class AirlockFormDTOTest {
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
     return new AirlockFormDTO(
-        id, name, description, roles, callers, null, null, null, null, null, null);
+        id, name, description, roles, callers, null, null, null, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
@@ -70,6 +70,7 @@ class AirlockFormDTOTest {
         List.of(),
         List.of("*"),
         clients,
+        null,
         null,
         null,
         null,
@@ -119,6 +120,7 @@ class AirlockFormDTOTest {
                     null)),
             List.of(
                 new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)),
+            null,
             null,
             null);
 
@@ -375,6 +377,59 @@ class AirlockFormDTOTest {
     // Assert: it lends nothing, and nothing of the block is refused
     assertThat(form.lending()).isNull();
     assertThat(form.validate()).isEmpty();
+  }
+
+  static Stream<Arguments> givenToolServersWrittenWrong_whenValidated_thenTheLoadersSentences() {
+    String archive =
+        "{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
+            + "\"audience\":\"archive-api\",\"client_secret\":\"s3cret-Value-7\"}";
+    return Stream.of(
+        arguments(
+            named(
+                "plain http outside the cluster",
+                "[{\"id\":\"archive\",\"url\":\"http://archive.internal.example/mcp\","
+                    + "\"audience\":\"archive-api\"}]"),
+            List.of("toolServers[0].url must be https, or http for a service inside the cluster")),
+        arguments(
+            named(
+                "a blank audience",
+                "[{\"id\":\"archive\",\"url\":\"https://archive.internal.example/mcp\","
+                    + "\"audience\":\"  \"}]"),
+            List.of("toolServers[0].audience is required")),
+        arguments(
+            named("an id twice", "[" + archive + "," + archive + "]"),
+            List.of("toolServers[1].id archive is listed twice")),
+        // The address can carry a password: the sentence names the field, never what it holds
+        arguments(
+            named(
+                "a user in the address",
+                "[{\"id\":\"archive\",\"url\":\"https://u:p4ss@archive.internal.example/mcp\","
+                    + "\"audience\":\"archive-api\"}]"),
+            List.of("toolServers[0].url must hold no user, no query and no fragment")),
+        arguments(
+            named(
+                "plain http to a service inside the cluster",
+                "[{\"id\":\"archive\",\"url\":\"http://archive.records.svc:8080/mcp\","
+                    + "\"audience\":\"archive-api\"}]"),
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenToolServersWrittenWrong_whenValidated_thenTheLoadersSentences(
+      String toolServers, List<String> expected) {
+    // Arrange: the list as the AIsolate UI sends it
+    ObjectNode node = (ObjectNode) JSON.readTree(VALID);
+    node.set("tool_servers", JSON.readTree(toolServers));
+    AirlockFormDTO form = JSON.treeToValue(node, AirlockFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: the loader's own sentences, without its "spec.", so the AIsolate UI and the pods
+    // refuse one list alike
+    assertThat(errors).containsExactlyElementsOf(expected);
+    assertThat(errors).noneMatch(error -> error.contains("p4ss"));
   }
 
   @Test

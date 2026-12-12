@@ -76,6 +76,7 @@ class DocumentsTest {
             null,
             null,
             conversations,
+            null,
             null),
         1);
   }
@@ -137,10 +138,22 @@ class DocumentsTest {
                 new DataSourceFormDTO(
                     "hr-documents", DB, "hr-space-hr-app-ds-hr-documents-d4e5f6", null, null)),
             null,
+            null,
             null);
     AirlockFormDTO idle =
         new AirlockFormDTO(
-            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null, null, null);
+            "hr-idle",
+            "HR idle",
+            "",
+            List.of(),
+            List.of("*"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
     String deployed =
         """
         {"llm":"granite","prompt":"p","tools":["read_records"],"verifiers":["SalaryVerifier"],
@@ -311,6 +324,71 @@ class DocumentsTest {
                         List.of()))));
   }
 
+  @Test
+  void givenNoToolServer_whenRendered_thenNoToolServersKey() {
+    // Arrange: as every airlock stored before tool servers reads, and every one that defines none
+    Airlock stored = airlock(ConversationsFormDTO.OFF);
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+    JsonNode spec = renderedSpec(stored);
+
+    // Assert: no key, not an empty list, so no stored airlock's document, nor the revision its
+    // pods are served by, changes for them
+    assertThat(stored.form().toolServers()).isEmpty();
+    assertThat(document.spec().toolServers()).isNull();
+    assertThat(spec.has("displayName")).isTrue();
+    assertThat(spec.has("toolServers")).isFalse();
+  }
+
+  @Test
+  void givenOne_whenRendered_thenTheEntryWithoutAClientIdWhenNone() {
+    // Arrange: AIsolate's own client, so no client id; a secret typed in the same save
+    ToolServerFormDTO archive =
+        new ToolServerFormDTO(
+            "archive",
+            "https://archive.internal.example/mcp",
+            "archive-api",
+            "",
+            "hr-space-hr-contracts-ts-archive-k3x9pa",
+            "s3cret-Value-7");
+    Airlock stored =
+        airlock(airlock(ConversationsFormDTO.OFF).form().withToolServers(List.of(archive)), 1);
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+    String yaml = ConfigurationLoader.toYaml(List.of(document));
+    JsonNode spec = YAML.readTree(yaml).path("spec");
+
+    // Assert: the document names the Secret and never holds the secret; the loader reads it back
+    assertThat(document.spec().toolServers())
+        .containsExactly(
+            new AirlockDocument.ToolServer(
+                "archive",
+                "https://archive.internal.example/mcp",
+                "archive-api",
+                null,
+                "hr-space-hr-contracts-ts-archive-k3x9pa"));
+    assertThat(spec.path("toolServers"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"id":"archive","url":"https://archive.internal.example/mcp",
+                  "audience":"archive-api","secretRef":"hr-space-hr-contracts-ts-archive-k3x9pa"}]
+                """));
+    assertThat(yaml).doesNotContain("s3cret-Value-7", "clientSecret", "clientId");
+    assertThat(
+            ConfigurationLoader.parse(
+                    Map.of(
+                        "documents.yaml",
+                        ConfigurationLoader.toYaml(
+                            List.of(GLOBAL, Documents.toSpace(SPACE), document))))
+                .airlocks()
+                .get("hr-contracts")
+                .toolServers())
+        .isEqualTo(document.spec().toolServers());
+  }
+
   /** The revision of the Global, the space and this airlock, as the loader hashes them. */
   private static String revisionWith(AirlockDocument airlock) {
     return ConfigurationLoader.parse(
@@ -338,6 +416,7 @@ class DocumentsTest {
             "",
             List.of(),
             List.of("*"),
+            null,
             null,
             null,
             null,
@@ -395,6 +474,7 @@ class DocumentsTest {
               "",
               List.of(),
               List.of("*"),
+              null,
               null,
               null,
               null,

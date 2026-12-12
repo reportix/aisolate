@@ -277,7 +277,8 @@ class LendingStateIntegrationTest {
         .update();
     airlocks.insert(
         space,
-        new AirlockFormDTO(id, null, null, null, List.of("*"), null, null, null, null, null, block),
+        new AirlockFormDTO(
+            id, null, null, null, List.of("*"), null, null, null, null, null, block, null),
         DEVELOPER);
   }
 

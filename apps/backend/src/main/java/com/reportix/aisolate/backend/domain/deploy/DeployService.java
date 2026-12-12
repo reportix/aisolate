@@ -236,7 +236,8 @@ public class DeployService {
    * counts, the tool callers included, so the deploy reports the airlock updated when the file
    * changes who may call its tools. A password is always a change: the Secret it replaces is not
    * read back to compare. A model the UI gave its keys keeps them while the project's row of its id
-   * keeps the provider and the URL.
+   * keeps the provider and the URL. The tool servers are compared as they are: a deploy's form
+   * holds the stored ones ({@link DocumentForms#toAirlockForm}), so they never make a change of it.
    */
   static boolean changes(Airlock stored, AirlockFormDTO form) {
     AirlockFormDTO wanted =

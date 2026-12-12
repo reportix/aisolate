@@ -147,7 +147,7 @@ class ClusterSyncServiceTest {
         null,
         null,
         new AirlockFormDTO(
-            id, name, "", List.of(), List.of("*"), null, null, null, null, null, null));
+            id, name, "", List.of(), List.of("*"), null, null, null, null, null, null, null));
   }
 
   private static GenericKubernetesResource space(String resourceVersion) {

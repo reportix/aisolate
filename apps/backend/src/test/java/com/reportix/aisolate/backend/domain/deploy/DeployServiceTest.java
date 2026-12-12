@@ -10,6 +10,7 @@ import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.ToolServerFormDTO;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.GlobalDocument;
@@ -262,7 +263,7 @@ class DeployServiceTest {
 
   /**
    * The airlock as stored: one role, any caller, one agent that may call its tools, one data source
-   * with its Secret.
+   * and one tool server, each with its Secret.
    */
   private static final Airlock STORED =
       new Airlock(
@@ -287,7 +288,15 @@ class DeployServiceTest {
                   new DataSourceFormDTO(
                       "hr", "jdbc:postgresql://db:5432/hr", "acme-hr-ds-hr-ab12cd", null, null)),
               null,
-              null));
+              null,
+              List.of(
+                  new ToolServerFormDTO(
+                      "archive",
+                      "https://archive.internal.example/mcp",
+                      "archive-api",
+                      null,
+                      "acme-hr-ts-archive-k3x9pa",
+                      null))));
 
   @ParameterizedTest
   @CsvSource({

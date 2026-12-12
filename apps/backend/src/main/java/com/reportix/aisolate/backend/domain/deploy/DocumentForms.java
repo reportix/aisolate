@@ -255,7 +255,9 @@ public final class DocumentForms {
    * provider or its URL changed; without one the loader refuses it, as the keys are typed in the
    * AIsolate UI alone. So with {@code spec.lending}: written, it replaces the stored block whole
    * ({@code lending: {to: []}} withdraws every entry, the key alone the block); left out, the
-   * stored block stays, so a deploy never withdraws a lending it was not asked to.
+   * stored block stays, so a deploy never withdraws a lending it was not asked to. The tool servers
+   * are always the stored airlock's, the Secrets they name included: a project's Airlock cannot
+   * write them ({@link #scan}), as their secrets are typed in the AIsolate UI alone.
    *
    * @param stored the airlock in the space; null when the deploy creates it
    * @throws InvalidFormException every loader problem, verbatim
@@ -295,6 +297,7 @@ public final class DocumentForms {
                 null,
                 null,
                 null,
+                null,
                 null)
             : stored.form();
     JsonNode writtenAccess = written.path("access");
@@ -314,7 +317,9 @@ public final class DocumentForms {
             : base.dataSources(),
         written.has("conversations") ? conversations(parsed) : base.conversations(),
         // The key alone counts, as for a gateway: written empty or null, it withdraws.
-        written.has("lending") ? LendingFormDTO.of(parsed.spec().lending()) : base.lending());
+        written.has("lending") ? LendingFormDTO.of(parsed.spec().lending()) : base.lending(),
+        // A deploy writes none (the scan refuses the key): the stored ones stay, Secrets and all.
+        base.toolServers());
   }
 
   /**
