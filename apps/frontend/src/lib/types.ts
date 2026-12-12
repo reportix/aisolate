@@ -370,6 +370,8 @@ export type OpenedVersion = {
     data_source: string | null;
     /** The airlock that lends a borrowed tool; null for the version's own. Never whether it is lent. */
     lender: string | null;
+    /** True when that lender lends it now from a connector; false otherwise, and never a claim that it is not lent. */
+    outside: boolean;
   }[];
   /** What a version built from it may pick: its airlock's, space's and AIsolate's; not its own. */
   models: { id: string; model: string }[];
@@ -484,7 +486,14 @@ export type VersionEvent = {
 };
 
 /** A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now. */
-export type Borrowed = { name: string; airlock: string; lent: boolean };
+/**
+ * A tool the version borrows. `outside` is true when the airlock it names lends it to this one now
+ * from a connector, the offer of an outside tool server.
+ */
+export type Borrowed = { name: string; airlock: string; lent: boolean; outside: boolean };
+
+/** A lending airlock, by its space and id. */
+export type AirlockRef = { space: string; airlock: string };
 
 /** The failed borrowed calls and unavailable tools of one lending airlock: each error word with its count. */
 export type BorrowedErrors = { airlock: string; errors: Record<string, number> };
@@ -529,7 +538,7 @@ export type LendingOverview = {
   borrowers: (Borrower & {
     tools: string[];
     lends: boolean;
-    versions: { version: string; models: LendingModel[] }[];
+    versions: { version: string; models: LendingModel[]; connectors: AirlockRef[] }[];
   })[];
   /** The calls lent to each borrowing airlock by UTC day (`YYYY-MM-DD`), the last 30 days. */
   calls: (Borrower & { day: string; calls: number; people: number })[];
@@ -565,6 +574,8 @@ export type LendingEvent = {
   borrowing_version: string | null;
   /** The model that answers that version, empty when none resolves; null on the other events. */
   models: LendingModel[] | null;
+  /** The connectors that lend that version a tool now, by space then airlock; `[]` when none, null on the other events. */
+  connectors: AirlockRef[] | null;
   /** On `withdrawn` only. */
   why: "removed" | "version" | "deleted" | null;
   /**

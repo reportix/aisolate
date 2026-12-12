@@ -66,6 +66,7 @@ describe("BuildEditor", () => {
           description: "",
           data_source: null,
           lender: "hr-contracts",
+          outside: false,
         },
       ],
     });
@@ -77,6 +78,36 @@ describe("BuildEditor", () => {
     expect(html).toMatch(/hr-contracts\/read_headcount[\s\S]*lent by the airlock hr-contracts/);
     expect(html).not.toMatch(/not lent|is lent now/i);
     expect(html.match(/lent by the airlock/g)).toHaveLength(1);
+  });
+
+  it("given_a_tool_lent_by_a_connector_when_shown_then_marked", () => {
+    // Arrange
+    const opened = openedOf({
+      tools: [
+        {
+          name: "records/read_archive",
+          description: "",
+          data_source: null,
+          lender: "records",
+          outside: true,
+        },
+        {
+          name: "hr-contracts/read_headcount",
+          description: "",
+          data_source: null,
+          lender: "hr-contracts",
+          outside: false,
+        },
+      ],
+    });
+
+    // Act
+    const html = editor({ opened });
+
+    // Assert: said of the one alone
+    expect(html).toContain("lent by the airlock records, an outside tool server");
+    expect(html.match(/an outside tool server/g)).toHaveLength(1);
+    expect(html).toContain("lent by the airlock hr-contracts<");
   });
 
   it("given_prompt_over_the_limit_when_rendered_then_the_count_and_the_limit_shown", () => {

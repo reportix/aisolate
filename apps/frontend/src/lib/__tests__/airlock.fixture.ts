@@ -83,12 +83,14 @@ export const openedOf = (over: Partial<OpenedVersion> = {}): OpenedVersion => ({
       description: "Finds the contract of an employee.",
       data_source: "hr",
       lender: null,
+      outside: false,
     },
     {
       name: "holidays",
       description: "Counts the days of leave left.",
       data_source: null,
       lender: null,
+      outside: false,
     },
   ],
   models: [

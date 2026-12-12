@@ -79,7 +79,7 @@ export function BuildEditor({
       about: t.description,
       // A borrowed tool says who lends it, never whether it is lent: that is for its lender to say.
       reads: t.lender
-        ? `lent by the airlock ${t.lender}`
+        ? `lent by the airlock ${t.lender}${t.outside ? ", an outside tool server" : ""}`
         : t.data_source
           ? `reads ${t.data_source}`
           : "reads no data source",

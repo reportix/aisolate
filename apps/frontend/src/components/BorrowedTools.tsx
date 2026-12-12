@@ -44,7 +44,11 @@ export function BorrowedTools({
             <Tr key={b.name}>
               {/* The name is `<airlock>/<tool>`: the tool is what follows the airlock's own id */}
               <Td>{b.name.slice(b.airlock.length + 1)}</Td>
-              <Td>{b.airlock}</Td>
+              <Td>
+                {b.airlock}
+                {/* Inline, as Muted is a block of its own */}
+                {b.outside && <span className="text-ink-tertiary"> (outside tool server)</span>}
+              </Td>
               <Td>{b.lent ? "yes" : "no"}</Td>
             </Tr>
           ))}
