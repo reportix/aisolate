@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -187,28 +188,26 @@ class LendingEventsIntegrationTest {
 
   // A connector is named on the row of a borrowing version alone (V14): every other row is about
   // the lending entry, and a reader that took connectors off it would be told what was never so.
-  @Test
-  void givenConnectorsOnALentRow_whenInserted_thenRefusedByTheCheck() {
-    // Arrange: a lent row naming a connector
+  @ParameterizedTest
+  @EnumSource(mode = EnumSource.Mode.EXCLUDE, names = "BORROWER_VERSION")
+  void givenConnectorsOnARowOfTheEntry_whenInserted_thenRefusedByTheCheck(Event event) {
+    // Arrange: lent, tools_changed, version_moved and withdrawn, each a row as the record writes
+    // it, but naming a connector
     String space = unique("hr");
-    LendingEvent row =
-        new LendingEvent(
-            0,
-            null,
-            JASMINE,
-            Event.LENT,
-            space,
-            "hr-contracts",
-            "v1",
-            new Borrower("planning", "workforce-cost"),
-            READ,
-            null,
-            null,
-            null,
-            null,
-            List.of(new Connector("records", "archive")),
-            null,
-            null);
+    Borrower borrower = new Borrower("planning", "workforce-cost");
+    LendingEvent written =
+        switch (event) {
+          case LENT -> LendingEvent.lent(JASMINE, space, "hr-contracts", "v1", borrower, READ);
+          case TOOLS_CHANGED ->
+              LendingEvent.toolsChanged(JASMINE, space, "hr-contracts", "v1", borrower, BOTH, READ);
+          case VERSION_MOVED ->
+              LendingEvent.versionMoved(JASMINE, space, "hr-contracts", "v2", "v1");
+          case WITHDRAWN ->
+              LendingEvent.withdrawn(
+                  JASMINE, space, "hr-contracts", "v1", borrower, READ, "removed");
+          case BORROWER_VERSION -> throw new IllegalArgumentException("may name connectors");
+        };
+    LendingEvent row = naming(written, List.of(new Connector("records", "archive")));
 
     // Act
     var recorded = assertThatThrownBy(() -> recorded(row));
@@ -259,7 +258,8 @@ class LendingEventsIntegrationTest {
   // lastOfEachEntry is not asserted: on this record alone the planner read it through
   // lending_events_airlock, by a small margin of cost.
   @Test
-  void givenARecord_whenReachedSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
+  void
+      givenARecord_whenReachedSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
     // Arrange, then Act, in one transaction that rolls back: the record and the setting end with it
     String space = unique("hr");
     List<String> plan =
@@ -354,6 +354,27 @@ class LendingEventsIntegrationTest {
   }
 
   /** One row, committed by a transaction that holds nothing else. */
+  /** The row with {@code connectors}, every other column as it was. */
+  private static LendingEvent naming(LendingEvent row, List<Connector> connectors) {
+    return new LendingEvent(
+        row.id(),
+        row.at(),
+        row.actor(),
+        row.event(),
+        row.space(),
+        row.airlock(),
+        row.version(),
+        row.borrower(),
+        row.tools(),
+        row.toolsBefore(),
+        row.versionBefore(),
+        row.borrowingVersion(),
+        row.models(),
+        connectors,
+        row.why(),
+        row.unseen());
+  }
+
   private void recorded(LendingEvent row) {
     transactions.executeWithoutResult(status -> events.record(row));
   }
