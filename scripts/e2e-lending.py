@@ -23,9 +23,9 @@
 #      of it borrows.
 #   3. The borrower deploys with its project's tools, the borrowed ones among them: saved, the cluster applied; this
 #      deploy is the save that writes one borrower_version at each lending airlock (a row after the newest before it),
-#      naming the borrowing version and the model its llm resolves to (over the borrowing airlock's models and its
-#      space's). Then the run waits for the borrowing version's pods, and until the lending Secrets agree on both
-#      lendings, then the kubelet's time (below).
+#      naming the borrowing version, the model its llm resolves to (over the borrowing airlock's models and its
+#      space's) and connectors: [], both lenders lending from chat versions. Then the run waits for the borrowing
+#      version's pods, and until the lending Secrets agree on both lendings, then the kubelet's time (below).
 #   4. It answers from both. The person asks the borrower --question, streamed, at most three times, until the model
 #      called both borrowed tools and its own and the done frame sources a figure from the evidence of each. A lending
 #      failure ends the step at once, never asked again, naming its word, and it is judged before any of the model's
@@ -42,8 +42,8 @@
 #      lists the borrowing version with its model and no connector, the entry lending; the borrower's version answer
 #      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true, outside: false.
 #   6. A new model. The borrower deployed again with llm: --other-llm (an airlock model naming another model, which is
-#      never asked): one more borrower_version at each lending airlock, with that model; deployed back with its llm, one
-#      more, with the first model. Then its pods are waited for again.
+#      never asked): one more borrower_version at each lending airlock, with that model and connectors: []; deployed
+#      back with its llm, one more, with the first model and connectors: []. Then its pods are waited for again.
 #   7. A moved lending version. The Java lender's project deployed as v2 with the same tools and as v3 without --tool
 #      (each its version document alone, so the airlock is not saved); the lending endpoint's moves name v3 lacking the
 #      tool, with the borrower, and v2 lacking nothing; the PUT that moves the block to v3 is refused with
@@ -59,8 +59,9 @@
 #      not_lent of that lending airlock among the last day's errors than before the ask.
 #   9. The record. Each lending airlock's events since the run began (by id), read as the auditor, are exactly the
 #      sequence the steps wrote, newest first: Java: version_moved, borrower_version three times (the first model, the
-#      other, the first), lent; Python: withdrawn, the same three borrower_version, lent; every row the developer's, the
-#      borrower's as written. Read as the developer, the borrower_version rows name no actor.
+#      other, the first, each with connectors: []), lent; Python: withdrawn, the same three borrower_version, lent;
+#      every row the developer's, the borrower's as written. Read as the developer, the borrower_version rows name no
+#      actor.
 #
 # With --setup the run first makes the install ready for step 1, through the backend's API: it deploys a lending
 # version that is missing from its project, puts each lending airlock's block without an entry for the borrower and
@@ -1427,8 +1428,8 @@ async def main() -> None:
                         f"{run.actor} as actor and no borrower_version, {b.airlock} borrowing nothing yet", run.lend,
                    everyone)
         await step(run, f"3. {b.airlock} deploys with the borrowed tools: saved, and this deploy writes one "
-                        "borrower_version at each lender with its model; the Secrets agree", run.borrower_deploys,
-                   everyone)
+                        "borrower_version at each lender with its model and connectors: []; the Secrets agree",
+                   run.borrower_deploys, everyone)
         await step(run, f"4. the person's answer cites {', '.join(run.borrowed_names)} and "
                         f"{', '.join(run.own_tools)}, no borrowed tool erring; the exchange line names each lender "
                         "with rows_hash H, each lender's tool_call line the borrower with H", run.from_both, everyone)
@@ -1436,7 +1437,7 @@ async def main() -> None:
                         "model and no connector; the version answer says both lent: true, outside: false", run.seen,
                    everyone)
         await step(run, f"6. {b.airlock} deployed with llm {args.other_llm}, then back: one borrower_version at each "
-                        "lender each time, with that model", run.new_model, everyone)
+                        "lender each time, with that model and connectors: []", run.new_model, everyone)
         await step(run, f"7. {j.airlock}-v2 and -v3 (without {run.tool}): moves name v3 lacking it, the move to v3 "
                         "refused, the move to v2 one version_moved; asked again, the lent call is v2's",
                    run.moved_version, everyone)
