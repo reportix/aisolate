@@ -38,7 +38,7 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit, urlunsplit
 
-from lending_e2e import HIDDEN, Failed, Kube, Precondition, claims_of, log, short
+from lending_e2e import HIDDEN, JWT, Failed, Kube, Precondition, claims_of, log, short
 
 # The tool server's audience: the fake's, the realm's client and the client scope that puts it in a token
 AUDIENCE = "archive-api"
@@ -227,6 +227,44 @@ async def fake_lines(kube: Kube, pod: str = "") -> list[dict]:
 async def fake_start(kube: Kube, pod: str = "") -> dict:
     """The fake's start line: the port, the audience and the tools it lists unmarked."""
     return next((line for line in json_lines(await fake_log(kube, pod)) if "listening" in line), {})
+
+
+# --- what a run's logs must not hold
+
+async def pod_logs(kube: Kube, selector: str) -> tuple[list[str], str]:
+    """Every container's log of each pod the label selector names, the one before a restart too: the pods' names and
+    the text, kept in this process."""
+    pods = (await kube.json("get", "pods", "-l", selector, "-o", "json", quiet=True)).get("items") or []
+    texts = []
+    for pod in pods:
+        name = pod["metadata"]["name"]
+        texts.append(await kube.run("logs", f"pod/{name}", "--all-containers", "--tail=-1", quiet=True))
+        if any(s.get("restartCount") for s in (pod.get("status") or {}).get("containerStatuses") or []):
+            texts.append(await kube.run("logs", f"pod/{name}", "--all-containers", "--previous", "--tail=-1",
+                                        quiet=True))
+    return [p["metadata"]["name"] for p in pods], "\n".join(texts)
+
+
+def none_held(texts: dict[str, str], held: dict[str, Iterable[str | None]]) -> dict[str, int]:
+    """How many distinct values of each kind ``held`` names were looked for in ``texts`` (by where they were read) and
+    not found, nor any text of a JWT's form; an empty value, one never set, is none. Refused (Failed) when a text holds
+    one, naming where and what, never the value; and when a text is empty, which proves nothing: a log read from no
+    pod, or one that wrote nothing."""
+    empty = [where for where, text in texts.items() if not text.strip()]
+    if empty:
+        raise Failed(f"{' and '.join(empty)} {'is' if len(empty) == 1 else 'are'} empty, which proves nothing")
+    looked = {what: {value for value in values if value} for what, values in held.items()}
+    found = {}
+    for where, text in texts.items():
+        there = [what for what, values in looked.items() if any(value in text for value in values)]
+        if JWT.search(text):
+            there.append("text of a JWT's form")
+        if there:
+            found[where] = there
+    if found:
+        # Named, never shown
+        raise Failed(f"{found}")
+    return {what: len(values) for what, values in looked.items()}
 
 
 # --- the identity provider
@@ -565,6 +603,13 @@ def outside_wrong(evidence: list[dict], outside_tools: Iterable[str]) -> list[st
             wrong.append(f"{entry.get('id')} of {entry.get('source')} says outside {entry.get('outside')!r}, not "
                          f"{str(wanted).lower()}")
     return wrong
+
+
+def missing_sources(evidence: list[dict], sources: Iterable[str]) -> list[str]:
+    """The sources, in the order given, of which the JSON document's evidence holds no entry: a document that lacks one
+    leaves its outside unchecked."""
+    held = {entry.get("source") for entry in evidence}
+    return [source for source in sources if source not in held]
 
 
 def unavailable_of(line: dict | None) -> dict[str, str]:

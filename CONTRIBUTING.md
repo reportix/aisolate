@@ -250,22 +250,24 @@ secret typed and the credential's events (read in the backend's database, which 
 `Ready`. Then the connector lends both tools to the asker, whose deploy with them is the save that writes the chat
 lender's `borrower_version` with `connectors`; the version answer says them `lent` and `outside`; one streamed answer
 holds a sourced figure of `read_budget` (`outside: false`), one of `search_minutes` and a quoted quote of `read_minute`
-(`outside: true`), the JSON document of the same question names each evidence's `outside`, the exchange line's
-archive calls name their lender with `kind: connector` and join the connector's own `tool_call` lines on `rows_hash`,
-and the fake saw only tokens of its own audience for the person. A withdrawal, a lost mark (the fake restarted with
-`UNMARKED=read_minute`) and a stopped server (the fake at zero pods) each leave the exchange line the `unavailable`
-words they must (`not_lent`, `not_lent` for the unmarked tool alone, `failed`), and no connector line of their traces;
-last, the run's own output, the connector's log and the backend's hold no token, client secret, Basic credentials,
-lending secret or password. The admin signs in through the AIsolate UI's client as a browser does (the authorization
-code flow with PKCE, through the realm's login page), since the reveal needs the `auth_time` that a direct grant's token
-lacks. `--setup` readies the install, last asking the asker until the model has read its prompt once, since a model on
-a CPU may take longer over it than the airlock's model read timeout (90 s), and `--clean-up` withdraws the lending and
-deletes the fake and the realm's objects; no API deletes an airlock or a version, so the connector's airlock, its tool
-server and `v1` stay, and the next run saves `v1` again and types a new secret. It needs an install with the chart that seals and maps the fake's
-host, `kubectl` on its namespace (`exec` into the backend's database and `port-forward` to Keycloak included), the
-asker's project built and a model that calls tools, so CI does not run it; its header names its options, the four
-people it signs in as and what it leaves behind. The identity provider's steps, the fake's deployment and the reading
-of its stdout are `scripts/connector_e2e.py`'s, shared with `scripts/e2e-connector.py`, stdlib-only and tested by
+(`outside: true`), the JSON document of the same question names the `outside` of an evidence of each of the three tools,
+the exchange line's archive calls name their lender with `kind: connector` and join the connector's own `tool_call`
+lines on `rows_hash`, and the fake saw only tokens of its own audience for the person. A withdrawal, a lost mark (the
+fake restarted with `UNMARKED=read_minute`) and a stopped server (the fake at zero pods) each leave the exchange line
+the `unavailable` words they must (`not_lent`, `not_lent` for the unmarked tool alone, `failed`), and no connector line
+of their traces; last, the run's own output, the connector's log and the backend's, none of them empty, hold no token,
+client secret, Basic credentials, lending secret or password. The admin signs in through the AIsolate UI's client as a
+browser does (the authorization code flow with PKCE, through the realm's login page), since the reveal needs the
+`auth_time` that a direct grant's token lacks. `--setup` readies the install, last asking the asker until the model has
+read its prompt once, since a model on a CPU may take longer over it than the airlock's model read timeout (90 s); the
+steps' asks share the first part of that prompt alone, the part before the tools the asker lists. `--clean-up` withdraws
+the lending and deletes the fake and the realm's objects; no API deletes an airlock or a version, so the connector's
+airlock, its tool server and `v1` stay, and the next run saves `v1` again and types a new secret. It needs an install
+with the chart that seals and maps the fake's host, `kubectl` on its namespace (`exec` into the backend's database and
+`port-forward` to Keycloak included), the asker's project built and a model that calls tools, so CI does not run it; its
+header names its options, the four people it signs in as and what it leaves behind. The identity provider's steps, the
+fake's deployment, the reading of its stdout and of the connector's log, and the check that no log holds a token or a
+secret are `scripts/connector_e2e.py`'s, shared with `scripts/e2e-connector.py`, stdlib-only and tested by
 `./gradlew pythonTest` (`scripts/test_connector_e2e.py`), as `scripts/lending_e2e.py` is. Lint the scripts with
 `uvx ruff@0.17.6 check scripts/`.
 

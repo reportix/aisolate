@@ -11,18 +11,26 @@ from connector_e2e import (
     RUN_LABEL,
     audiences,
     basic_credentials,
+    cookies_of,
+    evidence_of,
+    exchanged_said,
     fake_objects,
     foreign,
     json_lines,
+    login_action,
     mark_of,
+    missing_sources,
+    none_held,
     outside_wrong,
     quoted_quotes,
+    same_origin,
     signature,
     sourced_figures,
     strays,
     unavailable_of,
 )
 from connector_tool_server import TOOLS, listed
+from lending_e2e import Failed
 
 SEARCH, READ = "archive/search_minutes", "archive/read_minute"
 OUTSIDE = (SEARCH, READ)
@@ -229,3 +237,172 @@ def test_given_the_fakes_request_lines_when_judged_then_those_not_its_own_token_
     # Assert
     assert [json.dumps(line, sort_keys=True) for line in found] == [
         json.dumps(line, sort_keys=True) for line in lines[2:]]
+
+
+@pytest.mark.parametrize(("claims", "said"), [
+    pytest.param({"aud": "archive-api", "azp": "aisolate", "sub": "s-1", "scope": "archive-api", "exp": 1},
+                 {"aud": ["archive-api"], "azp": "aisolate", "sub": "s-1"}, id="what the steps check alone"),
+    pytest.param({"aud": ["archive-api", "aisolate"], "azp": "aisolate", "sub": "s-1"},
+                 {"aud": ["archive-api", "aisolate"], "azp": "aisolate", "sub": "s-1"}, id="two audiences"),
+    pytest.param({}, {"aud": [], "azp": None, "sub": None}, id="none of them"),
+])
+def test_given_an_exchanged_tokens_claims_when_read_then_what_the_steps_check(claims, said):
+    # Arrange: the claims above
+
+    # Act
+    found = exchanged_said(claims)
+
+    # Assert
+    assert found == said
+
+
+LOGIN = "/realms/acme/login-actions/authenticate"
+
+
+@pytest.mark.parametrize(("page", "action"), [
+    pytest.param(f'<form id="kc-form-login" action="http://kc.localhost:8180{LOGIN}?session_code=c&amp;execution=e" '
+                 'method="post">', f"http://kc.localhost:8180{LOGIN}?session_code=c&execution=e",
+                 id="its entities read"),
+    pytest.param(f'<form action="https://elsewhere.example/take" method="post"></form><form method="post" '
+                 f'id="kc-form-login" action="{LOGIN}">', LOGIN, id="the login form's, not another form's"),
+    pytest.param(f'<form id="kc-register-form" action="{LOGIN}">', "", id="no login form"),
+    pytest.param('<form id="kc-form-login" method="post">', "", id="a login form without an action"),
+])
+def test_given_a_login_page_when_its_action_is_read_then_the_login_forms_alone(page, action):
+    # Arrange: the page above
+
+    # Act
+    found = login_action(page)
+
+    # Assert
+    assert found == action
+
+
+TOKEN_URL = "http://keycloak.localhost:18080/realms/acme/protocol/openid-connect/token"
+
+
+@pytest.mark.parametrize(("action", "sent_to"), [
+    pytest.param(f"http://keycloak.localhost:8180{LOGIN}?session_code=c",
+                 f"http://keycloak.localhost:18080{LOGIN}?session_code=c", id="the configured host on another port"),
+    # The admin's password goes to the identity provider's origin alone, whatever origin the page's form names
+    pytest.param(f"https://elsewhere.example{LOGIN}?session_code=c",
+                 f"http://keycloak.localhost:18080{LOGIN}?session_code=c", id="a hostile action on another origin"),
+    pytest.param("//elsewhere.example/take", "http://keycloak.localhost:18080/take", id="a scheme-relative action"),
+    pytest.param("https://someone@elsewhere.example:8443/take", "http://keycloak.localhost:18080/take",
+                 id="a user and a port of its own"),
+    pytest.param(f"{LOGIN}?execution=e", f"http://keycloak.localhost:18080{LOGIN}?execution=e",
+                 id="a relative action"),
+])
+def test_given_a_forms_action_when_sent_then_on_the_identity_providers_origin(action, sent_to):
+    # Arrange: the action above, and TOKEN_URL, the origin the run reaches the identity provider on
+
+    # Act
+    url = same_origin(action, TOKEN_URL)
+
+    # Assert
+    assert url == sent_to
+
+
+@pytest.mark.parametrize(("set_cookies", "cookie"), [
+    pytest.param(["AUTH_SESSION_ID=a1.kc-0; Version=1; Path=/realms/acme/; SameSite=None; Secure; HttpOnly",
+                  "KC_RESTART=r3start; Version=1; Path=/realms/acme/; HttpOnly"],
+                 "AUTH_SESSION_ID=a1.kc-0; KC_RESTART=r3start", id="their attributes left out"),
+    pytest.param(["  KC_STATE_CHECKER=st ; Path=/"], "KC_STATE_CHECKER=st", id="spaces around"),
+    pytest.param(["Secure; HttpOnly", "AUTH_SESSION_ID=a1"], "AUTH_SESSION_ID=a1", id="a header with no name=value"),
+    pytest.param(["KC_AUTH_SESSION_HASH=h=="], "KC_AUTH_SESSION_HASH=h==", id="a value holding ="),
+    pytest.param([], "", id="none"),
+])
+def test_given_set_cookie_headers_when_sent_back_then_each_name_and_value(set_cookies, cookie):
+    # Arrange: the headers above
+
+    # Act
+    found = cookies_of(set_cookies)
+
+    # Assert
+    assert found == cookie
+
+
+def test_given_frames_when_a_tools_evidence_is_read_then_its_evidence_frames_in_order():
+    # Arrange
+    events = [{"type": "tool_call", "tool": SEARCH}, {"type": "evidence", "id": "ev-1", "tool": SEARCH},
+              {"type": "evidence", "id": "ev-2", "tool": READ}, {"type": "evidence", "id": "ev-3", "tool": SEARCH},
+              {"type": "done"}]
+
+    # Act
+    found = evidence_of(events, SEARCH)
+
+    # Assert
+    assert [e["id"] for e in found] == ["ev-1", "ev-3"]
+
+
+SOURCES = ("read_budget", SEARCH, READ)
+
+
+@pytest.mark.parametrize(("evidence", "missing"), [
+    pytest.param([{"source": "read_budget"}, {"source": SEARCH}, {"source": READ}], [], id="each"),
+    # The passages' evidence, whose outside the step checks, may not go unchecked behind the rows'
+    pytest.param([{"source": "read_budget"}, {"source": SEARCH}], [READ], id="the passages' missing"),
+    pytest.param([{"source": "read_budget"}, {"source": READ}], [SEARCH], id="the rows' missing"),
+    pytest.param([{"source": SEARCH}, {"source": READ}, {"source": SEARCH}], ["read_budget"],
+                 id="the governed tool's missing"),
+    pytest.param([], list(SOURCES), id="none"),
+])
+def test_given_a_documents_evidence_when_its_sources_are_asked_for_then_those_it_lacks(evidence, missing):
+    # Arrange: the evidence above
+
+    # Act
+    found = missing_sources(evidence, SOURCES)
+
+    # Assert
+    assert found == missing
+
+
+def test_given_clean_logs_when_judged_then_how_many_distinct_values_were_looked_for():
+    # Arrange: a token held twice, as a run may add the one it already holds, and a password never set
+    held = {"a token": ["tok-1", "tok-1", "tok-2"], "the client's secret": ["s3cret-1"], "a password": ["", None]}
+
+    # Act
+    looked = none_held({"the connector's log": "started\nanswered", "the backend's log": "ready"}, held)
+
+    # Assert: what a step says it looked for counts each value once
+    assert looked == {"a token": 2, "the client's secret": 1, "a password": 0}
+
+
+@pytest.mark.parametrize(("texts", "named"), [
+    pytest.param({"the connector's log": "exchange with s3cret-1", "the backend's log": "ready"},
+                 {"the connector's log": ["the client's secret"]}, id="a secret"),
+    pytest.param({"the connector's log": "started", "the backend's log": "bearer eyJhbGciOiJub25lIn0.eyJ9.c2ln"},
+                 {"the backend's log": ["text of a JWT's form"]}, id="a JWT's form"),
+])
+def test_given_a_log_holding_a_value_when_judged_then_refused_naming_where_and_what(texts, named):
+    # Arrange: the texts above
+
+    # Act
+    with pytest.raises(Failed) as refused:
+        none_held(texts, {"the client's secret": ["s3cret-1"]})
+
+    # Assert: named, never shown
+    said = str(refused.value)
+    leaked = "s3cret-1" in said
+    assert said == str(named)
+    assert not leaked
+
+
+@pytest.mark.parametrize(("texts", "said"), [
+    # A log read from no pod is empty: a run that looked in it proved nothing
+    pytest.param({"the connector's log": "", "the backend's log": "ready"},
+                 "the connector's log is empty, which proves nothing", id="no pod's log"),
+    pytest.param({"the connector's log": "started", "the backend's log": " \n"},
+                 "the backend's log is empty, which proves nothing", id="a blank log"),
+    pytest.param({"the connector's log": "", "the backend's log": ""},
+                 "the connector's log and the backend's log are empty, which proves nothing", id="both"),
+])
+def test_given_an_empty_log_when_judged_then_refused(texts, said):
+    # Arrange: the texts above
+
+    # Act
+    with pytest.raises(Failed) as refused:
+        none_held(texts, {"the client's secret": ["s3cret-1"]})
+
+    # Assert
+    assert str(refused.value) == said

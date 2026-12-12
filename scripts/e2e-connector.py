@@ -57,7 +57,8 @@
 #   12. The connector's log, every container of its pod, holds none of the person's tokens the run held, nor any of
 #       their signatures alone, the client's secret, its Basic credentials (the form it travels in to the identity
 #       provider: Base64 of the id and the secret, each form-encoded) or the lending's secret, nor any text of a JWT's
-#       form; nor does the fake's hold a token or a signature.
+#       form; nor does the fake's. An empty log, the connector's read from no pod among them, fails the step: it would
+#       prove nothing.
 #   13. The tool server's URL at --unmapped-url: Invalid with the host's sentence, its Deployment and Service gone
 #       within a minute of the patch. 14. The URL restored: Ready again.
 #   15. connector.toolServer at ledger: Invalid with "spec.connector.toolServer ledger is no tool server of this
@@ -186,13 +187,13 @@ from connector_e2e import (
     audiences,
     json_lines,
     mark_of,
+    none_held,
     signature,
 )
 from connector_tool_server import MINUTES
 from connector_tool_server import TOOLS as SERVED
 from lending_e2e import (
     HIDDEN,
-    JWT,
     LOG,
     Failed,
     Kube,
@@ -363,16 +364,7 @@ class Run:
     async def connector_log(self) -> tuple[list[str], str]:
         """Every container's log of each pod of the connector, the one before a restart too: its pods and the text,
         kept in this process. Not the run's probe, which carries the connector's labels."""
-        pods = (await self.kube.json("get", "pods", "-l", f"{self.selector},!{RUN_LABEL}", "-o", "json",
-                                     quiet=True)).get("items") or []
-        texts = []
-        for pod in pods:
-            name = pod["metadata"]["name"]
-            texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--tail=-1", quiet=True))
-            if any(s.get("restartCount") for s in (pod.get("status") or {}).get("containerStatuses") or []):
-                texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--previous", "--tail=-1",
-                                                 quiet=True))
-        return [p["metadata"]["name"] for p in pods], "\n".join(texts)
+        return await connector_e2e.pod_logs(self.kube, f"{self.selector},!{RUN_LABEL}")
 
     async def fake_log(self) -> str:
         return await connector_e2e.fake_log(self.kube)
@@ -848,24 +840,19 @@ class Run:
     async def logs_clean(self) -> str:
         pods, text = await self.connector_log()
         fake = await self.fake_log()
-        signatures = [signature(t) for t in self.tokens]
-        held = {"one of the person's tokens": any(t in text for t in self.tokens),
-                "a token's signature alone": any(s in text for s in signatures),
-                "the client's secret": self.client_secret in text,
-                "the client's Basic credentials": self.client_basic in text,
-                "the lending's secret": self.lending_secret in text,
-                "text of a JWT's form": JWT.search(text) is not None}
-        found = [what for what, there in held.items() if there]
-        in_fake = [what for what, there in {"one of the person's tokens": any(t in fake for t in self.tokens),
-                                            "a token's signature alone": any(s in fake for s in signatures),
-                                            "text of a JWT's form": JWT.search(fake) is not None}.items() if there]
-        if found or in_fake:
-            # Named, never shown
-            raise Failed(f"the connector's log holds {found or 'none of them'}; the fake's {in_fake or 'none'}")
-        return (f"{len(text.splitlines())} lines of {', '.join(pods)} hold none of the person's {len(self.tokens)} "
-                f"tokens the run held nor their signatures alone, the client's secret, its Basic credentials, the "
-                f"lending's secret, nor any text of a JWT's form; the fake's {len(fake.splitlines())} lines hold no "
-                "token and no signature")
+        # An empty log, the connector's read from no pod among them, is refused: it would prove nothing. The fake is
+        # looked in for the secrets too, which never reach it
+        looked = none_held({"the connector's log": text, "the fake's log": fake},
+                           {"one of the person's tokens": self.tokens,
+                            "a token's signature alone": [signature(t) for t in self.tokens],
+                            "the client's secret": [self.client_secret],
+                            "the client's Basic credentials": [self.client_basic],
+                            "the lending's secret": [self.lending_secret]})
+        tokens = looked["one of the person's tokens"]
+        return (f"{len(text.splitlines())} lines of {', '.join(pods)} hold none of the person's {tokens} tokens the "
+                f"run held nor their signatures alone, the client's secret, its Basic credentials, the lending's "
+                f"secret, nor any text of a JWT's form; the fake's {len(fake.splitlines())} lines hold none of them "
+                "either")
 
     async def patch_url(self, frm: str, to: str) -> None:
         await self.kube.run("patch", "airlocks.aisolate.dev", AIRLOCK, "--type", "json", "-p", json.dumps([

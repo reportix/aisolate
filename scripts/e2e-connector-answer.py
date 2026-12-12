@@ -41,8 +41,8 @@
 #      archive/search_minutes and archive/read_minute, each with an evidence, and the done frame holds a sourced figure
 #      of read_budget's evidence, whose evidence frame says outside: false, a sourced figure of search_minutes'
 #      (outside: true) and a quoted quote of read_minute's passages (outside: true). The JSON document of the same
-#      question (at most three asks, for the model's own choices: an evidence of a governed and of an outside tool)
-#      names each evidence's outside, true for the archive's tools alone. The asker's exchange line names each archive
+#      question (at most three asks, for the model's own choices: an evidence of each of the three tools) names each
+#      evidence's outside, true for the archive's tools alone. The asker's exchange line names each archive
 #      call's lender with kind connector, data_source archive, rows or passages and a rows_hash, no arguments in clear;
 #      the connector's tool_call line of the trace for each holds the same rows_hash, with borrower the asker's version,
 #      tool_server archive and a description_hash; the fake's request lines, since its start, hold only tokens whose
@@ -58,7 +58,8 @@
 #      and no connector line holds its trace. Restored to one pod.
 #   8. Nothing printed. The run's own output, the connector's log (every container of its pods, the one before a
 #      restart too) and the backend's hold none of the tokens the run held nor their signatures alone, the client's
-#      secret, its Basic credentials, the lending's secret or any of the passwords, nor any text of a JWT's form.
+#      secret, its Basic credentials, the lending's secret or any of the passwords, nor any text of a JWT's form. An
+#      empty log, the connector's read from no pod among them, fails the step: it would prove nothing.
 #
 # With --setup the run first readies the install, through the backend's API: the realm's objects and the fake an
 # earlier run left are deleted (by their mark), the connector's airlock is created when absent (roles employee, no tool
@@ -164,6 +165,8 @@ from connector_e2e import (
     Keycloak,
     evidence_of,
     mark_of,
+    missing_sources,
+    none_held,
     outside_wrong,
     quoted_quotes,
     signature,
@@ -173,7 +176,6 @@ from connector_e2e import (
 )
 from lending_e2e import (
     HIDDEN,
-    JWT,
     KUBELET,
     REFRESH,
     Asked,
@@ -218,7 +220,8 @@ READY = 600
 CONNECTOR_READY = 300
 # How long the run waits, once an ask's exchange line is there, for a connector line of its trace that should not be
 LATE = 5
-# The asks --setup makes to warm the model server with the asker's prompt
+# The asks --setup makes to warm the model server with the prompt of the asker it deploys, which shares only its first
+# part with the prompt of the asker step 3 deploys
 WARM_ASKS = 3
 # The answer the model writes is kept short, its quote one sentence: a model on a CPU writes a few words a second, and
 # each request the airlock makes to it has the airlock's model read timeout (90 s)
@@ -713,16 +716,7 @@ class Run:
     async def connector_log(self) -> tuple[list[str], str]:
         """Every container's log of each pod of the connector, the one before a restart too."""
         c = self.connector
-        selector = f"aisolate.dev/space={c.space},aisolate.dev/airlock={c.airlock}"
-        pods = (await self.kube.json("get", "pods", "-l", selector, "-o", "json", quiet=True)).get("items") or []
-        texts = []
-        for pod in pods:
-            name = pod["metadata"]["name"]
-            texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--tail=-1", quiet=True))
-            if any(s.get("restartCount") for s in (pod.get("status") or {}).get("containerStatuses") or []):
-                texts.append(await self.kube.run("logs", f"pod/{name}", "--all-containers", "--previous", "--tail=-1",
-                                                 quiet=True))
-        return [p["metadata"]["name"] for p in pods], "\n".join(texts)
+        return await connector_e2e.pod_logs(self.kube, f"aisolate.dev/space={c.space},aisolate.dev/airlock={c.airlock}")
 
     async def remove_fake(self) -> list[str]:
         """The fake's objects deleted, each checked to carry the run's label."""
@@ -779,8 +773,9 @@ class Run:
     async def warm_model(self) -> str:
         """The asker asked --short-question, its answer not judged, until one ask is answered without an error frame,
         WARM_ASKS at most: a model server on a CPU may read the version's prompt, its first part, for longer than the
-        airlock's model read timeout (AISOLATE_MODEL_READ_TIMEOUT, 90 s), and keeps what it read for the asks that
-        share it, the steps' among them. Before the run's start: its lines are none of the steps'."""
+        airlock's model read timeout (AISOLATE_MODEL_READ_TIMEOUT, 90 s), and keeps what it read for the asks whose
+        prompt begins alike. The steps ask the version step 3 deploys, whose prompt shares with this one its first part
+        alone, the part before the tools it lists. Before the run's start: its lines are none of the steps'."""
         said = []
         for n in range(1, WARM_ASKS + 1):
             began = time.monotonic()
@@ -836,7 +831,8 @@ class Run:
             raise Failed(f"the fake's start line is {short(start)}: not audience {AUDIENCE} and no tool unmarked")
         steps = await self.keycloak.four_steps(self.person_token, self.users["person"])
         self.client_secret, self.client_basic = steps.secret, steps.basic
-        self.tokens += [steps.person, steps.exchanged]
+        # The person's token is held already: person_token's
+        self.tokens.append(steps.exchanged)
         said = connector_e2e.exchanged_said(steps.exchanged_claims)
         person = steps.person_claims
         return (f"the fake {FAKE} ({connector_e2e.FAKE_IMAGE.split('@')[0]}, labelled {MARK}) ready after {took:.0f}s "
@@ -1066,13 +1062,14 @@ class Run:
                 raise Failed(f"the JSON ask {m}: a lending failed: {'; '.join(failures)}")
             evidence = [e for e in document.get("evidence") or [] if isinstance(e, dict)]
             kinds = {e.get("source"): e.get("outside") for e in evidence}
-            if OWN in kinds and {self.search_tool, self.read_tool} & set(kinds):
+            # Each source, the archive's passages too: a document without one leaves its outside unchecked
+            if not missing_sources(evidence, (OWN, self.search_tool, self.read_tool)):
                 break
             document_tries.append(f"JSON ask {m}: evidence of {sorted(map(str, kinds)) or 'nothing'}")
             log(document_tries[-1])
         else:
-            raise Failed(f"{ASKS} JSON asks, and none holds an evidence of {OWN} and of the archive: "
-                         f"{' | '.join(document_tries)}")
+            raise Failed(f"{ASKS} JSON asks, and none holds an evidence of each of {OWN}, {self.search_tool} and "
+                         f"{self.read_tool}: {' | '.join(document_tries)}")
         wrong = outside_wrong(evidence, [self.search_tool, self.read_tool])
         if wrong:
             raise Failed(f"the JSON document's evidence: {'; '.join(wrong)}")
@@ -1173,29 +1170,21 @@ class Run:
     async def nothing_printed(self) -> str:
         pods, connector = await self.connector_log()
         backend = await self.kube.run("logs", "deployment/backend", "--all-containers", "--tail=-1", quiet=True)
-        held = {"one of the tokens the run held": list(self.tokens),
-                "a token's signature alone": [signature(t) for t in self.tokens],
-                "the client's secret": [self.client_secret], "the client's Basic credentials": [self.client_basic],
-                "the lending's secret": list(self.lending_secrets),
-                "a password": [p for p in self.passwords.values() if p]}
-        found = {}
-        for where, text in (("the run's output", self.out.text()), ("the connector's log", connector),
-                            ("the backend's log", backend)):
-            there = [what for what, values in held.items() if any(v and v in text for v in values)]
-            if JWT.search(text):
-                there.append("text of a JWT's form")
-            if there:
-                found[where] = there
-        if found:
-            # Named, never shown
-            raise Failed(f"{found}")
+        # An empty log, the connector's read from no pod among them, is refused: it would prove nothing
+        looked = none_held({"the run's output": self.out.text(), "the connector's log": connector,
+                            "the backend's log": backend},
+                           {"one of the tokens the run held": self.tokens,
+                            "a token's signature alone": [signature(t) for t in self.tokens],
+                            "the client's secret": [self.client_secret],
+                            "the client's Basic credentials": [self.client_basic],
+                            "the lending's secret": self.lending_secrets, "a password": self.passwords.values()})
         if not self.lending_secrets or not self.client_secret:
             raise Failed("the run held no lending's secret or no client's secret to look for")
+        tokens, secrets = looked["one of the tokens the run held"], looked["the lending's secret"]
         return (f"the run's {len(self.out.text().splitlines())} lines, the {len(connector.splitlines())} of "
-                f"{', '.join(pods)} and the backend's {len(backend.splitlines())} hold none of the {len(self.tokens)} "
-                f"tokens the run held nor their signatures, the client's secret, its Basic credentials, the "
-                f"{len(self.lending_secrets)} lending secret{'s' if len(self.lending_secrets) != 1 else ''} or the "
-                "passwords, nor any text of a JWT's form")
+                f"{', '.join(pods)} and the backend's {len(backend.splitlines())} hold none of the {tokens} tokens "
+                f"the run held nor their signatures, the client's secret, its Basic credentials, the {secrets} lending "
+                f"secret{'s' if secrets != 1 else ''} or the passwords, nor any text of a JWT's form")
 
     # The pods' own reasons for a failure are in their logs, the backend's in its own: a FAIL shows them.
     def diagnose(self, versions: list[Version]) -> None:
