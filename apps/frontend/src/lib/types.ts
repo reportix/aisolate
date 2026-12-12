@@ -502,7 +502,13 @@ export type BorrowedErrors = { airlock: string; errors: Record<string, number> }
  * The airlock that lends a borrowed tool: its id, with the space it lends from when the line names
  * it, and the version that served the call when it is a string.
  */
-export type Lender = { space?: string; airlock: string; version?: string };
+export type Lender = {
+  space?: string;
+  airlock: string;
+  version?: string;
+  /** What the lending version is: a chat version's airlock, or a connector (an outside tool server). */
+  kind?: "airlock" | "connector";
+};
 
 /**
  * A borrowing airlock, with its space: an id can be freed and taken by another team. A line of the

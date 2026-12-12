@@ -28,6 +28,7 @@ import {
   type GatewayLine,
   type Opened,
   chainLine,
+  countOf,
   isDoorRefusal,
   isGatewayLine,
   isSurelyDoorRefusal,
@@ -138,10 +139,18 @@ function AirlockEventView({
                 )}
               </DefinitionRow>
             )}
+            {e.tool_server && (
+              <DefinitionRow label="Tool server">
+                <Mono value={e.tool_server} />
+              </DefinitionRow>
+            )}
             <DefinitionRow label="Data source">
               <Mono value={call?.data_source ?? ""} />
             </DefinitionRow>
-            <DefinitionRow label="Rows">{call?.rows ?? "—"}</DefinitionRow>
+            {/* A connector's call counts passages as well as rows, and says when it was cut */}
+            <DefinitionRow label="Rows">
+              {(call && countOf(call)) ?? call?.rows ?? "—"}
+            </DefinitionRow>
             <DefinitionRow label="Rule version">
               <Mono value={call?.rule_version ?? ""} />
             </DefinitionRow>
@@ -152,6 +161,11 @@ function AirlockEventView({
             <DefinitionRow label="Rows hash">
               <Mono value={call?.rows_hash ?? ""} />
             </DefinitionRow>
+            {typeof call?.description_hash === "string" && (
+              <DefinitionRow label="Tool description hash">
+                <Mono value={call.description_hash} />
+              </DefinitionRow>
+            )}
             <DefinitionRow label="Error">
               <Mono value={call?.error ?? ""} />
             </DefinitionRow>
@@ -238,7 +252,7 @@ function AirlockEventView({
                     {callOf(t, sealed)}
                     {t.lender && (
                       <span className="block text-xs text-ink-tertiary">
-                        {`lent by ${airlockOf(t.lender)}`}
+                        {`lent by ${airlockOf(t.lender)}${t.lender.kind === "connector" ? ", an outside tool server" : ""}`}
                       </span>
                     )}
                     {t.lender && t.error && (
@@ -246,7 +260,7 @@ function AirlockEventView({
                     )}
                   </Td>
                   <Td>{t.data_source ?? "—"}</Td>
-                  <Td>{t.rows ?? "—"}</Td>
+                  <Td>{countOf(t) ?? t.rows ?? "—"}</Td>
                 </Tr>
               ))}
             </tbody>
@@ -273,6 +287,12 @@ function AirlockEventView({
           <DefinitionRow label="User">
             <Mono value={e.user ?? ""} />
           </DefinitionRow>
+          {/* A connector's call shows its tool server among the call's own rows */}
+          {!toolCall && e.tool_server && (
+            <DefinitionRow label="Tool server">
+              <Mono value={e.tool_server} />
+            </DefinitionRow>
+          )}
           {!toolCall && (
             <>
               <DefinitionRow label="Model">

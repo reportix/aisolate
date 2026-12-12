@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   broken,
+  connectorCallDetail,
+  connectorRefusalDetail,
   detail,
   gatewayAnswer,
   gatewayAnswerDetail,
@@ -1216,6 +1218,130 @@ describe("an event lists each call's rules and its obligations hash, and none fo
     // Assert
     expect(technical.split(">Rules</dt>")[1].split("</dd>")[0]).toContain(">none<");
     expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(">none<");
+  });
+});
+
+describe("a connector's lines", () => {
+  const tool = (over: Record<string, unknown>) => ({
+    ...connectorCallDetail,
+    event: {
+      ...connectorCallDetail.event,
+      tools: [{ ...connectorCallDetail.event.tools[0], ...over }],
+    },
+  });
+
+  it("given_a_connectors_call_when_shown_then_its_tool_server_after_the_borrower_and_its_count_and_hash", () => {
+    // Arrange / Act
+    const html = read(view(intact, connectorCallDetail));
+
+    // Assert
+    expect(html).toMatch(
+      /Lent to<[\s\S]*planning\/workforce-cost\/v1[\s\S]*Tool server<[\s\S]*>archive</,
+    );
+    expect(html).toContain("3 rows");
+    expect(html).not.toContain(", cut");
+    expect(html).toMatch(/Tool description hash<[\s\S]*774e0c42/);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["passages", { rows: null, passages: 2 }, "2 passages"],
+    ["one_passage", { rows: null, passages: 1 }, "1 passage"],
+    ["rows_cut", { truncated: true }, "3 rows, cut"],
+    ["passages_cut", { rows: null, passages: 2, truncated: true }, "2 passages, cut"],
+  ])("given_a_connectors_call_with_%s_when_shown_then_the_count_is_read", (_, over, said) => {
+    // Arrange / Act
+    const html = read(view(intact, tool(over) as unknown as AuditDetail));
+
+    // Assert
+    expect(html).toContain(said);
+  });
+
+  it("given_a_connectors_failed_call_when_shown_then_no_count_and_its_error_word", () => {
+    // Arrange
+    const failed = tool({
+      rows: null,
+      rows_hash: null,
+      truncated: null,
+      description_hash: null,
+      error: "server_unreachable",
+    });
+
+    // Act
+    const html = read(view(intact, failed as unknown as AuditDetail));
+
+    // Assert
+    expect(html).not.toContain(" rows");
+    expect(html).not.toContain("Tool description hash");
+    expect(html).toContain("server_unreachable");
+  });
+
+  it("given_a_connectors_refusal_when_shown_then_its_tool_server_and_the_lending_entry", () => {
+    // Arrange / Act
+    const html = read(view(intact, connectorRefusalDetail));
+
+    // Assert
+    expect(html).toMatch(/Tool server<[\s\S]*>archive</);
+    expect(html).toContain("Refused at the lending entry");
+    expect(html).toContain("client not admitted");
+  });
+
+  it("given_a_line_of_no_connector_when_shown_then_no_tool_server", () => {
+    // Arrange / Act
+    const html = view(intact, detail);
+
+    // Assert
+    expect(html).not.toContain("Tool server");
+    expect(html).not.toContain("Tool description hash");
+  });
+
+  it("given_an_exchange_call_lent_by_a_connector_when_shown_then_the_outside_tool_server_and_passages", () => {
+    // Arrange
+    const exchange = {
+      ...detail,
+      event: {
+        ...detail.event,
+        tools: [
+          {
+            ...detail.event.tools[0],
+            name: "archive/search_minutes",
+            data_source: "archive",
+            rows: null,
+            passages: 2,
+            lender: { space: "records", airlock: "archive", version: "v1", kind: "connector" },
+          },
+        ],
+      },
+    } as unknown as AuditDetail;
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain("lent by records/archive/v1, an outside tool server");
+    expect(html).toContain("2 passages");
+  });
+
+  it("given_an_exchange_call_lent_by_an_airlock_when_shown_then_no_outside_tool_server", () => {
+    // Arrange
+    const exchange = {
+      ...detail,
+      event: {
+        ...detail.event,
+        tools: [
+          {
+            ...detail.event.tools[0],
+            lender: { space: "hr-acme", airlock: "hr-contracts", version: "v2", kind: "airlock" },
+          },
+        ],
+      },
+    } as unknown as AuditDetail;
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain("lent by hr-acme/hr-contracts/v2");
+    expect(html).not.toContain("outside tool server");
   });
 });
 

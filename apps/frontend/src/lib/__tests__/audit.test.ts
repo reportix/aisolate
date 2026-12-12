@@ -441,6 +441,13 @@ describe("toolErrorLabel", () => {
     ["not_lent", "not lent"],
     ["lender_unreachable", "lending airlock unreachable"],
     ["limit", "call limit reached"],
+    ["exchange_refused", "token exchange refused"],
+    ["exchange_unreachable", "identity provider unreachable"],
+    ["server_unreachable", "tool server unreachable"],
+    ["server_failed", "tool server failed"],
+    ["server_error", "tool server answered an error"],
+    ["unreadable", "answer unreadable"],
+    ["too_large", "answer too large"],
     ["login_refused", "login refused"],
     ["unreachable", "unreachable"],
     // A word a newer backend adds, and one the object inherits, read as a failure.

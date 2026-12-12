@@ -123,7 +123,35 @@ export type AuditTool = {
   error?: string | null;
   /** The airlock that lent the tool, on a borrowed call of an exchange; absent on an own one. */
   lender?: Lender | null;
+  /**
+   * A connector's call, and an exchange's call lent by one: the passages its tool server's answer
+   * came to; null when it came to rows or the call failed. Absent on any other call.
+   */
+  passages?: number | null;
+  /** A connector's call alone: whether the answer was cut to the bounds; null for a failed call. */
+  truncated?: boolean | null;
+  /**
+   * A connector's call alone: the fingerprint of the tool as its server listed it for this call;
+   * null when the call failed before the list.
+   */
+  description_hash?: string | null;
 };
+
+/**
+ * What a call returned, counted: `3 rows` or `2 passages`, then `cut` when the answer was cut to
+ * the bounds; null for a call that returned neither, which is every call of an airlock's own
+ * (their rows are shown as a number).
+ */
+export function countOf(t: AuditTool): string | null {
+  const [n, one, many] =
+    typeof t.passages === "number"
+      ? [t.passages, "passage", "passages"]
+      : typeof t.description_hash === "string" && typeof t.rows === "number"
+        ? [t.rows, "row", "rows"]
+        : [null, "", ""];
+  if (n === null) return null;
+  return `${n} ${n === 1 ? one : many}${t.truncated ? ", cut" : ""}`;
+}
 
 /** A borrowed tool the exchange did not offer the model, and why. */
 export type Unavailable = { name: string; error: string };
@@ -142,6 +170,14 @@ const TOOL_ERROR_LABELS: Record<string, string> = {
   not_lent: "not lent",
   lender_unreachable: "lending airlock unreachable",
   limit: "call limit reached",
+  // A connector's call, at the identity provider, at its tool server, and in its answer.
+  exchange_refused: "token exchange refused",
+  exchange_unreachable: "identity provider unreachable",
+  server_unreachable: "tool server unreachable",
+  server_failed: "tool server failed",
+  server_error: "tool server answered an error",
+  unreadable: "answer unreadable",
+  too_large: "answer too large",
 };
 
 /** The label of an error word; a word this build does not know reads as `failed`. */
@@ -201,6 +237,11 @@ export type AuditLine = Omit<
    * that came through its lending entry; absent on any other line.
    */
   borrower?: Borrower | null;
+  /**
+   * The id of the outside tool server a connector serves, on a connector's `tool_call` and
+   * `refusal` lines, beside `borrower`; absent on any other line.
+   */
+  tool_server?: string;
   /** The borrowed tools an exchange did not offer; absent on a line with none and on other lines. */
   unavailable?: Unavailable[];
   /** Absent on a `tool_call` line, which has no model, evidence or verdicts. */
