@@ -509,6 +509,39 @@ class ClusterSyncIntegrationTest {
         .doesNotContain("GET " + versions + "/" + id + "-v1");
   }
 
+  // An update's answer reads no state either: the sync that applies the save comes after the
+  // answer is made, so the cluster still holds the spec before it, and the state of that spec. The
+  // version's GET alone reads it, once the controller has reported on the saved spec
+  @Test
+  @Order(10)
+  void givenAConnectorTheControllerReportedOn_whenUpdated_thenTheAnswerCarriesNoState() {
+    // Arrange: cluster-updated's connector v1, which the controller runs and reported Ready on
+    String id = "cluster-updated";
+    saveArchive(id, CLIENT_SECRET);
+    String connector =
+        "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},\"tools\":%s}";
+    HttpResponse<String> created =
+        post(airlockPath(id) + "/versions", connector.formatted("[\"search_minutes\"]"));
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    reported(id + "-v1", Map.of("phase", "Ready", "problems", List.of()));
+    assertThat(JSON.readTree(get(airlockPath(id) + "/versions/v1").body()).path("cluster_status"))
+        .as("the state the GET reads")
+        .isEqualTo(
+            JSON.createObjectNode().put("phase", "Ready").set("problems", JSON.createArrayNode()));
+
+    // Act
+    HttpResponse<String> updated =
+        put(
+            airlockPath(id) + "/versions/v1",
+            connector.formatted("[\"search_minutes\",\"read_minute\"]"));
+
+    // Assert
+    assertThat(updated.statusCode()).as(updated.body()).isEqualTo(200);
+    JsonNode answer = JSON.readTree(updated.body());
+    assertThat(answer.has("cluster_status")).isTrue();
+    assertThat(answer.get("cluster_status").isNull()).isTrue();
+  }
+
   @Test
   @Order(10)
   void givenGatewayCreatedThroughTheApi_whenApplied_thenItsDocumentHoldsItsBlockAlone() {

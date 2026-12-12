@@ -303,7 +303,8 @@ public class AirlockService {
   /**
    * One version, with its borrowed tools, whether each is lent, and their errors since it was
    * created, over the last day at most ({@link #withBorrowedErrors}); a connector with its state as
-   * the controller reports it ({@link #withClusterStatus}).
+   * the controller last reported it for its current spec ({@link #withClusterStatus}), which only
+   * this answer reads.
    */
   public AirlockVersion findVersion(String spaceId, String airlockId, String version) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
@@ -368,16 +369,17 @@ public class AirlockService {
 
   /**
    * A version edited in the AIsolate UI: its code stays. Answered as {@link #findVersion} answers
-   * it, once saved.
+   * it, once saved, but for a connector's state: the sync that applies the save comes after this
+   * answer, so the cluster still holds the spec before it, whose state would read as the saved
+   * one's. The version's own read gives it once the controller has reported on the saved spec.
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
    */
   public AirlockVersion updateVersion(
       String spaceId, String airlockId, String version, VersionFormDTO form, String ifMatch) {
-    return withClusterStatus(
-        withBorrowedErrors(
-            spaceId, updateVersion(spaceId, airlockId, version, form, null, ifMatch)));
+    return withBorrowedErrors(
+        spaceId, updateVersion(spaceId, airlockId, version, form, null, ifMatch));
   }
 
   /**
@@ -921,8 +923,9 @@ public class AirlockService {
   /**
    * A connector with its state as the controller last reported it for the spec its AirlockVersion
    * holds ({@link ClusterSyncService#statusOf}), which its page shows; any other version as it is,
-   * without asking the cluster. Called once a save's transaction has committed, as {@link
-   * #withBorrowedErrors}: no row stays locked while the API server answers. Without a state, the
+   * without asking the cluster. Read by {@link #findVersion} alone, outside any transaction, as
+   * {@link #withBorrowedErrors}: no row stays locked while the API server answers. A save's answer
+   * comes before its sync, so the cluster holds no state of what it saved. Without a state, the
    * answer says none.
    */
   private AirlockVersion withClusterStatus(AirlockVersion version) {
@@ -951,8 +954,8 @@ public class AirlockService {
    * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
    * controller resolves them, and its borrowed tools; without the errors of its borrowed tools,
    * which {@link #withBorrowedErrors} adds to a single version's answer, nor a connector's state,
-   * which {@link #withClusterStatus} adds to it. A connector is never asked, so it has no endpoint,
-   * and runs no model.
+   * which {@link #withClusterStatus} adds to {@link #findVersion}'s alone. A connector is never
+   * asked, so it has no endpoint, and runs no model.
    *
    * @param form the row's form ({@link VersionFormDTO#from}), read once per answer
    * @param lent what is lent to the version's airlock, and from which connectors ({@link #lentTo})
