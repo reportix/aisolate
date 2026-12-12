@@ -1430,7 +1430,7 @@ async def main() -> None:
                         f"{', '.join(run.own_tools)}, no borrowed tool erring; the exchange line names each lender "
                         "with rows_hash H, each lender's tool_call line the borrower with H", run.from_both, everyone)
         await step(run, "5. each lending endpoint counts the calls today by one person and lists the version with its "
-                        "model; the version answer says both lent: true", run.seen, everyone)
+                        "model; the version answer says both lent: true, outside: false", run.seen, everyone)
         await step(run, f"6. {b.airlock} deployed with llm {args.other_llm}, then back: one borrower_version at each "
                         "lender each time, with that model", run.new_model, everyone)
         await step(run, f"7. {j.airlock}-v2 and -v3 (without {run.tool}): moves name v3 lacking it, the move to v3 "

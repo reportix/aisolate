@@ -34,8 +34,9 @@ public record OpenedVersionDTO(
   /**
    * One tool it lists: one its code publishes, or one another airlock lends it, which a built
    * version takes as any tool. Whether a borrowed tool is lent now is said in the positive alone,
-   * by the mark of an outside tool server, never that one is not: a builder chooses among what the
-   * version lists, and the controller leaves out of a built version what is not lent.
+   * and for a connector's tool alone, by the mark of an outside tool server, never that one is not:
+   * a builder chooses among what the version lists, and the controller leaves out of a built
+   * version what is not lent.
    *
    * @param name as the version lists it; {@code <airlock>/<tool>} for a borrowed one
    * @param description what the code says of it; empty for a borrowed tool, whose lending airlock's

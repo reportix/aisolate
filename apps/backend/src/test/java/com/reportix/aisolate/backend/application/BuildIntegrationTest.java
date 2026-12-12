@@ -128,10 +128,10 @@ class BuildIntegrationTest {
        "lending":%2$s}
       """;
 
-  /** Its v1: a connector offering its tool server's search_minutes. */
+  /** Its v1: a connector offering its tool server's search_minutes and read_minute. */
   private static final String MINUTES =
       """
-      {"version":"v1","connector":{"tool_server":"archive"},"tools":["search_minutes"]}
+      {"version":"v1","connector":{"tool_server":"archive"},"tools":["search_minutes","read_minute"]}
       """;
 
   @LocalServerPort int port;
@@ -448,6 +448,78 @@ class BuildIntegrationTest {
                   "data_source":"acme_hr","lender":null,"outside":false},
                  {"name":"%1$s/search_minutes","description":"","data_source":null,
                   "lender":"%1$s","outside":true}]
+                """
+                    .formatted(archive)));
+  }
+
+  // The mark is the tool's, not its lending airlock's: a connector that lends this airlock one tool
+  // does not make outside another of its tools, which it does not lend it.
+  @Test
+  void givenAConnectorLendingOneOfItsTwoListedTools_whenABuilderReadsIt_thenOnlyThatOneIsOutside() {
+    // Arrange: archive's v1, a connector, lends search_minutes and read_minute to the borrower,
+    // whose v1, deployed and opened, lists both; then the lending takes read_minute out, which
+    // the borrower's v1 still lists
+    String archive = unique();
+    String borrower = unique();
+    lab.created(jasmine, SPACE + "/airlocks", ARCHIVE.formatted(archive, "null"));
+    lab.created(jasmine, SPACE + "/airlocks/" + archive + "/versions", MINUTES);
+    String lending =
+        """
+        {"version":"v1","to":[{"space":"%s","airlock":"%s","tools":%s}]}
+        """;
+    HttpResponse<String> lent =
+        lab.put(
+            jasmine,
+            SPACE + "/airlocks/" + archive,
+            ARCHIVE.formatted(
+                archive,
+                lending.formatted(SPACE_ID, borrower, "[\"search_minutes\",\"read_minute\"]")));
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    lab.created(jasmine, SPACE + "/airlocks", AIRLOCK.formatted(borrower));
+    HttpResponse<String> borrows =
+        lab.deploy(
+            SPACE_ID,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: %1$s-v1}
+            spec:
+              airlock: %1$s
+              version: v1
+              description: Answers HR questions.
+              llm: granite
+              prompt: You are the HR assistant.
+              tools: [read_records, %2$s/search_minutes, %2$s/read_minute]
+            """
+                .formatted(borrower, archive),
+            jasmine);
+    assertThat(borrows.statusCode()).as(borrows.body()).isEqualTo(200);
+    assertThat(lab.setOpened(SPACE_ID, borrower, true).statusCode()).isEqualTo(200);
+    HttpResponse<String> narrowed =
+        lab.put(
+            jasmine,
+            SPACE + "/airlocks/" + archive,
+            ARCHIVE.formatted(
+                archive, lending.formatted(SPACE_ID, borrower, "[\"search_minutes\"]")));
+    assertThat(narrowed.statusCode()).as(narrowed.body()).isEqualTo(200);
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, OPENED);
+
+    // Assert: search_minutes, lent now from the connector, is outside; read_minute, which the same
+    // connector no longer lends, is not
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(opened(response, borrower).path("tools"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"read_records",
+                  "description":"Reads the rows of an entity the user may see.",
+                  "data_source":"acme_hr","lender":null,"outside":false},
+                 {"name":"%1$s/search_minutes","description":"","data_source":null,
+                  "lender":"%1$s","outside":true},
+                 {"name":"%1$s/read_minute","description":"","data_source":null,
+                  "lender":"%1$s","outside":false}]
                 """
                     .formatted(archive)));
   }

@@ -16,6 +16,7 @@ import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.domain.lending.LendingState;
+import com.reportix.aisolate.backend.domain.lending.LendingState.Lent;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
@@ -183,7 +184,7 @@ public class BuildService {
           built.version(),
           builder,
           "from " + form.from());
-      return describe(space, airlock, built, followed, global);
+      return describe(space, airlock, built, followed, global, lending.lent());
     });
   }
 
@@ -307,7 +308,7 @@ public class BuildService {
         events.record(
             access.actor(), Action.REPAIRED, spaceId, airlockId, version, built.by(), null);
       }
-      return describe(space, airlock, saved, followed, global);
+      return describe(space, airlock, saved, followed, global, lending.lent());
     });
   }
 
@@ -368,6 +369,8 @@ public class BuildService {
         versions.listInSpace(spaceId).stream()
             .collect(Collectors.toMap(Row::label, Function.identity()));
     GlobalDocument global = globals.document();
+    // Once for the list, as the global models are: it reads every airlock with a lending block.
+    List<Lent> lent = lending.lent();
     return built.stream()
         .map(row ->
             describe(
@@ -375,7 +378,8 @@ public class BuildService {
                 airlocksById.get(row.airlockId()),
                 row,
                 versionsByLabel.get(row.airlockId() + "/" + row.built().from()),
-                global))
+                global,
+                lent))
         .toList();
   }
 
@@ -428,19 +432,25 @@ public class BuildService {
   BuiltVersionDTO describe(Space space, Airlock airlock, Row built) {
     Row followed =
         versions.find(built.airlockId(), built.built().from()).orElseThrow(() -> unknown(built));
-    return describe(space, airlock, built, followed, globals.document());
+    return describe(space, airlock, built, followed, globals.document(), lending.lent());
   }
 
   /**
    * @param followed the version the built one follows, as it is now
+   * @param lent what is lent now ({@link LendingState#lent}), read once for the answer
    */
   private BuiltVersionDTO describe(
-      Space space, Airlock airlock, Row built, Row followed, GlobalDocument global) {
+      Space space,
+      Airlock airlock,
+      Row built,
+      Row followed,
+      GlobalDocument global,
+      List<Lent> lent) {
     return BuiltVersionDTO.of(
         built,
         VersionFormDTO.from(built, json),
         identity.chatEndpoint(built.spaceId(), built.airlockId(), built.version()),
-        describeOpened(space, airlock, followed, global));
+        describeOpened(space, airlock, followed, global, lent));
   }
 
   /** The versions opened for building in the space, by airlock, then by version name. */
@@ -451,11 +461,13 @@ public class BuildService {
     Map<String, Airlock> byId =
         airlocks.list(spaceId).stream().collect(Collectors.toMap(Airlock::id, Function.identity()));
     GlobalDocument global = globals.document();
+    // Once for the list, as the global models are: it reads every airlock with a lending block.
+    List<Lent> lent = lending.lent();
     return opened.stream()
         .sorted(
             Comparator.comparing(Row::airlockId)
                 .thenComparing(Row::version, AirlockVersionDocument.VERSION_ORDER))
-        .map(row -> describeOpened(space, byId.get(row.airlockId()), row, global))
+        .map(row -> describeOpened(space, byId.get(row.airlockId()), row, global, lent))
         .toList();
   }
 
@@ -467,11 +479,14 @@ public class BuildService {
    * defines under the same id would be another model, which is not offered either.
    */
   public OpenedVersionDTO describeOpened(Space space, Airlock airlock, Row row) {
-    return describeOpened(space, airlock, row, globals.document());
+    return describeOpened(space, airlock, row, globals.document(), lending.lent());
   }
 
+  /**
+   * @param lent what is lent now ({@link LendingState#lent}), read once for the answer
+   */
   private OpenedVersionDTO describeOpened(
-      Space space, Airlock airlock, Row row, GlobalDocument global) {
+      Space space, Airlock airlock, Row row, GlobalDocument global, List<Lent> lent) {
     VersionFormDTO form = VersionFormDTO.from(row, json);
     boolean itsOwn = form.llms().stream().anyMatch(llm -> llm.id().equals(form.llm()));
     return new OpenedVersionDTO(
@@ -481,22 +496,20 @@ public class BuildService {
         row.description(),
         itsOwn ? "" : form.llm(),
         form.prompt(),
-        toolsListed(form, row.jar(), outside(airlock, form)),
+        toolsListed(form, row.jar(), outside(airlock, lent)),
         BuildRules.modelsOffered(row, global, space, airlock),
         properties.maxPromptChars());
   }
 
   /**
    * The borrowed tools ({@link BorrowedTool}) the airlock's lending airlocks lend it now from a
-   * connector: the mark of an outside tool server. One read of the lending side's rows per opened
-   * version, and none when it borrows nothing ({@link LendingState#lentTo}, {@link
+   * connector: the mark of an outside tool server. Worked out from the lending side's rows alone,
+   * read once for the whole answer ({@link LendingState#lentTo}, {@link
    * LendingState#connectorsLendingTo}); the airlock a borrowed name names is never looked up.
+   *
+   * @param now what is lent now ({@link LendingState#lent})
    */
-  private Predicate<BorrowedTool> outside(Airlock airlock, VersionFormDTO form) {
-    if (form.tools().stream().noneMatch(name -> BorrowedTool.parse(name) != null)) {
-      return tool -> false;
-    }
-    List<LendingState.Lent> now = lending.lent();
+  private static Predicate<BorrowedTool> outside(Airlock airlock, List<Lent> now) {
     Map<String, List<String>> lent = LendingState.lentTo(now, airlock.spaceId(), airlock.id());
     Set<String> connectors = LendingState.connectorsLendingTo(now, airlock.spaceId(), airlock.id());
     return tool ->
@@ -509,7 +522,7 @@ public class BuildService {
    * ({@link BorrowedTool}) by its name, its lending airlock and whether it is an outside tool
    * server's. Nothing else is said of a borrowed tool: neither the lending airlock nor its code is
    * read, and whether it is lent is the version's page's to tell its developers; the mark says it
-   * in the positive alone.
+   * in the positive alone, and for a connector's tool alone.
    *
    * @param outside the borrowed tools lent now from a connector ({@link #outside})
    */
