@@ -99,7 +99,7 @@ public class LendingRecord {
    * no more; {@code lent}, for each that lends and the record says does not; {@code tools_changed},
    * for each that lends other tools; {@code borrower_version}, for each version borrowing from an
    * entry whose models or connectors are not the ones written for it since the entry was last lent.
-   * A version's connectors are the same at every entry naming its airlock, so a change of them is
+   * A version's connectors are the same at every lender it borrows from, so a change of them is
    * written at each of its lenders.
    *
    * @param actor who the rows name
