@@ -1469,7 +1469,7 @@ describe("an event of a lending", () => {
     expect(htmlRefused).not.toContain("Refused at the tools'");
   });
 
-  it("givenALentCallOfAnAirlock_whenShown_thenItsCountIsRowsAsANumber", () => {
+  it("given_a_lent_call_of_an_airlock_when_shown_then_its_count_is_rows_as_a_number", () => {
     // Arrange: an airlock's lending entry returns rows alone
     const lent = door({ event: "tool_call", outcome: "answered", borrower }, [call]);
 
