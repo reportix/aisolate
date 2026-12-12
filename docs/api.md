@@ -493,7 +493,7 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - `call_id` is numbered per exchange, so a tool called twice still pairs each result with its call.
 - `outside` is on every `evidence` frame: `true` for the result of an outside tool server, which an airlock borrows
   through a connector ([Connectors](connectors.md)), `false` for everything else (an own tool's result, an airlock's
-  lent tool, passages). It comes right after `data_source` and is set from the lender's `kind` in `borrowed.json`, not
+  lent tool, a context preparator's passages). It comes right after `data_source` and is set from the lender's `kind` in `borrowed.json`, not
   from `data_source`. A connector's result names its tool server's id as `data_source`, and the frame has `null`
   `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
 - The tool server's result carries an `obligations_hash` too, the fingerprint of the restrictions the call applied
