@@ -570,14 +570,14 @@ class DocumentsTest {
             "python");
 
     // Act
-    AirlockVersionDocument document = Documents.asWritten("hr-app", form, code);
+    AirlockVersionDocument document = Documents.asWritten("hr-assistant", form, code);
 
     // Assert: as ConnectorRules reads a document, each field there; never a draft
-    assertThat(document.name()).isEqualTo("hr-app-v1");
+    assertThat(document.name()).isEqualTo("hr-assistant-v1");
     assertThat(document.spec())
         .isEqualTo(
             new AirlockVersionDocument.Spec(
-                "hr-app",
+                "hr-assistant",
                 "v1",
                 "Every field.",
                 new AirlockVersionDocument.PreLlm(
@@ -605,7 +605,7 @@ class DocumentsTest {
             VersionFormDTO.class);
 
     // Act
-    AirlockVersionDocument document = Documents.asWritten("hr-app", form, null);
+    AirlockVersionDocument document = Documents.asWritten("hr-assistant", form, null);
 
     // Assert: and no code, no gateway, no connector
     assertThat(document.spec().llm()).isNull();

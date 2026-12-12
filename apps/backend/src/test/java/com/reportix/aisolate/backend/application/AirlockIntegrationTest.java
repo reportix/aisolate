@@ -53,6 +53,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -1916,13 +1917,18 @@ class AirlockIntegrationTest {
 
   static Stream<Arguments>
       givenAConnectorsToolServerRenamed_whenTheAirlockIsSaved_thenSentenceThree() {
+    // The new id is a new tool server: it asks for its secret, in the same answer
+    String secret = "tool_servers[0].client_secret: required";
     String v1 = "toolServers archive is used by the connector v1; take the version out first";
     String v2 = "toolServers archive is used by the connector v2; take the version out first";
     String v10 = "toolServers archive is used by the connector v10; take the version out first";
     return Stream.of(
-        arguments(named("one connector", "renamed-one"), List.of("v1"), List.of(v1)),
+        arguments(named("one connector", "renamed-one"), List.of("v1"), List.of(secret, v1)),
         // Created v10 first: the sentences follow the versions' names, digits as numbers
-        arguments(named("two connectors", "renamed-two"), List.of("v10", "v2"), List.of(v2, v10)));
+        arguments(
+            named("two connectors", "renamed-two"),
+            List.of("v10", "v2"),
+            List.of(secret, v2, v10)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1931,7 +1937,7 @@ class AirlockIntegrationTest {
   void givenAConnectorsToolServerRenamed_whenTheAirlockIsSaved_thenSentenceThree(
       String airlock, List<String> connectors, List<String> expected) {
     // Arrange: the airlock defines archive, its connectors name it, and a chat version names none;
-    // the form gives archive's address another id, with a Secret name AIsolate would give it
+    // the form gives archive's address another id, as a person renaming it would: no secret typed
     String path = SPACE + "/airlocks/" + airlock;
     toolServerAirlock(path);
     for (String connector : connectors) {
@@ -1943,16 +1949,19 @@ class AirlockIntegrationTest {
     assertThat(chat.statusCode()).as(chat.body()).isEqualTo(201);
     String before = get(jasmine, path).body();
 
+    ObjectNode renamedForm = (ObjectNode) JSON.readTree(toolServerForm(airlock, "records"));
+    ((ObjectNode) renamedForm.path("tool_servers").path(0)).remove("secret_ref");
+
     // Act
-    HttpResponse<String> renamed = put(jasmine, path, toolServerForm(airlock, "records"));
+    HttpResponse<String> renamed = put(jasmine, path, JSON.writeValueAsString(renamedForm));
     HttpResponse<String> kept =
         put(
             jasmine,
             path,
             toolServerForm(airlock, "archive").replace("\"Minutes\"", "\"Minutes, renamed\""));
 
-    // Assert: a removal and an addition, and the connectors keep the save from the removal; a save
-    // that keeps archive goes through
+    // Assert: a removal and an addition, told at once: the addition's secret, and the connectors
+    // keeping the save from the removal; a save that keeps archive goes through
     assertThat(renamed.statusCode()).as(renamed.body()).isEqualTo(400);
     assertThat(errors(renamed)).isEqualTo(expected);
     assertThat(kept.statusCode()).as(kept.body()).isEqualTo(200);
@@ -1961,6 +1970,35 @@ class AirlockIntegrationTest {
     assertThat(saved.path("revision").asInt())
         .isEqualTo(JSON.readTree(before).path("revision").asInt() + 1);
     assertThat(saved.path("tool_servers").path(0).path("id").asString()).isEqualTo("archive");
+  }
+
+  @Test
+  @Order(57)
+  void givenAToolServerNoConnectorNames_whenTheAirlockDropsIt_thenSaved() {
+    // Arrange: the airlock defines archive and minutes, and its one connector names archive
+    String airlock = "two-tool-servers";
+    String path = SPACE + "/airlocks/" + airlock;
+    ObjectNode both = (ObjectNode) JSON.readTree(toolServerForm(airlock, "archive"));
+    ((ArrayNode) both.path("tool_servers"))
+        .addObject()
+        .put("id", "minutes")
+        .put("url", "https://minutes.internal.example/mcp")
+        .put("audience", "minutes-api")
+        .put("secret_ref", "hr-acme-" + airlock + "-ts-minutes-def456");
+    HttpResponse<String> created =
+        post(jasmine, SPACE + "/airlocks", JSON.writeValueAsString(both));
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    HttpResponse<String> connector = post(jasmine, path + "/versions", connectorForm("v1", "{}"));
+    assertThat(connector.statusCode()).as(connector.body()).isEqualTo(201);
+
+    // Act
+    HttpResponse<String> dropped = put(jasmine, path, toolServerForm(airlock, "archive"));
+
+    // Assert: sentence 3 is about a tool server a connector names, and no connector names minutes
+    assertThat(dropped.statusCode()).as(dropped.body()).isEqualTo(200);
+    assertThat(JSON.readTree(dropped.body()).path("tool_servers"))
+        .extracting(server -> server.path("id").asString())
+        .containsExactly("archive");
   }
 
   @Test

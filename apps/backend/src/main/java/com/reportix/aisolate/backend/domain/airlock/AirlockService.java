@@ -230,11 +230,10 @@ public class AirlockService {
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
       errors.addAll(secrets.problems(owner, form.toolServers(), stored.toolServers()));
+      // With the form's own, before any write: a rename is a new id that asks for its secret and an
+      // old one a connector names, and the person is told both at once.
+      errors.addAll(connectorsLosing(stored, form));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
-      List<String> losing = connectorsLosing(stored, form);
-      if (!losing.isEmpty()) {
-        throw new InvalidFormException(losing);
-      }
       Space space = spaces.require(spaceId);
       Airlock updated = airlocks.update(id, form);
       record.changed();

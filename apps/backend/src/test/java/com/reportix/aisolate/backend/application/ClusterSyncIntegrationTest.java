@@ -586,14 +586,18 @@ class ClusterSyncIntegrationTest {
     assertThat(holdsTheSecret(saved.body(), CLIENT_SECRET))
         .as("the secret in the answer")
         .isFalse();
-    assertThat(saved.body()).doesNotContain("client_secret");
+    assertThat(saved.body().contains("client_secret"))
+        .as("the answer names client_secret")
+        .isFalse();
     // Nor does the stored definition: the secret leaves the form for its Secret alone
     String definition =
         db.sql("SELECT definition::text FROM airlocks WHERE id = ?")
             .param(id)
             .query(String.class)
             .single();
-    assertThat(definition).doesNotContain("client_secret");
+    assertThat(definition.contains("client_secret"))
+        .as("the stored definition names client_secret")
+        .isFalse();
     assertThat(holdsTheSecret(definition, CLIENT_SECRET))
         .as("the secret in the stored definition")
         .isFalse();
