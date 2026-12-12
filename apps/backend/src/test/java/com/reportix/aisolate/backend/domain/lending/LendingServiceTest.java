@@ -109,6 +109,7 @@ class LendingServiceTest {
             null,
             "v1",
             List.of(new Model("granite", "ollama", "granite4.1:8b")),
+            List.of(),
             null,
             null);
     LendingEvent lent =
@@ -122,6 +123,7 @@ class LendingServiceTest {
             "v1",
             borrower,
             List.of("read_records"),
+            null,
             null,
             null,
             null,
@@ -187,8 +189,8 @@ class LendingServiceTest {
                             WORKFORCE_COST.space(), WORKFORCE_COST.airlock(), READ)))));
     when(airlocks.find(WORKFORCE_COST.airlock()))
         .thenReturn(Optional.of(airlock(WORKFORCE_COST.space(), WORKFORCE_COST.airlock(), null)));
-    // The lending version's kind, so that the Lent is one LendingState would give: LendingService
-    // never reads it
+    // The lending version's kind, so that the Lent is one LendingState would give: the moves never
+    // read it, and no version of workforce-cost borrows here to be told of a connector
     when(lending.lent())
         .thenReturn(
             List.of(

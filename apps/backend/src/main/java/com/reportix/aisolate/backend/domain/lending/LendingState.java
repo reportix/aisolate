@@ -156,8 +156,12 @@ public class LendingState {
     return Collections.unmodifiableSet(connectors);
   }
 
-  /** The entry lends to exactly this airlock of this space, by its space and its id alone. */
-  private static boolean names(Lent entry, String borrowerSpace, String borrower) {
+  /**
+   * The entry lends to exactly this airlock of this space, by its space and its id alone: the one
+   * rule of {@link #lentTo(List, String, String)}, {@link #connectorsLendingTo(List, String,
+   * String)} and the connectors {@code Borrowers} gives a borrowing version.
+   */
+  static boolean names(Lent entry, String borrowerSpace, String borrower) {
     return borrowerSpace.equals(entry.borrowerSpace()) && borrower.equals(entry.borrower());
   }
 

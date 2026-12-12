@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.within;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -28,8 +29,9 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The lending record's table: nothing changes or removes a row, a row is written in a transaction
- * that is the caller's alone, an airlock's rows are read newest first, a page at a time, and the
- * reconciliation looks up an entry's last lend in an index.
+ * that is the caller's alone, an airlock's rows are read newest first, a page at a time, only a
+ * {@code borrower_version} row names connectors, and the reconciliation looks up an entry's last
+ * lend in an index.
  */
 @SpringBootTest(classes = BackendApplication.class)
 // A database of its own: the rows here name airlocks that do not exist, and a reconciliation of
@@ -97,6 +99,7 @@ class LendingEventsIntegrationTest {
                 null,
                 null,
                 null,
+                null,
                 null),
             new LendingEvent(
                 0,
@@ -110,6 +113,7 @@ class LendingEventsIntegrationTest {
                 null,
                 null,
                 "v1",
+                null,
                 null,
                 null,
                 null,
@@ -128,6 +132,7 @@ class LendingEventsIntegrationTest {
                 null,
                 "v3",
                 List.of(new Model("granite", "ollama", "granite4.1:8b")),
+                List.of(new Connector("records", "archive")),
                 null,
                 null),
             new LendingEvent(
@@ -140,6 +145,7 @@ class LendingEventsIntegrationTest {
                 "v2",
                 borrower,
                 BOTH,
+                null,
                 null,
                 null,
                 null,
@@ -177,6 +183,42 @@ class LendingEventsIntegrationTest {
     assertThat(page).hasSize(LendingEvents.PAGE);
     assertThat(page.getFirst().version()).isEqualTo("501");
     assertThat(page.getLast().version()).isEqualTo("2");
+  }
+
+  // A connector is named on the row of a borrowing version alone (V14): every other row is about
+  // the lending entry, and a reader that took connectors off it would be told what was never so.
+  @Test
+  void givenConnectorsOnALentRow_whenInserted_thenRefusedByTheCheck() {
+    // Arrange: a lent row naming a connector
+    String space = unique("hr");
+    LendingEvent row =
+        new LendingEvent(
+            0,
+            null,
+            JASMINE,
+            Event.LENT,
+            space,
+            "hr-contracts",
+            "v1",
+            new Borrower("planning", "workforce-cost"),
+            READ,
+            null,
+            null,
+            null,
+            null,
+            List.of(new Connector("records", "archive")),
+            null,
+            null);
+
+    // Act
+    var recorded = assertThatThrownBy(() -> recorded(row));
+
+    // Assert: and nothing written
+    recorded
+        .isInstanceOf(DataAccessException.class)
+        .rootCause()
+        .hasMessageContaining("lending_events_connectors_only_on_borrower_version");
+    assertThat(events.list(space, "hr-contracts", null)).isEmpty();
   }
 
   @Test
@@ -258,6 +300,7 @@ class LendingEventsIntegrationTest {
         "v1",
         new Borrower("planning", "workforce-cost"),
         tools,
+        null,
         null,
         null,
         null,

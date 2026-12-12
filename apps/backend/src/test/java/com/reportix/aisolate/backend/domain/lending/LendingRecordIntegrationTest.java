@@ -10,6 +10,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockService;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.builder.BuildFormDTO;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -39,10 +40,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The lending record, written by the services' own saves: each change of what an airlock lends, and
- * each new model a borrowing version answers with, appended once in the save's transaction and by
- * whoever saved, and nothing for a save that changes neither. jasmine develops both spaces; guest
- * builds in both; andrew is the admin. Each test lends from airlocks of its own, so its record
- * holds its own rows alone.
+ * each new model or connector a borrowing version reaches, appended once in the save's transaction
+ * and by whoever saved, and nothing for a save that changes neither. jasmine develops the three
+ * spaces; guest builds in them; andrew is the admin. Each test lends from airlocks of its own, so
+ * its record holds its own rows alone.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -62,6 +63,9 @@ class LendingRecordIntegrationTest {
   /** Where the borrowing airlocks live. */
   private static final String BORROWERS = "lend-plan";
 
+  /** A space for connectors alone, so that a row names a connector's space apart from lend-hr. */
+  private static final String RECORDS = "lend-records";
+
   private static final String JASMINE = "jasmine@example.com";
   private static final String GUEST = "guest@example.com";
   private static final String ANDREW = "andrew@example.com";
@@ -72,6 +76,7 @@ class LendingRecordIntegrationTest {
   private static final List<String> READ = List.of("read_records");
   private static final List<String> PAYSLIPS = List.of("export_payslips");
   private static final List<String> BOTH = List.of("read_records", "export_payslips");
+  private static final List<String> SEARCH = List.of("search_minutes");
 
   /** Each space's granite and gemma, as its form defines them. */
   private static final Model GRANITE = new Model("granite", "ollama", "granite4.1:8b");
@@ -100,6 +105,42 @@ class LendingRecordIntegrationTest {
        "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
                {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}],
        "lending":%s}
+      """;
+
+  /** LENDER defining the tool server archive as ARCHIVE does, for a connector of its own. */
+  private static final String LENDER_WITH_ARCHIVE =
+      """
+      {"id":"%1$s","name":"HR assistant","callers":["*"],
+       "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
+               {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","secret_ref":"lend-hr-%1$s-ts-archive-abc123"}],
+       "lending":%2$s}
+      """;
+
+  /** A connector c1 offering its tool server's read_records, a name its airlock's v1 lists too. */
+  private static final String RECORDS_CONNECTOR =
+      """
+      {"version":"c1","connector":{"tool_server":"archive"},"tools":["read_records"]}
+      """;
+
+  /**
+   * An airlock of a space defining the tool server archive, its form as the AIsolate UI sends it
+   * back: with the Secret name it read, one AIsolate would give it, which a backend without a
+   * cluster keeps.
+   */
+  private static final String ARCHIVE =
+      """
+      {"id":"%1$s","name":"Minutes","callers":["*"],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","secret_ref":"%2$s-%1$s-ts-archive-abc123"}],
+       "lending":%3$s}
+      """;
+
+  /** Its v1: a connector offering two of its tool server's tools. */
+  private static final String MINUTES =
+      """
+      {"version":"v1","connector":{"tool_server":"archive"},"tools":["search_minutes","read_minute"]}
       """;
 
   /** A borrowing airlock with a qwen of its own, which neither space defines. */
@@ -150,10 +191,10 @@ class LendingRecordIntegrationTest {
   private final String guest = lab.guest;
   private final String andrew = lab.andrew;
 
-  /** Before each test, since the reset takes both spaces with it. */
+  /** Before each test, since the reset takes every space with it. */
   @BeforeEach
   void theSpaces() {
-    for (String space : List.of(LENDERS, BORROWERS)) {
+    for (String space : List.of(LENDERS, BORROWERS, RECORDS)) {
       if (lab.get(andrew, "/v1/spaces/" + space).statusCode() == 404) {
         lab.created(andrew, "/v1/spaces", SPACE.formatted(space) + lab.dataSource(space) + "}");
       }
@@ -749,6 +790,171 @@ class LendingRecordIntegrationTest {
     assertRecord(lender, lender.lent(JASMINE, "v1", new Borrower(BORROWERS, wc), READ));
   }
 
+  // borrower_version's connectors: a change of the connectors a borrowing version reaches is told
+  // as a change of its model is, at every airlock that lends to it
+
+  @Test
+  void givenABorrowerThatStartsBorrowingFromAConnector_whenReconciled_thenABorrowerVersionWithIt() {
+    // Arrange: hr's chat version lends read_records to wc, whose v1 borrows it; archive, a
+    // connector of lend-records, lends wc search_minutes, which no version of wc lists yet
+    Lender hr = lender();
+    Lender archive = connector(RECORDS, "archive");
+    String wc = borrower(BORROWERS);
+    lent(hr, lending("v1", entry(BORROWERS, wc, READ)));
+    borrowing(BORROWERS, wc, "v1", "granite", hr.tool("read_records"));
+    lentFromConnector(archive, lending("v1", entry(BORROWERS, wc, SEARCH)));
+
+    // Act: wc's v1 saved listing archive's search_minutes too
+    ok(
+        lab.put(
+            jasmine,
+            versions(BORROWERS, wc) + "/v1",
+            versionForm("v1", "granite", hr.tool("read_records"), archive.tool("search_minutes"))));
+
+    // Assert: one more borrower_version at hr, the same model with the connector; archive's own
+    // record names archive too, so the row is the same at every lender
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    List<Connector> reached = List.of(new Connector(RECORDS, archive.airlock()));
+    assertRecord(
+        hr,
+        hr.lent(JASMINE, "v1", borrower, READ),
+        hr.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)),
+        hr.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE), reached));
+    assertRecord(
+        archive,
+        archive.lent(JASMINE, "v1", borrower, SEARCH),
+        archive.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE), reached));
+  }
+
+  // Review focus: a lending version moved between a chat version and a connector changes the
+  // connectors of every version borrowing through it, and so the row at each airlock lending to
+  // that borrower, not at the moved one alone.
+  @Test
+  void givenALendingMovedToAConnector_whenReconciled_thenABorrowerVersionNamesItAtEveryLender() {
+    // Arrange: hr's chat v1 lends read_records to wc, and hr's connector c1 offers a read_records
+    // of its tool server archive; payroll's chat v1 lends export_payslips to wc; wc's v1 borrows
+    // both
+    Lender hr = lender();
+    Lender payroll = lender();
+    String wc = borrower(BORROWERS);
+    lentWithArchive(hr, lending("v1", entry(BORROWERS, wc, READ)));
+    lab.created(jasmine, versions(LENDERS, hr.airlock()), RECORDS_CONNECTOR);
+    lent(payroll, lending("v1", entry(BORROWERS, wc, PAYSLIPS)));
+    borrowing(
+        BORROWERS, wc, "v1", "granite", hr.tool("read_records"), payroll.tool("export_payslips"));
+
+    // Act: hr's lending moved to c1, then back to v1
+    lentWithArchive(hr, lending("c1", entry(BORROWERS, wc, READ)));
+    lentWithArchive(hr, lending("v1", entry(BORROWERS, wc, READ)));
+
+    // Assert: at hr and at payroll alike, the version reaches hr while c1 lends, then nothing
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    List<Connector> reached = List.of(new Connector(LENDERS, hr.airlock()));
+    assertRecord(
+        hr,
+        hr.lent(JASMINE, "v1", borrower, READ),
+        hr.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)),
+        hr.moved(JASMINE, "c1", "v1"),
+        hr.borrowerVersion(JASMINE, "c1", borrower, "v1", List.of(GRANITE), reached),
+        hr.moved(JASMINE, "v1", "c1"),
+        hr.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)));
+    assertRecord(
+        payroll,
+        payroll.lent(JASMINE, "v1", borrower, PAYSLIPS),
+        payroll.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)),
+        payroll.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE), reached),
+        payroll.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)));
+  }
+
+  // The connectors are written in one order whatever order they lend in, so a reconciliation that
+  // reads them again finds what it wrote.
+  @Test
+  void givenNothingChanged_whenReconciledAgain_thenNoRow() {
+    // Arrange: wc's v1 borrows from hr's chat version and from two connectors, minutes of lend-hr
+    // and archive of lend-records: by id archive comes first, by space minutes
+    Lender hr = lender();
+    Lender archive = connector(RECORDS, "archive");
+    Lender minutes = connector(LENDERS, "minutes");
+    String wc = borrower(BORROWERS);
+    lent(hr, lending("v1", entry(BORROWERS, wc, READ)));
+    lentFromConnector(archive, lending("v1", entry(BORROWERS, wc, SEARCH)));
+    lentFromConnector(minutes, lending("v1", entry(BORROWERS, wc, SEARCH)));
+    String form =
+        versionForm(
+            "v1",
+            "granite",
+            hr.tool("read_records"),
+            archive.tool("search_minutes"),
+            minutes.tool("search_minutes"));
+    HttpResponse<String> saved = lab.post(jasmine, versions(BORROWERS, wc), form);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+    List<Lender> lenders = List.of(hr, archive, minutes);
+    List<List<LendingEvent>> before = lenders.stream().map(this::rowsOf).toList();
+
+    // Act: the schedule's run, then the same save of the version again
+    record.reconcileAll();
+    ok(lab.put(jasmine, versions(BORROWERS, wc) + "/v1", form));
+
+    // Assert: no new row at any lender; the version's row names the connectors by space, then by
+    // airlock
+    assertThat(lenders.stream().map(this::rowsOf).toList()).isEqualTo(before);
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    assertRecord(
+        hr,
+        hr.lent(JASMINE, "v1", borrower, READ),
+        hr.borrowerVersion(
+            JASMINE,
+            "v1",
+            borrower,
+            "v1",
+            List.of(GRANITE),
+            List.of(
+                new Connector(LENDERS, minutes.airlock()),
+                new Connector(RECORDS, archive.airlock()))));
+  }
+
+  // V14 adds the column to the rows already written: a borrower_version row of before it names no
+  // connector, which is none, and the reconciliation takes it for what it last wrote.
+  @Test
+  void givenARowWrittenBeforeTheColumn_whenRead_thenNoConnectors() {
+    // Arrange: hr lends read_records to wc, whose v1, written by SQL, borrows it; its
+    // borrower_version row written by SQL as the record wrote one before V14
+    Lender hr = lender();
+    String wc = borrower(BORROWERS);
+    lent(hr, lending("v1", entry(BORROWERS, wc, READ)));
+    versionRow(wc, "v1", "{\"llm\":\"granite\",\"tools\":[\"" + hr.tool("read_records") + "\"]}");
+    db.sql(
+            "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+                + " borrower, borrowing_version, models) VALUES (?, 'borrower_version', ?, ?,"
+                + " 'v1', ?, ?, 'v1', ?::jsonb)")
+        .params(
+            JASMINE,
+            LENDERS,
+            hr.airlock(),
+            BORROWERS,
+            wc,
+            JSON.writeValueAsString(List.of(GRANITE)))
+        .update();
+
+    // Act
+    record.reconcileAll();
+
+    // Assert: read as no connector, and nothing written; the row's column is null still
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    assertRecord(
+        hr,
+        hr.lent(JASMINE, "v1", borrower, READ),
+        hr.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)));
+    assertThat(
+            db.sql(
+                    "SELECT connectors IS NULL FROM lending_events WHERE space = ? AND airlock = ?"
+                        + " AND event = 'borrower_version'")
+                .params(LENDERS, hr.airlock())
+                .query(Boolean.class)
+                .list())
+        .containsExactly(true);
+  }
+
   // Each reconciliation compares the whole install, so the next marked commit anywhere would
   // record this change under its own actor. None comes between the SQL and the run here, so the
   // schedule records it, as aisolate.
@@ -801,26 +1007,49 @@ class LendingRecordIntegrationTest {
     }
 
     LendingEvent lent(String actor, String version, Borrower borrower, List<String> tools) {
-      return row(actor, Event.LENT, version, borrower, tools, null, null, null, null, null);
+      return row(actor, Event.LENT, version, borrower, tools, null, null, null, null, null, null);
     }
 
     LendingEvent toolsChanged(
         String actor, String version, Borrower borrower, List<String> tools, List<String> before) {
       return row(
-          actor, Event.TOOLS_CHANGED, version, borrower, tools, before, null, null, null, null);
+          actor,
+          Event.TOOLS_CHANGED,
+          version,
+          borrower,
+          tools,
+          before,
+          null,
+          null,
+          null,
+          null,
+          null);
     }
 
     LendingEvent moved(String actor, String version, String before) {
-      return row(actor, Event.VERSION_MOVED, version, null, null, null, before, null, null, null);
+      return row(
+          actor, Event.VERSION_MOVED, version, null, null, null, before, null, null, null, null);
     }
 
     LendingEvent withdrawn(
         String actor, String version, Borrower borrower, List<String> tools, String why) {
-      return row(actor, Event.WITHDRAWN, version, borrower, tools, null, null, null, null, why);
+      return row(
+          actor, Event.WITHDRAWN, version, borrower, tools, null, null, null, null, null, why);
+    }
+
+    /** A borrowing version that reaches no connector. */
+    LendingEvent borrowerVersion(
+        String actor, String version, Borrower borrower, String borrowing, List<Model> models) {
+      return borrowerVersion(actor, version, borrower, borrowing, models, List.of());
     }
 
     LendingEvent borrowerVersion(
-        String actor, String version, Borrower borrower, String borrowing, List<Model> models) {
+        String actor,
+        String version,
+        Borrower borrower,
+        String borrowing,
+        List<Model> models,
+        List<Connector> connectors) {
       return row(
           actor,
           Event.BORROWER_VERSION,
@@ -831,6 +1060,7 @@ class LendingRecordIntegrationTest {
           null,
           borrowing,
           models,
+          connectors,
           null);
     }
 
@@ -844,6 +1074,7 @@ class LendingRecordIntegrationTest {
         String versionBefore,
         String borrowingVersion,
         List<Model> models,
+        List<Connector> connectors,
         String why) {
       return new LendingEvent(
           0,
@@ -859,6 +1090,7 @@ class LendingRecordIntegrationTest {
           versionBefore,
           borrowingVersion,
           models,
+          connectors,
           why,
           null);
     }
@@ -867,6 +1099,20 @@ class LendingRecordIntegrationTest {
   /** An airlock of its own in lend-hr, its v1 deployed listing read_records and export_payslips. */
   private Lender lender() {
     return new Lender(LENDERS, lab.deployedAirlock(LENDERS, jasmine));
+  }
+
+  /**
+   * An airlock of its own in the space, its id starting with that name, defining the tool server
+   * archive and lending nothing; its v1 a connector offering search_minutes and read_minute.
+   */
+  private Lender connector(String space, String name) {
+    Lender connector = new Lender(space, name + "-" + suffix());
+    lab.created(
+        jasmine,
+        "/v1/spaces/" + space + "/airlocks",
+        ARCHIVE.formatted(connector.airlock(), space, "null"));
+    lab.created(jasmine, versions(space, connector.airlock()), MINUTES);
+    return connector;
   }
 
   /** A borrowing airlock of its own in the space, with no version. */
@@ -957,6 +1203,26 @@ class LendingRecordIntegrationTest {
   /** {@link #lend}, where it is the test's setup or its step and must go through. */
   private void lent(Lender lender, String lending) {
     ok(lend(lender, lending));
+  }
+
+  /**
+   * jasmine's save of a lending airlock's form defining the tool server archive, with that lending.
+   */
+  private void lentWithArchive(Lender lender, String lending) {
+    ok(
+        lab.put(
+            jasmine,
+            "/v1/spaces/" + lender.space() + "/airlocks/" + lender.airlock(),
+            LENDER_WITH_ARCHIVE.formatted(lender.airlock(), lending)));
+  }
+
+  /** jasmine's save of the form of a {@link #connector}'s airlock, with that lending. */
+  private void lentFromConnector(Lender connector, String lending) {
+    ok(
+        lab.put(
+            jasmine,
+            "/v1/spaces/" + connector.space() + "/airlocks/" + connector.airlock(),
+            ARCHIVE.formatted(connector.airlock(), connector.space(), lending)));
   }
 
   /** The service's save of the lending airlock lending v1's read_records, with no request. */

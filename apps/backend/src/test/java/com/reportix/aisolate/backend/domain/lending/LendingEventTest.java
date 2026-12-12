@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.lending;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import java.util.List;
@@ -16,8 +17,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * The rows the reconciliation appends, made by their factories: each holds only its event's fields,
- * so none can break V11's CHECKs, holds them as the factory was given them, and carries nothing the
- * table assigns (its id and instant) or that is no column ({@code unseen}).
+ * so none can break V11's or V14's CHECKs, holds them as the factory was given them, and carries
+ * nothing the table assigns (its id and instant) or that is no column ({@code unseen}).
  */
 class LendingEventTest {
 
@@ -33,6 +34,9 @@ class LendingEventTest {
   private static final List<Model> MODELS =
       List.of(new Model("granite", "ollama", "granite4.1:8b"));
 
+  private static final List<Connector> CONNECTORS =
+      List.of(new Connector("lend-records", "archive"));
+
   /** The events whose row says what is lent. */
   private static final Set<Event> LENDING =
       Set.of(Event.LENT, Event.TOOLS_CHANGED, Event.WITHDRAWN);
@@ -45,17 +49,18 @@ class LendingEventTest {
             Event.LENT,
             (Supplier<LendingEvent>)
                 () -> LendingEvent.lent(ACTOR, SPACE, AIRLOCK, "v1", BORROWER, TOOLS),
-            rowWith(Event.LENT, "v1", BORROWER, TOOLS, null, null, null, null, null)),
+            rowWith(Event.LENT, "v1", BORROWER, TOOLS, null, null, null, null, null, null)),
         arguments(
             Event.TOOLS_CHANGED,
             (Supplier<LendingEvent>)
                 () -> LendingEvent.toolsChanged(ACTOR, SPACE, AIRLOCK, "v1", BORROWER, BOTH, TOOLS),
-            rowWith(Event.TOOLS_CHANGED, "v1", BORROWER, BOTH, TOOLS, null, null, null, null)),
+            rowWith(
+                Event.TOOLS_CHANGED, "v1", BORROWER, BOTH, TOOLS, null, null, null, null, null)),
         arguments(
             Event.VERSION_MOVED,
             (Supplier<LendingEvent>)
                 () -> LendingEvent.versionMoved(ACTOR, SPACE, AIRLOCK, "v2", "v1"),
-            rowWith(Event.VERSION_MOVED, "v2", null, null, null, "v1", null, null, null)),
+            rowWith(Event.VERSION_MOVED, "v2", null, null, null, "v1", null, null, null, null)),
         arguments(
             Event.WITHDRAWN,
             (Supplier<LendingEvent>)
@@ -71,14 +76,25 @@ class LendingEventTest {
                 null,
                 null,
                 null,
+                null,
                 LendingRecord.REMOVED)),
         arguments(
             Event.BORROWER_VERSION,
             (Supplier<LendingEvent>)
                 () ->
                     LendingEvent.borrowerVersion(
-                        ACTOR, SPACE, AIRLOCK, "v1", BORROWER, "v3", MODELS),
-            rowWith(Event.BORROWER_VERSION, "v1", BORROWER, null, null, null, "v3", MODELS, null)));
+                        ACTOR, SPACE, AIRLOCK, "v1", BORROWER, "v3", MODELS, CONNECTORS),
+            rowWith(
+                Event.BORROWER_VERSION,
+                "v1",
+                BORROWER,
+                null,
+                null,
+                null,
+                "v3",
+                MODELS,
+                CONNECTORS,
+                null)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -91,7 +107,7 @@ class LendingEventTest {
     LendingEvent row = factory.get();
 
     // Assert: every field as passed; then V11's three CHECKs, then the rest of what only one event
-    // holds
+    // holds, V14's connectors among it
     SoftAssertions softly = new SoftAssertions();
     softly.assertThat(row).as("every field as passed").isEqualTo(passed);
     softly.assertThat(row.event()).isEqualTo(event);
@@ -120,6 +136,10 @@ class LendingEventTest {
         .assertThat(row.models() != null)
         .as("models set")
         .isEqualTo(event == Event.BORROWER_VERSION);
+    softly
+        .assertThat(row.connectors() != null)
+        .as("connectors set")
+        .isEqualTo(event == Event.BORROWER_VERSION);
     softly.assertThat(row.tools() != null).as("tools set").isEqualTo(LENDING.contains(event));
     softly.assertThat(row.id()).as("id").isZero();
     softly.assertThat(row.at()).as("at").isNull();
@@ -137,6 +157,7 @@ class LendingEventTest {
       String versionBefore,
       String borrowingVersion,
       List<Model> models,
+      List<Connector> connectors,
       String why) {
     return new LendingEvent(
         0,
@@ -152,6 +173,7 @@ class LendingEventTest {
         versionBefore,
         borrowingVersion,
         models,
+        connectors,
         why,
         null);
   }

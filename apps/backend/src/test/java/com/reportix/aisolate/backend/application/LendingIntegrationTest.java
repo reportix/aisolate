@@ -14,6 +14,7 @@ import com.reportix.aisolate.backend.domain.lending.LendingDTO.DayCount;
 import com.reportix.aisolate.backend.domain.lending.LendingDTO.Move;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Borrower;
+import com.reportix.aisolate.backend.domain.lending.LendingEvent.Connector;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -325,7 +326,11 @@ class LendingIntegrationTest {
     assertThat(read.borrowers())
         .containsExactly(
             new Borrowing(
-                BORROWERS, wc, READ, true, List.of(new BorrowingVersion("v1", List.of(GRANITE)))),
+                BORROWERS,
+                wc,
+                READ,
+                true,
+                List.of(new BorrowingVersion("v1", List.of(GRANITE), List.of()))),
             new Borrowing(BORROWERS, elsewhere, PAYSLIPS, false, List.of()));
   }
 
@@ -635,6 +640,59 @@ class LendingIntegrationTest {
     assertThat(fromChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
     assertThat(fromConnector).isEqualTo(JSON.readTree(mark.formatted(lender, true)));
     assertThat(backToChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
+  }
+
+  // The connectors a borrowing version reaches, as the lending and its record name them
+
+  @Test
+  void givenABorrowingVersion_whenTheLendingIsRead_thenItsConnectors() {
+    // Arrange: lender's chat version lends read_records to loan-team's wc, and archive's connector
+    // lends it search_minutes; loan-team's developer saves wc's v1 borrowing both
+    String lender = lender();
+    String archive = archive();
+    String team = token("auditor-approver");
+    String wc = borrower(team, TEAM);
+    lent(lender, lending("v1", entry(TEAM, wc, READ)));
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(TEAM, wc, SEARCH)))));
+    borrowingBy(
+        team, TEAM, wc, "v1", "granite", lender + "/read_records", archive + "/search_minutes");
+
+    // Act
+    HttpResponse<String> read = lab.get(jasmine, lendingPath(LENDERS, lender));
+    LendingDTO fromArchive = lendingOf(jasmine, archive);
+    HttpResponse<String> record = lab.get(jasmine, lendingPath(LENDERS, lender) + "/events");
+
+    // Assert: at the chat lender as at the connector, the version with its model and the connector
+    // it reaches; the record's row names it too, and still no person of loan-team
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    assertThat(JSON.readTree(read.body()).path("borrowers").path(0).path("versions").path(0))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                {"version":"v1",
+                 "models":[{"id":"granite","provider":"ollama","model":"granite4.1:8b"}],
+                 "connectors":[{"space":"%s","airlock":"%s"}]}
+                """
+                    .formatted(LENDERS, archive)));
+    List<Connector> reached = List.of(new Connector(LENDERS, archive));
+    assertThat(fromArchive.borrowers())
+        .containsExactly(
+            new Borrowing(
+                TEAM,
+                wc,
+                SEARCH,
+                true,
+                List.of(new BorrowingVersion("v1", List.of(GRANITE), reached))));
+    assertThat(record.statusCode()).as(record.body()).isEqualTo(200);
+    assertThat(JSON.readValue(record.body(), EVENTS))
+        .extracting(LendingEvent::event, LendingEvent::actor, LendingEvent::connectors)
+        .containsExactly(
+            tuple(Event.BORROWER_VERSION, null, reached), tuple(Event.LENT, JASMINE, null));
+    assertThat(record.body()).doesNotContain(TEAM_DEVELOPER);
   }
 
   // The record

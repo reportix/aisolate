@@ -50,7 +50,7 @@ public class LendingEvents {
   private static final String COLUMNS =
       "id, at, actor, event, space, airlock, version, borrower_space, borrower, tools::text AS"
           + " tools, tools_before::text AS tools_before, version_before, borrowing_version,"
-          + " models::text AS models, why";
+          + " models::text AS models, connectors::text AS connectors, why";
 
   /** {@link #lastOfEachEntry}'s scan. */
   static final String LAST_OF_EACH_ENTRY =
@@ -78,6 +78,8 @@ public class LendingEvents {
 
   private static final TypeReference<List<String>> TOOLS = new TypeReference<>() {};
   private static final TypeReference<List<LendingEvent.Model>> MODELS = new TypeReference<>() {};
+  private static final TypeReference<List<LendingEvent.Connector>> CONNECTORS =
+      new TypeReference<>() {};
 
   private final JdbcClient db;
   private final JsonMapper json;
@@ -108,8 +110,9 @@ public class LendingEvents {
     db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
     db.sql(
             "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
-                + " borrower, tools, tools_before, version_before, borrowing_version, models, why)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?)")
+                + " borrower, tools, tools_before, version_before, borrowing_version, models,"
+                + " connectors, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?,"
+                + " ?::jsonb, ?::jsonb, ?)")
         .params(
             row.actor(),
             row.event().stored(),
@@ -123,6 +126,7 @@ public class LendingEvents {
             row.versionBefore(),
             row.borrowingVersion(),
             toJson(row.models()),
+            toJson(row.connectors()),
             row.why())
         .update();
     // SET LOCAL ROLE takes no parameter; set_config is the same setting, local to the transaction.
@@ -202,8 +206,8 @@ public class LendingEvents {
 
   /**
    * For each borrowing version, its last {@code borrower_version} written since its entry was last
-   * {@code lent}: an entry lent anew has seen no model yet, so every version borrowing from it is
-   * written again.
+   * {@code lent}, with its models and its connectors: an entry lent anew has seen neither yet, so
+   * every version borrowing from it is written again.
    */
   List<LendingEvent> modelsSinceLent() {
     return db.sql(MODELS_SINCE_LENT).query(this::readRow).list();
@@ -215,11 +219,18 @@ public class LendingEvents {
 
   private LendingEvent readRow(ResultSet rs, int n) throws SQLException {
     String borrower = rs.getString("borrower");
+    Event event = Event.of(rs.getString("event"));
+    List<LendingEvent.Connector> connectors = fromJson(rs.getString("connectors"), CONNECTORS);
+    if (connectors == null && event == Event.BORROWER_VERSION) {
+      // A row written before V14 added the column, when no release lent from a connector: the
+      // version reached none.
+      connectors = List.of();
+    }
     return new LendingEvent(
         rs.getLong("id"),
         rs.getObject("at", OffsetDateTime.class).toInstant(),
         rs.getString("actor"),
-        Event.of(rs.getString("event")),
+        event,
         rs.getString("space"),
         rs.getString("airlock"),
         rs.getString("version"),
@@ -231,6 +242,7 @@ public class LendingEvents {
         rs.getString("version_before"),
         rs.getString("borrowing_version"),
         fromJson(rs.getString("models"), MODELS),
+        connectors,
         rs.getString("why"),
         null);
   }
