@@ -12,7 +12,9 @@ import com.reportix.aisolate.backend.domain.lending.LendingState;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
+import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.BorrowedTool;
+import com.reportix.aisolate.config.ConnectorRules;
 import com.reportix.aisolate.config.DataSource;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
@@ -191,8 +193,9 @@ public class AirlockService {
    * Secret this one replaces. A save that would leave a version of it without what it resolves
    * today (its LLM, a data source its code reads) is refused ({@link
    * #requireVersionsStillResolve}), and so is a lending that does not hold over its versions
-   * ({@link LendingChecks#lendingProblems}). The form's lending replaces the stored one whole: a
-   * form without one lends nothing.
+   * ({@link LendingChecks#lendingProblems}), and one that drops a tool server a connector of it
+   * names ({@link #connectorsLosing}). The form's lending replaces the stored one whole: a form
+   * without one lends nothing.
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
@@ -228,6 +231,10 @@ public class AirlockService {
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
       errors.addAll(secrets.problems(owner, form.toolServers(), stored.toolServers()));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
+      List<String> losing = connectorsLosing(stored, form);
+      if (!losing.isEmpty()) {
+        throw new InvalidFormException(losing);
+      }
       Space space = spaces.require(spaceId);
       Airlock updated = airlocks.update(id, form);
       record.changed();
@@ -242,6 +249,38 @@ public class AirlockService {
       secrets.publishReplaced(stored.toolServers(), saved.toolServers());
       return saved;
     });
+  }
+
+  /**
+   * Section 4.5's third sentence: one for each connector of the airlock, in the order of the
+   * versions' names, that names a tool server the stored airlock defines and the form no longer
+   * lists. Under another id, the same address is a removal and an addition. The versions are read
+   * under the airlock's lock, which a version's save takes first ({@link #createVersion}, {@link
+   * #updateVersion}), so none starts naming the tool server while this save drops it. A connector
+   * that names one the stored airlock does not define is not this save's to refuse.
+   *
+   * @param stored the airlock as stored, read locked
+   */
+  private List<String> connectorsLosing(Airlock stored, AirlockFormDTO form) {
+    Set<String> dropped =
+        stored.toolServers().stream().map(ToolServerFormDTO::id).collect(Collectors.toSet());
+    form.toolServers().stream().map(ToolServerFormDTO::id).forEach(dropped::remove);
+    if (dropped.isEmpty()) {
+      return List.of();
+    }
+    List<String> problems = new ArrayList<>();
+    for (AirlockVersionRepository.Row row : versions.list(stored.id())) {
+      VersionFormDTO version = VersionFormDTO.from(row, json);
+      if (version.isConnector() && dropped.contains(version.connector().toolServer())) {
+        problems.add(
+            "toolServers "
+                + version.connector().toolServer()
+                + " is used by the connector "
+                + row.version()
+                + "; take the version out first");
+      }
+    }
+    return problems;
   }
 
   /**
@@ -284,8 +323,13 @@ public class AirlockService {
   /**
    * A new version at revision 1, on its own endpoint, under a name no version of the install has. A
    * name and its LLM are enough for a chat version: no prompt is the default one ({@link
-   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models. A chat version's
-   * borrowed tools are held to what is lent to the airlock ({@link LendingChecks#borrowing}).
+   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models. A connector needs a
+   * name, one of its airlock's tool servers and its tools, and has no endpoint. A chat version's
+   * borrowed tools are held to what is lent to the airlock ({@link LendingChecks#borrowing}). The
+   * version is checked against its airlock read under the airlock's lock, as a version's save reads
+   * it, after the names lock ({@code PublicationService}'s one order): the airlock's own save,
+   * which holds that lock, refuses to drop a tool server a connector names ({@link
+   * #connectorsLosing}), so a connector is never created naming one a save is taking away.
    *
    * @param code what a deploy brings; null for none
    * @return without the errors of its borrowed tools, which a deploy, saving it inside its own
@@ -299,18 +343,20 @@ public class AirlockService {
       AirlockVersionRepository.Code code,
       Creator actor) {
     VersionFormDTO form = submitted.withDefaultPrompt();
-    Airlock airlock = airlocks.require(spaceId, airlockId);
+    // Another space's airlock is a 404 before any lock, which would hold its row until then.
+    airlocks.require(spaceId, airlockId);
     Space space = spaces.require(spaceId);
     GlobalDocument global = globals.document();
-    List<String> errors =
-        new ArrayList<>(
-            validateVersion(global, space, airlock, form, code == null ? null : code.contents()));
-    errors.addAll(borrowingProblems(airlock, form));
-    if (!errors.isEmpty()) {
-      throw new InvalidFormException(errors);
-    }
     return transactions.execute(status -> {
       spaces.lockNames();
+      Airlock airlock = airlocks.lock(spaceId, airlockId);
+      List<String> errors =
+          new ArrayList<>(
+              validateVersion(global, space, airlock, form, code == null ? null : code.contents()));
+      errors.addAll(borrowingProblems(airlock, form));
+      if (!errors.isEmpty()) {
+        throw new InvalidFormException(errors);
+      }
       requireNameFree(spaceId, airlockId, form.version());
       AirlockVersionRepository.Row inserted = versions.insert(airlockId, form, code, actor);
       record.changed();
@@ -402,13 +448,14 @@ public class AirlockService {
    * What section 4.3 of the lending design refuses of a chat version's borrowed tools ({@link
    * LendingChecks#borrowing}), in the form's words: {@code tools: } where the deploy says {@code
    * spec.tools }, and nothing else changed. A gateway runs no tool, so it borrows none, and its own
-   * rules refuse every tool it lists. A deploy reaches here having already refused, in the file's
-   * words ({@code DeployService}), what is not lent; a lending withdrawn by another transaction
-   * between the two reads makes this check answer in the form's words instead. Those words are the
-   * same whatever the reason, so the one sentence still holds.
+   * rules refuse every tool it lists; a connector borrows nothing, and its own rules refuse every
+   * name with a {@code /}. A deploy reaches here having already refused, in the file's words
+   * ({@code DeployService}), what is not lent; a lending withdrawn by another transaction between
+   * the two reads makes this check answer in the form's words instead. Those words are the same
+   * whatever the reason, so the one sentence still holds.
    */
   private List<String> borrowingProblems(Airlock airlock, VersionFormDTO form) {
-    if (form.isGateway()) {
+    if (!form.isChat()) {
       return List.of();
     }
     return lendingChecks.borrowing(airlock, form.tools()).stream()
@@ -420,7 +467,10 @@ public class AirlockService {
    * The form's own checks; its pods' names fit Kubernetes; its own tools and its handlers are its
    * code's, a borrowed tool ({@link BorrowedTool}) none of its code's, so a version without code
    * may list one; and what it resolves over its airlock, its space and the global level resolves
-   * ({@link #unresolved}).
+   * ({@link #unresolved}). A connector's are the loader's ({@link
+   * ConnectorRules#connectorProblems}), over the document its form would write ({@link
+   * Documents#asWritten}) and its airlock's tool servers: it runs no code and no model, so neither
+   * is looked up.
    *
    * @param jar the version's code, the stored one or the one a deploy brings; null for none
    */
@@ -437,6 +487,14 @@ public class AirlockService {
             : Names.clusterNameProblem(space.id(), airlock.id(), form.version());
     if (tooLong != null) {
       errors.add("version: " + tooLong);
+    }
+    if (form.isConnector()) {
+      List<AirlockDocument.ToolServer> toolServers =
+          airlock.toolServers().stream().map(ToolServerFormDTO::toToolServer).toList();
+      errors.addAll(
+          ConnectorRules.connectorProblems(
+              Documents.asWritten(airlock.id(), form, jar), toolServers));
+      return errors;
     }
     if (form.isGateway()) {
       // Its tools and handlers are the form's to refuse, once each; code it would never run, here.
@@ -514,7 +572,8 @@ public class AirlockService {
    * its space or globally; and every plugin of the code that names a data source, as each one with
    * entities must, names one the airlock, the space or the global level define: the tool server
    * refuses to start otherwise, whichever tools the model may call. Ids that code names at run time
-   * ({@code aisolate.llm("nomic")}) are not checked.
+   * ({@code aisolate.llm("nomic")}) are not checked. A connector resolves nothing: it runs no model
+   * and no code.
    */
   static List<Unresolved> unresolved(
       GlobalDocument global,
@@ -522,6 +581,9 @@ public class AirlockService {
       Airlock airlock,
       VersionFormDTO form,
       JarInspector.Contents jar) {
+    if (form.isConnector()) {
+      return List.of();
+    }
     List<Unresolved> found = new ArrayList<>();
     Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
     if (form.isGateway()) {
@@ -840,7 +902,8 @@ public class AirlockService {
   /**
    * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
    * controller resolves them, and its borrowed tools; without the errors of its borrowed tools,
-   * which {@link #withBorrowedErrors} adds to a single version's answer.
+   * which {@link #withBorrowedErrors} adds to a single version's answer. A connector is never
+   * asked, so it has no endpoint, and runs no model.
    *
    * @param form the row's form ({@link VersionFormDTO#from}), read once per answer
    * @param lent what is lent to the version's airlock ({@link #lentTo})
@@ -855,20 +918,23 @@ public class AirlockService {
     AirlockVersionRepository.Built built = row.built();
     Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
     boolean gateway = form.isGateway();
+    boolean chat = form.isChat();
     return new AirlockVersion(
         row.airlockId(),
         row.version(),
         row.description(),
         row.revision(),
-        gateway
-            ? properties.gatewayEndpoint(row.spaceId(), row.airlockId(), row.version())
-            : properties.chatEndpoint(row.spaceId(), row.airlockId(), row.version()),
+        chat
+            ? properties.chatEndpoint(row.spaceId(), row.airlockId(), row.version())
+            : gateway
+                ? properties.gatewayEndpoint(row.spaceId(), row.airlockId(), row.version())
+                : null,
         row.createdBy(),
         row.createdByName(),
         row.createdAt(),
         row.updatedAt(),
         form,
-        gateway ? null : AirlockVersion.MainLlm.of(form.llm(), levels),
+        chat ? AirlockVersion.MainLlm.of(form.llm(), levels) : null,
         gateway
             ? form.gateway().models().stream()
                 .map(id ->

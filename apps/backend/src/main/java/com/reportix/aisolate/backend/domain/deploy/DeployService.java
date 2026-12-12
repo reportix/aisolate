@@ -50,10 +50,10 @@ import tools.jackson.databind.json.JsonMapper;
  * tool the version borrows is refused before the version is saved when it is not lent to the
  * airlock, or the models cannot take its name ({@link LendingChecks#borrowing}). The airlock's
  * lending is held to its versions once the version is saved, so one deploy may create a version and
- * lend it. Everything or nothing: one transaction, the airlock's save included. A gateway takes no
- * code: a deploy onto one is refused before anything is saved. The result says where each Bedrock
- * model the version sees processes its requests, and when its conversation memory handlers will
- * remember nothing because its airlock keeps no conversations.
+ * lend it. Everything or nothing: one transaction, the airlock's save included. A gateway and a
+ * connector take no code: a deploy onto one is refused before anything is saved. The result says
+ * where each Bedrock model the version sees processes its requests, and when its conversation
+ * memory handlers will remember nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -155,15 +155,21 @@ public class DeployService {
     }
     Airlock airlock = found.isPresent() ? airlocks.lock(spaceId, project.airlock()) : null;
     if (airlock != null) {
-      // Before the airlock's save, so nothing of the deploy is stored.
+      // Before the airlock's save, so nothing of the deploy is stored. A gateway and a connector
+      // are made in the AIsolate UI or through the API, and neither runs code.
       versions
           .find(airlock.id(), project.version())
-          .filter(stored -> VersionFormDTO.from(stored, json).isGateway())
-          .ifPresent(gateway -> {
-            throw prefixed(
-                "AirlockVersion " + project.name(),
-                new InvalidFormException(
-                    List.of("version: " + gateway.label() + " is a gateway, which takes no code")));
+          .ifPresent(stored -> {
+            VersionFormDTO form = VersionFormDTO.from(stored, json);
+            String kind =
+                form.isConnector() ? "a connector" : form.isGateway() ? "a gateway" : null;
+            if (kind != null) {
+              throw prefixed(
+                  "AirlockVersion " + project.name(),
+                  new InvalidFormException(
+                      List.of(
+                          "version: " + stored.label() + " is " + kind + ", which takes no code")));
+            }
           });
     }
     boolean airlockCreated = false;

@@ -504,6 +504,45 @@ class DeployIntegrationTest {
   }
 
   @Test
+  @Order(27)
+  void givenAStoredConnector_whenAProjectNamesIt_thenRefusedAndNothingSaved() {
+    // Arrange: v1 of archive is a connector, made through the API; the file would save the
+    // airlock, then v1 with code
+    create(
+        BLOCK + "/airlocks",
+        """
+        {"id":"archive","name":"Archive",
+         "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                          "audience":"archive-api",
+                          "secret_ref":"deploy-block-archive-ts-archive-abc123"}]}
+        """);
+    create(
+        BLOCK + "/airlocks/archive/versions",
+        "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
+            + "\"tools\":[\"search_minutes\"]}");
+    String documents = airlockOf("archive", "  description: Never saved.\n") + versionOf("archive");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, BLOCK + "/deploy", PROJECT_JAR, documents);
+
+    // Assert: refused before the airlock's save, in the words a stored gateway gets; v1 is the
+    // connector it was, without code
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "AirlockVersion archive-v1: version: archive/v1 is a connector, which takes no code");
+    JsonNode airlock = JSON.readTree(get(jasmine, BLOCK + "/airlocks/archive").body());
+    assertThat(airlock.path("description").asString()).isEmpty();
+    assertThat(airlock.path("revision").asInt()).isEqualTo(1);
+    assertThat(airlock.path("tool_servers").path(0).path("id").asString()).isEqualTo("archive");
+    JsonNode v1 = JSON.readTree(get(jasmine, BLOCK + "/airlocks/archive/versions/v1").body());
+    assertThat(v1.path("revision").asInt()).isEqualTo(1);
+    assertThat(v1.path("jar").isNull()).isTrue();
+    assertThat(v1.path("form").path("connector"))
+        .isEqualTo(JSON.readTree("{\"tool_server\":\"archive\"}"));
+  }
+
+  @Test
   @Order(6)
   void givenJarAndProjectFile_whenDeploy_then200WithAirlockVersionJarAndNoWarning() {
     // Arrange / Act

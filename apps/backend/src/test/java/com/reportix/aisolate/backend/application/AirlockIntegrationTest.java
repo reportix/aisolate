@@ -53,6 +53,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The AIsolate UI's API, driven the way the UI drives it: the admin sets up a space with its
@@ -116,6 +117,16 @@ class AirlockIntegrationTest {
       """;
 
   private static final byte[] HR_TOOLS_JAR = PluginJars.buildPluginJar(PluginJars.HR_TOOLS);
+
+  /** Created by the connector tests: an airlock of the seeded space that defines archive. */
+  private static final String MINUTES_ARCHIVE = SPACE + "/airlocks/minutes-archive";
+
+  /** A connector offering two of archive's tools, as the AIsolate UI sends it. */
+  private static final String CONNECTOR =
+      """
+      {"version":"v1","description":"The council's minutes.",
+       "connector":{"tool_server":"archive"},"tools":["search_minutes","read_minute"]}
+      """;
 
   /** Created by the tests of section 4.3's sentences: an airlock of lending-lab that borrows. */
   private static final String LAB_COST = LENDING_LAB + "/airlocks/lab-cost";
@@ -1807,6 +1818,213 @@ class AirlockIntegrationTest {
     JsonNode read = JSON.readTree(response.body());
     assertThat(strings(read.path("form").path("tools"))).containsExactly("a/b/c");
     assertThat(read.path("borrowed")).isEqualTo(JSON.readTree("[]"));
+  }
+
+  static Stream<Arguments> givenAConnectorForm_whenSaved_thenEachSentenceOfTheDesign() {
+    String granite =
+        "{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://ollama:11434\","
+            + "\"model\":\"granite4.1:8b\"}";
+    return Stream.of(
+        arguments(
+            named("an empty block", "{\"connector\":{}}"),
+            List.of("connector.toolServer is required")),
+        arguments(
+            named(
+                "a tool server the airlock lacks", "{\"connector\":{\"tool_server\":\"minutes\"}}"),
+            List.of("connector.toolServer minutes is no tool server of this airlock")),
+        arguments(
+            named("a model that answers", "{\"llm\":\"granite\"}"),
+            List.of("connector: a connector has no llm")),
+        arguments(
+            named("a model of its own", "{\"llms\":[" + granite + "]}"),
+            List.of("connector: a connector has no llms")),
+        arguments(
+            named("a prompt", "{\"prompt\":\"Answer.\"}"),
+            List.of("connector: a connector has no prompt")),
+        arguments(
+            named("a context preparator", "{\"context_preparators\":[\"Prep\"]}"),
+            List.of("connector: a connector has no preLLM")),
+        arguments(
+            named("a conversation memory", "{\"memory_handlers\":[\"Memory\"]}"),
+            List.of("connector: a connector has no preLLM")),
+        arguments(
+            named("a verifier", "{\"verifiers\":[\"Check\"]}"),
+            List.of("connector: a connector has no postLLM")),
+        arguments(
+            named("a gateway block", "{\"gateway\":{\"models\":[\"granite\"]}}"),
+            List.of("connector: a connector has no gateway")),
+        arguments(
+            named("no tool", "{\"tools\":[]}"),
+            List.of("tools: a connector lists at least one tool")),
+        arguments(
+            named("a borrowed tool", "{\"tools\":[\"budget/read_budget\"]}"),
+            List.of("tools: budget/read_budget is a borrowed tool: a connector borrows nothing")),
+        // The rule of every version's tools
+        arguments(
+            named("a tool listed twice", "{\"tools\":[\"search_minutes\",\"search_minutes\"]}"),
+            List.of("tools: lists search_minutes twice")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(55)
+  @MethodSource
+  void givenAConnectorForm_whenSaved_thenEachSentenceOfTheDesign(
+      String fields, List<String> expected) {
+    // Arrange: minutes-archive defines the tool server archive; the connector form holds one more
+    // field, or one field changed
+    toolServerAirlock(MINUTES_ARCHIVE);
+
+    // Act
+    HttpResponse<String> refused =
+        post(jasmine, MINUTES_ARCHIVE + "/versions", connectorForm("refused", fields));
+
+    // Assert: each sentence in the loader's words, without spec., and nothing saved
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+    assertThat(errors(refused)).isEqualTo(expected);
+    assertThat(get(jasmine, MINUTES_ARCHIVE + "/versions/refused").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  @Order(56)
+  void givenAConnector_whenSavedAndRead_thenTheBlockAndNoEndpointNoModel() {
+    // Arrange
+    toolServerAirlock(MINUTES_ARCHIVE);
+
+    // Act
+    HttpResponse<String> created =
+        post(jasmine, MINUTES_ARCHIVE + "/versions", connectorForm("v1", "{}"));
+    HttpResponse<String> read = get(jasmine, MINUTES_ARCHIVE + "/versions/v1");
+
+    // Assert: it is never asked, so no endpoint, and it runs no model; no default prompt either
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    JsonNode v1 = JSON.readTree(read.body());
+    assertThat(v1).isEqualTo(JSON.readTree(created.body()));
+    assertThat(v1.path("form").path("connector"))
+        .isEqualTo(JSON.readTree("{\"tool_server\":\"archive\"}"));
+    assertThat(strings(v1.path("form").path("tools")))
+        .containsExactly("search_minutes", "read_minute");
+    assertThat(v1.path("form").path("prompt").asString()).isEmpty();
+    assertThat(v1.path("form").path("gateway").isNull()).isTrue();
+    assertThat(v1.path("endpoint").isNull()).isTrue();
+    assertThat(v1.path("main_llm").isNull()).isTrue();
+    assertThat(v1.path("gateway_models").isNull()).isTrue();
+    assertThat(v1.path("borrowed")).isEqualTo(JSON.readTree("[]"));
+    // A chat version carries no block
+    JsonNode chat = JSON.readTree(get(jasmine, SEEDED + "/versions/v1").body());
+    assertThat(chat.path("form").path("connector").isNull()).isTrue();
+  }
+
+  static Stream<Arguments>
+      givenAConnectorsToolServerRenamed_whenTheAirlockIsSaved_thenSentenceThree() {
+    String v1 = "toolServers archive is used by the connector v1; take the version out first";
+    String v2 = "toolServers archive is used by the connector v2; take the version out first";
+    String v10 = "toolServers archive is used by the connector v10; take the version out first";
+    return Stream.of(
+        arguments(named("one connector", "renamed-one"), List.of("v1"), List.of(v1)),
+        // Created v10 first: the sentences follow the versions' names, digits as numbers
+        arguments(named("two connectors", "renamed-two"), List.of("v10", "v2"), List.of(v2, v10)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(57)
+  @MethodSource
+  void givenAConnectorsToolServerRenamed_whenTheAirlockIsSaved_thenSentenceThree(
+      String airlock, List<String> connectors, List<String> expected) {
+    // Arrange: the airlock defines archive, its connectors name it, and a chat version names none;
+    // the form gives archive's address another id, with a Secret name AIsolate would give it
+    String path = SPACE + "/airlocks/" + airlock;
+    toolServerAirlock(path);
+    for (String connector : connectors) {
+      HttpResponse<String> created =
+          post(jasmine, path + "/versions", connectorForm(connector, "{}"));
+      assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    }
+    HttpResponse<String> chat = post(jasmine, path + "/versions", versionForm("chat"));
+    assertThat(chat.statusCode()).as(chat.body()).isEqualTo(201);
+    String before = get(jasmine, path).body();
+
+    // Act
+    HttpResponse<String> renamed = put(jasmine, path, toolServerForm(airlock, "records"));
+    HttpResponse<String> kept =
+        put(
+            jasmine,
+            path,
+            toolServerForm(airlock, "archive").replace("\"Minutes\"", "\"Minutes, renamed\""));
+
+    // Assert: a removal and an addition, and the connectors keep the save from the removal; a save
+    // that keeps archive goes through
+    assertThat(renamed.statusCode()).as(renamed.body()).isEqualTo(400);
+    assertThat(errors(renamed)).isEqualTo(expected);
+    assertThat(kept.statusCode()).as(kept.body()).isEqualTo(200);
+    JsonNode saved = JSON.readTree(kept.body());
+    assertThat(saved.path("name").asString()).isEqualTo("Minutes, renamed");
+    assertThat(saved.path("revision").asInt())
+        .isEqualTo(JSON.readTree(before).path("revision").asInt() + 1);
+    assertThat(saved.path("tool_servers").path(0).path("id").asString()).isEqualTo("archive");
+  }
+
+  @Test
+  @Order(58)
+  void givenAVersionWithCode_whenMadeAConnector_thenItHasNoJar() {
+    // Arrange: lab-archive of lending-lab defines archive, and its v1 has code a deploy brought
+    lendingLab();
+    String path = LENDING_LAB + "/airlocks/lab-archive";
+    HttpResponse<String> airlock =
+        post(
+            jasmine,
+            LENDING_LAB + "/airlocks",
+            toolServerForm("lab-archive", "archive").replace("hr-acme-", "lending-lab-"));
+    assertThat(airlock.statusCode()).as(airlock.body()).isEqualTo(201);
+    HttpResponse<String> deployed = deployLab(LAB_VERSION.replace("lab-contracts", "lab-archive"));
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+    String before = get(jasmine, path + "/versions/v1").body();
+
+    // Act
+    HttpResponse<String> refused =
+        put(jasmine, path + "/versions/v1", connectorForm("v1", "{\"tools\":[\"read_records\"]}"));
+
+    // Assert: a connector runs no code, so the save is refused and v1 stays as it was
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+    assertThat(errors(refused)).containsExactly("connector: a connector has no jar");
+    assertThat(JSON.readTree(get(jasmine, path + "/versions/v1").body()))
+        .isEqualTo(JSON.readTree(before));
+  }
+
+  /**
+   * An airlock of the seeded space, created by jasmine once, that defines the tool server archive,
+   * its Secret named as AIsolate would name it: a backend without a cluster keeps such a name.
+   *
+   * @param path the airlock's
+   */
+  private void toolServerAirlock(String path) {
+    if (get(jasmine, path).statusCode() == 200) {
+      return;
+    }
+    String airlock = path.substring(path.lastIndexOf('/') + 1);
+    HttpResponse<String> created =
+        post(jasmine, SPACE + "/airlocks", toolServerForm(airlock, "archive"));
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+  }
+
+  /**
+   * The form of an airlock of the seeded space with one tool server of this id at archive's
+   * address, its Secret named as AIsolate would name it.
+   */
+  private static String toolServerForm(String airlock, String toolServer) {
+    return """
+    {"id":"%1$s","name":"Minutes","callers":["*"],
+     "tool_servers":[{"id":"%2$s","url":"https://archive.internal.example/mcp",
+                      "audience":"archive-api","secret_ref":"hr-acme-%1$s-ts-%2$s-abc123"}]}
+    """
+        .formatted(airlock, toolServer);
+  }
+
+  /** {@link #CONNECTOR} under this name, each field of {@code fields} set over it. */
+  private static String connectorForm(String version, String fields) {
+    ObjectNode form = (ObjectNode) JSON.readTree(CONNECTOR);
+    form.put("version", version);
+    form.setAll((ObjectNode) JSON.readTree(fields));
+    return JSON.writeValueAsString(form);
   }
 
   /**

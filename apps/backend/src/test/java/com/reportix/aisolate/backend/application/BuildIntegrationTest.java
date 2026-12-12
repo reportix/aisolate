@@ -291,6 +291,37 @@ class BuildIntegrationTest {
   }
 
   @Test
+  void givenAConnector_whenOpened_then400WithItsProblem() {
+    // Arrange: a connector, made through the API on an airlock that defines its tool server
+    String airlock = unique();
+    lab.created(
+        jasmine,
+        SPACE + "/airlocks",
+        """
+        {"id":"%1$s","name":"Archive",
+         "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                          "audience":"archive-api",
+                          "secret_ref":"build-lab-%1$s-ts-archive-abc123"}]}
+        """
+            .formatted(airlock));
+    lab.created(
+        jasmine,
+        SPACE + "/airlocks/" + airlock + "/versions",
+        "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
+            + "\"tools\":[\"search_minutes\"]}");
+
+    // Act
+    HttpResponse<String> response = lab.setOpened(SPACE_ID, airlock, true);
+
+    // Assert: a builder reaches its tools through a version that borrows them
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly("opened: a connector cannot be opened for building");
+    assertThat(lab.version(airlock).path("opened").asBoolean()).isFalse();
+    assertThat(events(airlock)).isEmpty();
+  }
+
+  @Test
   void givenAnOpenedVersion_whenABuilderListsOpened_thenItsPromptModelAndTheToolsItLists() {
     // Arrange
     String airlock = lab.deployedAirlock(SPACE_ID, jasmine);

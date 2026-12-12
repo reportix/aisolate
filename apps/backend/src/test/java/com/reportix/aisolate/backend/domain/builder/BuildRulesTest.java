@@ -37,6 +37,7 @@ class BuildRulesTest {
       "opened: a version without code cannot be opened for building";
   private static final String BUILT = "opened: a built version cannot be opened for building";
   private static final String GATEWAY = "opened: a gateway cannot be opened for building";
+  private static final String CONNECTOR = "opened: a connector cannot be opened for building";
 
   private static final JarInspector.Contents CODE =
       new JarInspector.Contents(
@@ -58,7 +59,32 @@ class BuildRulesTest {
             List.of(BUILT)),
         // It has no code either; that it is a gateway is what keeps it closed: a builder chooses
         // a model, a prompt and tools, and a gateway has none of them
-        arguments(named("a gateway", gateway()), List.of(GATEWAY)));
+        arguments(named("a gateway", gateway()), List.of(GATEWAY)),
+        // Its tools are its tool server's: a builder reaches them through a version that borrows
+        // them, and a connector borrows nothing and runs no model
+        arguments(named("a connector", connector()), List.of(CONNECTOR)));
+  }
+
+  /** A connector of the airlock, as its developer created it in the AIsolate UI. */
+  private static Row connector() {
+    return new Row(
+        "hr-assistant",
+        "hr-space",
+        "archive",
+        "",
+        1,
+        "jasmine",
+        null,
+        null,
+        null,
+        JSON.readTree(
+            """
+            {"llm":"","prompt":"","tools":["search_minutes"],"context_preparators":[],
+             "memory_handlers":[],"verifiers":[],"llms":[],"connector":{"tool_server":"archive"}}
+            """),
+        null,
+        false,
+        null);
   }
 
   /** A gateway of the airlock, as its developer created it in the AIsolate UI. */
