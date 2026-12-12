@@ -65,6 +65,7 @@ export const versionOf = (over: Partial<AirlockVersion> = {}): AirlockVersion =>
   built_by: null,
   state: null,
   invalid_reason: null,
+  cluster_status: null,
   ...over,
 });
 

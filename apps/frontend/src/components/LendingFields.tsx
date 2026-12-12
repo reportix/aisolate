@@ -24,10 +24,10 @@ type Control = {
 
 /**
  * The versions a lending may name, by name, each with the tools it lists that are its own: the
- * airlock's chat versions that are no draft. A gateway runs no tool, a draft or one awaiting
- * approval answers its testers alone, and a borrowed tool (`<airlock>/<tool>`) is never lent
- * onward. A stopped version may be named, as the backend has it: it lends nothing while it runs
- * nothing.
+ * airlock's chat versions that are no draft, and its connectors, which offer their tool server's.
+ * A gateway runs no tool, a draft or one awaiting approval answers its testers alone, and a
+ * borrowed tool (`<airlock>/<tool>`) is never lent onward. A stopped version may be named, as the
+ * backend has it: it lends nothing while it runs nothing.
  */
 export const lendingVersionsOf = (versions: AirlockVersion[]): LendingOption["versions"] =>
   versions
@@ -145,7 +145,7 @@ type Props = {
 
 /**
  * An airlock's lending in its Edit: the version whose tools it lends, from its chat versions that
- * are no draft, and an entry per borrowing airlock, with its space and the tools lent to it,
+ * are no draft and its connectors, and an entry per borrowing airlock, with its space and the tools lent to it,
  * ticked among the version's own. A tool an entry holds that the version does not list stays
  * ticked and says so, so it can be taken off, and a stored version that can lend no more stays
  * chosen with one note on it; nothing is dropped unless a person takes it off, and what the save
@@ -178,7 +178,7 @@ export function LendingFields({ option, stored, value, onChange, control, errors
   const notes = [
     ...(cannotLend
       ? [
-          `${value.version} cannot lend: a lending names a chat version of this airlock that is no draft.`,
+          `${value.version} cannot lend: a lending names a chat version of this airlock that is no draft, or a connector.`,
         ]
       : []),
     ...moveLines(option.moves, stored, value.version),

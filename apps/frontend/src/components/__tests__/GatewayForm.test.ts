@@ -66,8 +66,8 @@ const checkbox = (html: string, id: string) =>
   html.match(new RegExp(`<input[^>]*type="checkbox"[^>]*value="${id}"[^>]*>`))?.[0] ?? "";
 
 describe("KindChoice", () => {
-  it.each(["chat", "gateway"] as const)(
-    "givenTheKind_%s_whenRendered_thenBothKindsOfferedAndItPicked",
+  it.each(["chat", "gateway", "connector"] as const)(
+    "givenTheKind_%s_whenRendered_thenEveryKindOfferedAndItPicked",
     (kind) => {
       // Arrange / Act
       const html = renderToStaticMarkup(
@@ -77,6 +77,7 @@ describe("KindChoice", () => {
       // Assert
       expect(html).toContain(">Chat version<");
       expect(html).toContain(">Gateway<");
+      expect(html).toContain(">Connector<");
       const radio = html.match(
         new RegExp(`<input[^>]*type="radio"[^>]*value="${kind}"[^>]*>`),
       )?.[0];
@@ -84,6 +85,22 @@ describe("KindChoice", () => {
       expect(html.match(/checked=""/g)).toHaveLength(1);
     },
   );
+
+  it("given_the_kind_choice_when_rendered_then_three_kinds_the_third_a_connector_with_its_line", () => {
+    // Arrange / Act
+    const html = renderToStaticMarkup(
+      createElement(KindChoice, { value: "chat", onChange: vi.fn() }),
+    ).replaceAll("&#x27;", "'");
+
+    // Assert
+    const kinds = [...html.matchAll(/<input[^>]*type="radio"[^>]*value="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(kinds).toEqual(["chat", "gateway", "connector"]);
+    expect(html).toMatch(
+      /value="connector"[^>]*>[\s\S]*?>Connector<[\s\S]*?>Offers the tools of one of this airlock's tool servers, for other airlocks to borrow\. It runs no model and no code, and is never asked\.</,
+    );
+  });
 });
 
 describe("GatewayForm", () => {

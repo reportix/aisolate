@@ -4,6 +4,7 @@ import { Banner, Button, Tabs } from "@aisolate/ui";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { ConnectorEdit, ConnectorView } from "@/components/ConnectorForm";
 import { CopyButton } from "@/components/CopyButton";
 import { GatewayEdit, GatewayView } from "@/components/GatewayForm";
 import { IdentityForm } from "@/components/IdentityForm";
@@ -17,14 +18,17 @@ import { mayChange } from "@/lib/roles";
 import { useSave } from "@/lib/scope";
 import { plainErrors } from "@/lib/text";
 import { clock } from "@/lib/time";
+import type { VersionForm } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
 import { VersionContext } from "@/lib/useVersion";
-import { endpointUrl, isGateway } from "@/lib/version";
+import { endpointUrl, isConnector, isGateway } from "@/lib/version";
 
 /**
  * One version: its header, then Graph | Details | Tools over one load of it. A gateway has no tabs:
  * its page, on every path of the version, is its base URL, its models and its clients, and its Edit
- * changes its description, its models and its clients.
+ * changes its description, its models and its clients. Nor has a connector: its page is its tool
+ * server, its tools and its state, its Edit changes its description, its tool server and its tools,
+ * and its header offers no endpoint to copy and no opening for building, since it is never asked.
  */
 export default function VersionLayout({ children }: { children: ReactNode }) {
   const {
@@ -61,6 +65,28 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
   const { space, airlock, version, dataError, globalLlms } = data;
   const base = `/spaces/${spaceId}/airlocks/${id}/versions/${name}`;
   const gateway = isGateway(version);
+  const connector = isConnector(version);
+  // A connector is never asked: nothing to copy, whatever the answer holds.
+  const endpoint =
+    connector || version.endpoint === null ? null : endpointUrl(version.endpoint, env.aisolateUrl);
+  const closeEdit = () => {
+    setEditing(false);
+    setErrors([]);
+  };
+  // A connector's save answers without its state, which the controller reports after the save
+  // reaches the cluster: the page reads the version again, and keeps the save's answer when that
+  // read fails, since the save itself went through.
+  const update = (form: VersionForm) =>
+    void save(
+      async (t) => {
+        const saved = await api.versions.update(t, spaceId, id, form, version.updated_at);
+        return connector ? api.versions.get(t, spaceId, id, name).catch(() => saved) : saved;
+      },
+      (read) => {
+        setData({ ...data, version: read });
+        setEditing(false);
+      },
+    );
   // The form shows its own errors; the switch has no field, so a refusal of it reads in the banner.
   const problem = banner ?? (editing ? null : plainErrors(errors) || null);
 
@@ -82,21 +108,23 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
         actions={
           !editing && (
             <>
-              <OpenForBuilding
-                space={space}
-                version={version}
-                busy={busy}
-                onChange={(opened) =>
-                  void save(
-                    (t) => api.versions.setOpened(t, spaceId, id, name, opened),
-                    (saved) => setData({ ...data, version: saved }),
-                  )
-                }
-              />
-              <CopyButton
-                text={endpointUrl(version.endpoint, env.aisolateUrl)}
-                label={gateway ? "Copy base URL" : "Copy endpoint"}
-              />
+              {/* A connector is never opened for building: the backend refuses it. */}
+              {!connector && (
+                <OpenForBuilding
+                  space={space}
+                  version={version}
+                  busy={busy}
+                  onChange={(opened) =>
+                    void save(
+                      (t) => api.versions.setOpened(t, spaceId, id, name, opened),
+                      (saved) => setData({ ...data, version: saved }),
+                    )
+                  }
+                />
+              )}
+              {endpoint && (
+                <CopyButton text={endpoint} label={gateway ? "Copy base URL" : "Copy endpoint"} />
+              )}
               {mayChange(space, true) && (
                 <Button
                   variant="secondary"
@@ -116,7 +144,16 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
       {dataError && <Banner message={dataErrorMessage(dataError, clock(dataError.ts))} />}
 
       {/* Editing hides the tabs, so the form's save stays the page's one primary action. */}
-      {editing && gateway ? (
+      {editing && connector ? (
+        <ConnectorEdit
+          airlock={airlock}
+          version={version}
+          errors={errors}
+          busy={busy}
+          onSave={update}
+          onCancel={closeEdit}
+        />
+      ) : editing && gateway ? (
         <GatewayEdit
           space={space}
           airlock={airlock}
@@ -124,19 +161,8 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
           globalLlms={globalLlms}
           errors={errors}
           busy={busy}
-          onSave={(form) =>
-            void save(
-              (t) => api.versions.update(t, spaceId, id, form, version.updated_at),
-              (saved) => {
-                setData({ ...data, version: saved });
-                setEditing(false);
-              },
-            )
-          }
-          onCancel={() => {
-            setEditing(false);
-            setErrors([]);
-          }}
+          onSave={update}
+          onCancel={closeEdit}
         />
       ) : editing ? (
         <IdentityForm
@@ -147,27 +173,11 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
           errors={errors}
           busy={busy}
           // Only the description changes; the rest of the form goes back as the deploy left it.
-          onSubmit={({ description }) =>
-            void save(
-              (t) =>
-                api.versions.update(
-                  t,
-                  spaceId,
-                  id,
-                  { ...version.form, description },
-                  version.updated_at,
-                ),
-              (saved) => {
-                setData({ ...data, version: saved });
-                setEditing(false);
-              },
-            )
-          }
-          onCancel={() => {
-            setEditing(false);
-            setErrors([]);
-          }}
+          onSubmit={({ description }) => update({ ...version.form, description })}
+          onCancel={closeEdit}
         />
+      ) : connector ? (
+        <ConnectorView airlock={airlock} version={version} />
       ) : gateway ? (
         <GatewayView space={space} airlock={airlock} version={version} />
       ) : (

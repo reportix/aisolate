@@ -8,7 +8,7 @@ import type { SecretView } from "./SecretView";
 export type SecretViewProps = Omit<ComponentProps<typeof SecretView>, "onClose">;
 
 /** A tool server without a client of its own: AIsolate's own client makes the exchange. */
-const OWN_CLIENT = "AIsolate's own";
+export const OWN_CLIENT = "AIsolate's own";
 
 /** What View shows of a tool server: its four fields, and its Secret's one key, the secret. */
 export const toolServerView = (row: ToolServer): SecretViewProps => ({

@@ -123,7 +123,7 @@ export type Conversations = { keep: boolean; retention_days: number | null };
  * borrowing airlock, with its space, the tools lent to it, by the names that version lists.
  */
 export type Lending = {
-  /** A chat version of the airlock that is no draft; a gateway runs no tool. */
+  /** A chat version of the airlock that is no draft, or a connector; a gateway runs no tool. */
   version: string;
   /** One entry per borrowing airlock; none lends nothing. */
   to: { space: string; airlock: string; tools: string[] }[];
@@ -241,7 +241,10 @@ export type VersionForm = {
   llm: string;
   /** What the model is told; blank, the server's default prompt. */
   prompt: string;
-  /** The tools of its code the model may call. */
+  /**
+   * The tools of its code the model may call; a connector's, the tools of its server it offers, by
+   * the server's names.
+   */
   tools: string[];
   /** The answer verifiers it runs, by class name. */
   verifiers: string[];
@@ -252,6 +255,11 @@ export type VersionForm = {
    * clients that may name the person (AIsolate-On-Behalf-Of). null on a chat version.
    */
   gateway: { models: string[]; on_behalf_of: string[] } | null;
+  /**
+   * A connector's: the airlock's tool server whose tools it offers, by id. null on any other
+   * version. A form with both blocks is a connector alone, as the backend reads it.
+   */
+  connector: { tool_server: string } | null;
 };
 
 /**
@@ -272,7 +280,8 @@ export type VersionInput = Omit<VersionForm, "llms"> & { llms: LlmInput[] };
 /**
  * One version of an airlock, what runs, on its own endpoint: its form, the LLM that answers and
  * the code `aisolate deploy` brought. A gateway's endpoint is its OpenAI base URL; it names no LLM
- * that answers, and offers its models. `updated_at` is what an edit was read at.
+ * that answers, and offers its models. A connector has neither endpoint nor model: it offers a tool
+ * server's tools for other airlocks to borrow. `updated_at` is what an edit was read at.
  */
 export type AirlockVersion = {
   airlock_id: string;
@@ -280,17 +289,23 @@ export type AirlockVersion = {
   description: string;
   /** Counts its saves, the UI's and the deploys'. */
   revision: number;
-  /** Where it answers: a whole URL, or a path on the API's host (see endpointUrl). */
-  endpoint: string;
+  /**
+   * Where it answers: a whole URL, or a path on the API's host (see endpointUrl). null on a
+   * connector, which is never asked.
+   */
+  endpoint: string | null;
   /** The username of who created it; `created_by_name` is the name shown. */
   created_by: string | null;
   created_by_name: string | null;
   created_at: string;
   updated_at: string;
   form: VersionForm;
-  /** The LLM its `llm` names, and where that is defined; null while it names none it sees, and on a gateway. */
+  /**
+   * The LLM its `llm` names, and where that is defined; null while it names none it sees, and on a
+   * gateway and a connector.
+   */
   main_llm: (Llm & { from: Origin }) | null;
-  /** A gateway's models in its order, each as it resolves; null on a chat version. */
+  /** A gateway's models in its order, each as it resolves; null on any other version. */
   gateway_models: GatewayModel[] | null;
   /** Its code (the wire's name for it); null until `aisolate deploy` brings it. */
   jar: Code | null;
@@ -317,6 +332,13 @@ export type AirlockVersion = {
   built_by: string | null;
   state: BuiltState | null;
   invalid_reason: string | null;
+  /**
+   * A connector's state as the controller last reported it on its AirlockVersion for its current
+   * spec: `Pending`, `Ready` or `Invalid`, and its sentences. Only the single version's answer
+   * carries it, and only a connector's: null on any other version, in a list, on a save's answer,
+   * without a cluster, when the read failed, and until the controller has reported.
+   */
+  cluster_status: { phase: string; problems: string[] } | null;
 };
 
 /** A space the signed-in person builds in, as the building pages show it, and their role there. */
