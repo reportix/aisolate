@@ -1222,10 +1222,11 @@ describe("an event lists each call's rules and its obligations hash, and none fo
 });
 
 describe("a connector's lines", () => {
-  const tool = (over: Record<string, unknown>) => ({
+  const tool = (over: Record<string, unknown>, line: Record<string, unknown> = {}) => ({
     ...connectorCallDetail,
     event: {
       ...connectorCallDetail.event,
+      ...line,
       tools: [{ ...connectorCallDetail.event.tools[0], ...over }],
     },
   });
@@ -1234,9 +1235,9 @@ describe("a connector's lines", () => {
     // Arrange / Act
     const html = read(view(intact, connectorCallDetail));
 
-    // Assert
+    // Assert: the Tool server row holds the id; the Data source row after it names it too
     expect(html).toMatch(
-      /Lent to<[\s\S]*planning\/workforce-cost\/v1[\s\S]*Tool server<[\s\S]*>archive</,
+      /Lent to<[\s\S]*planning\/workforce-cost\/v1[\s\S]*>Tool server<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*>archive<[\s\S]*>Data source<\/dt>/,
     );
     expect(html).toContain("3 rows");
     expect(html).not.toContain(", cut");
@@ -1257,14 +1258,18 @@ describe("a connector's lines", () => {
   });
 
   it("given_a_connectors_failed_call_when_shown_then_no_count_and_its_error_word", () => {
-    // Arrange
-    const failed = tool({
-      rows: null,
-      rows_hash: null,
-      truncated: null,
-      description_hash: null,
-      error: "server_unreachable",
-    });
+    // Arrange: the tool server could not be reached for its list, so nothing was sent
+    const failed = tool(
+      {
+        args: null,
+        rows: null,
+        rows_hash: null,
+        truncated: null,
+        description_hash: null,
+        error: "server_unreachable",
+      },
+      { outcome: "error" },
+    );
 
     // Act
     const html = read(view(intact, failed as unknown as AuditDetail));
@@ -1280,7 +1285,7 @@ describe("a connector's lines", () => {
     const html = read(view(intact, connectorRefusalDetail));
 
     // Assert
-    expect(html).toMatch(/Tool server<[\s\S]*>archive</);
+    expect(html).toMatch(/>Tool server<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*>archive</);
     expect(html).toContain("Refused at the lending entry");
     expect(html).toContain("client not admitted");
   });
