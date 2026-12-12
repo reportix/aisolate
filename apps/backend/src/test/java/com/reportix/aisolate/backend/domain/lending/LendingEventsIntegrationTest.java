@@ -353,7 +353,6 @@ class LendingEventsIntegrationTest {
         .forEach(step -> db.sql(step).param("actor", JASMINE).param("space", space).update());
   }
 
-  /** One row, committed by a transaction that holds nothing else. */
   /** The row with {@code connectors}, every other column as it was. */
   private static LendingEvent naming(LendingEvent row, List<Connector> connectors) {
     return new LendingEvent(
@@ -375,6 +374,7 @@ class LendingEventsIntegrationTest {
         row.unseen());
   }
 
+  /** One row, committed by a transaction that holds nothing else. */
   private void recorded(LendingEvent row) {
     transactions.executeWithoutResult(status -> events.record(row));
   }
