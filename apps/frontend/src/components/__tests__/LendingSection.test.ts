@@ -122,7 +122,7 @@ describe("LendingSection", () => {
 
     // Assert: v1's two connectors, v2's none, muted
     expect(planningBlock).toMatch(/>v1<\/td>[\s\S]*>records\/archive, records\/minutes<\/td>/);
-    expect(planningBlock).toMatch(/>v2<\/td>[\s\S]*<p[^>]*>none<\/p>/);
+    expect(planningBlock).toMatch(/>v2<\/td>(?:(?!<\/tr>)[\s\S])*<p[^>]*>none<\/p>/);
   });
 
   it.each([
@@ -161,6 +161,28 @@ describe("LendingSection", () => {
       expect(html).toContain(`workforce-cost/planning/v1 answers with no model${tail}`);
     },
   );
+
+  it("given_a_borrower_version_row_with_an_actor_and_connectors_when_shown_then_the_actor_leads", () => {
+    // Arrange
+    const events = [
+      event({
+        event: "borrower_version",
+        actor: "ana@example.com",
+        borrowing_version: "v1",
+        tools: null,
+        models: [{ id: "m1", provider: "ollama", model: "granite" }],
+        connectors: [{ space: "records", airlock: "archive" }],
+      }),
+    ];
+
+    // Act
+    const html = render(overview, events);
+
+    // Assert
+    expect(html).toContain(
+      "ana@example.com saved workforce-cost/planning/v1, which answers with granite (ollama), and borrows from the connector records/archive",
+    );
+  });
 
   it("given_a_borrower_version_row_without_connectors_when_shown_then_no_such_ending", () => {
     // Arrange

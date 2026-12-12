@@ -243,10 +243,10 @@ describe("a connector's form", () => {
 describe("headerActionsOf", () => {
   const ENDPOINT = "/v1/x/chat";
   it.each([
-    ["a chat version", versionOf({ endpoint: ENDPOINT }), true, true],
-    ["a chat version with no endpoint", versionOf({ endpoint: null }), true, false],
+    ["a_chat_version", versionOf({ endpoint: ENDPOINT }), true, true],
+    ["a_chat_version_with_no_endpoint", versionOf({ endpoint: null }), true, false],
     [
-      "a connector with an endpoint",
+      "a_connector_with_an_endpoint",
       versionOf({
         endpoint: ENDPOINT,
         form: { ...emptyVersionForm(), connector: { tool_server: "a" } },
@@ -255,7 +255,7 @@ describe("headerActionsOf", () => {
       false,
     ],
     [
-      "a connector with no endpoint",
+      "a_connector_with_no_endpoint",
       versionOf({
         endpoint: null,
         form: { ...emptyVersionForm(), connector: { tool_server: "a" } },
@@ -263,7 +263,7 @@ describe("headerActionsOf", () => {
       false,
       false,
     ],
-  ])("given_%s_when_header_actions_chosen_then_open_%s_and_copy_%s", (_, v, open, copy) => {
+  ])("given_%s_when_header_actions_chosen_then_open_and_copy_follow", (_, v, open, copy) => {
     // Arrange / Act
     const actions = headerActionsOf(v);
 
@@ -276,9 +276,9 @@ describe("afterSave", () => {
   const saved = versionOf({ revision: 2 });
   const reread = versionOf({ revision: 3 });
   it.each([
-    ["a connector with the read done", true, reread, reread],
-    ["a connector with the read failed", true, null, saved],
-    ["a chat version", false, reread, saved],
+    ["a_connector_with_the_read_done", true, reread, reread],
+    ["a_connector_with_the_read_failed", true, null, saved],
+    ["a_chat_version", false, reread, saved],
   ])("given_%s_when_saved_then_the_page_shows_the_right_version", (_, connector, read, shown) => {
     // Arrange / Act
     const version = afterSave(saved, connector, read);

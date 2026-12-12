@@ -37,7 +37,7 @@ const answers = (models: LendingModel[]) =>
     : "answers with no model";
 
 /** `records/archive`, each connector by its space and airlock. */
-const connectorIds = (list: AirlockRef[]) => list.map((c) => `${c.space}/${c.airlock}`);
+const connectorIds = (list: AirlockRef[]) => list.map(at);
 
 /** The row's ending when it names connectors: one, or "the connectors a and b". */
 const borrowsFrom = (list: AirlockRef[] | null) => {
@@ -101,7 +101,7 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
               )}
             </h3>
             <p className="px-4 text-sm">Tools: {tools(b.tools)}</p>
-            <Table aria-label={`Versions of ${at(b)} that borrow, and their models`}>
+            <Table aria-label={`Versions of ${at(b)} that borrow, and their models and connectors`}>
               <thead>
                 <tr>
                   <Th>Version</Th>

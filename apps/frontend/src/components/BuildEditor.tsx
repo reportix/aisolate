@@ -77,7 +77,7 @@ export function BuildEditor({
     ...opened.tools.map((t) => ({
       name: t.name,
       about: t.description,
-      // A borrowed tool says who lends it, never whether it is lent: that is for its lender to say.
+      // A borrowed tool says who lends it, never whether it is lent: that is for its lender to say; except, in the positive, the outside mark.
       reads: t.lender
         ? `lent by the airlock ${t.lender}${t.outside ? ", an outside tool server" : ""}`
         : t.data_source

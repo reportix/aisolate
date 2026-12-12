@@ -485,9 +485,9 @@ export type VersionEvent = {
   note: string | null;
 };
 
-/** A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now. */
 /**
- * A tool the version borrows. `outside` is true when the airlock it names lends it to this one now
+ * A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now.
+ * `outside` is true when the airlock it names lends it to this one now
  * from a connector, the offer of an outside tool server.
  */
 export type Borrowed = { name: string; airlock: string; lent: boolean; outside: boolean };
@@ -533,7 +533,7 @@ export type LendingOverview = {
   /**
    * One per entry, in the block's order. `lends` is false while its lending version cannot lend or
    * the airlock is not in that space; `versions` are the borrowing airlock's versions that run and
-   * list a tool the entry lends, each with the model that answers it.
+   * list a tool the entry lends, each with the model that answers it and the connectors it borrows from.
    */
   borrowers: (Borrower & {
     tools: string[];

@@ -112,7 +112,7 @@ export function ConnectorForm({
           {...problems.control("connector.toolServer")}
           // The sentence under the select is its description too, when it shows.
           aria-describedby={cx(
-            "field-connector.toolServer-error field-connector.toolServer-help",
+            problems.control("connector.toolServer")["aria-describedby"],
             toolServers.length === 0 && "field-connector.toolServer-none",
           )}
           className={fieldClass}
