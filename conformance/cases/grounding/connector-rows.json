@@ -1,0 +1,825 @@
+{
+  "about": "Rows of an outside tool server, read through a connector: they carry no labels, so whom, when and in what unit a figure on them is are not judged, self included, and a row's self member is never read; the same claims on an airlock's rows without labels are judged as before, and the reference, the concept, the words beside a figure, a ranking and a computation are checked as for any rows.",
+  "evidence": [
+    {
+      "id": "ev-1",
+      "tool": "archive/search_minutes",
+      "args": {
+        "query": "travel"
+      },
+      "entity": "search_minutes",
+      "outside": true,
+      "columns": [
+        "meeting",
+        "person",
+        "period",
+        "amount",
+        "currency",
+        "amount_text"
+      ],
+      "labels": null,
+      "rows": {
+        "r1": {
+          "meeting": "Board 2025-03",
+          "person": "Eric Smith",
+          "period": "2025-Q1",
+          "amount": 78000.00,
+          "currency": "EUR",
+          "amount_text": "78000.00"
+        },
+        "r2": {
+          "meeting": "Board 2025-06",
+          "person": "Leo Brown",
+          "period": "2025-Q2",
+          "amount": 41000,
+          "currency": "USD",
+          "amount_text": "41000"
+        },
+        "r3": {
+          "meeting": "Board 2025-09",
+          "person": "Ivy Chen",
+          "period": "2025-Q3",
+          "amount": 12500.50,
+          "currency": "EUR",
+          "amount_text": "12500.50"
+        }
+      }
+    },
+    {
+      "id": "ev-2",
+      "tool": "archive/search_minutes",
+      "args": {
+        "query": "own"
+      },
+      "entity": "search_minutes",
+      "outside": true,
+      "columns": [
+        "meeting",
+        "amount",
+        "self"
+      ],
+      "labels": null,
+      "rows": {
+        "r4": {
+          "meeting": "Board 2025-11",
+          "amount": 900,
+          "self": true
+        },
+        "r5": {
+          "meeting": "Board 2025-12",
+          "amount": 700,
+          "self": false
+        }
+      }
+    },
+    {
+      "id": "ev-3",
+      "tool": "budget/read_budget",
+      "args": {
+        "department": "Finance"
+      },
+      "entity": "finance.budget",
+      "columns": [
+        "department",
+        "budget"
+      ],
+      "labels": null,
+      "rows": {
+        "r6": {
+          "department": "Finance",
+          "budget": 1200000.00
+        }
+      }
+    },
+    {
+      "id": "ev-4",
+      "tool": "read_my_records",
+      "args": {
+        "entity": "hr.compensation"
+      },
+      "entity": "hr.compensation",
+      "columns": [
+        "employee_id",
+        "full_name",
+        "year",
+        "salary_eur",
+        "self"
+      ],
+      "labels": {
+        "row_key": "employee_id",
+        "subject": "full_name",
+        "period": "year",
+        "units": {
+          "salary_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r7": {
+          "employee_id": 7,
+          "full_name": "Nora Klein",
+          "year": 2025,
+          "salary_eur": 64000,
+          "self": false
+        }
+      }
+    },
+    {
+      "id": "ev-5",
+      "tool": "archive/search_minutes",
+      "args": {
+        "query": "labelled"
+      },
+      "entity": "search_minutes",
+      "outside": true,
+      "columns": [
+        "meeting",
+        "person",
+        "period",
+        "amount"
+      ],
+      "labels": {
+        "row_key": "meeting",
+        "subject": "person",
+        "period": "period",
+        "units": {
+          "amount": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r8": {
+          "meeting": "Board 2025-04",
+          "person": "Paul Gray",
+          "period": "2025-Q2",
+          "amount": 5000
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "error": "correct",
+      "name": "self-on-an-outside-row",
+      "question": "How much did my travel come to?",
+      "answer": {
+        "text": "Your travel came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "self"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "Your travel came to 78,000."
+    },
+    {
+      "error": "correct",
+      "name": "name-on-an-outside-row",
+      "question": "How much did Leo Brown's travel come to?",
+      "answer": {
+        "text": "Leo Brown's travel came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "Leo Brown"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "period-on-an-outside-row",
+      "question": "How much did travel come to in 2019?",
+      "answer": {
+        "text": "Travel came to {f1} that year.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            },
+            "about": {
+              "period": "2019"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "unit-on-an-outside-row",
+      "question": "How much did travel come to in yen?",
+      "answer": {
+        "text": "Travel came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            },
+            "about": {
+              "unit": "JPY"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      }
+    },
+    {
+      "error": "wrong_subject",
+      "name": "self-on-an-airlocks-row-without-labels",
+      "question": "What is my budget?",
+      "answer": {
+        "text": "Your budget is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-3",
+              "row": "r6",
+              "column": "budget"
+            },
+            "about": {
+              "subject": "self"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not the asking user's own"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "self-over-both-kinds",
+      "question": "What do my travel and my salary come to together?",
+      "answer": {
+        "text": "Together they come to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "add",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "amount"
+                },
+                {
+                  "evidence": "ev-4",
+                  "row": "r7",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "self"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not the asking user's own"
+    },
+    {
+      "error": "correct",
+      "name": "self-member-of-an-outside-row-never-read",
+      "question": "What did I spend?",
+      "answer": {
+        "text": "{f1} and {f2}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r5",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "self"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r5",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced",
+        "f2": "sourced"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "labels-of-an-outside-result-never-read",
+      "question": "What did I spend?",
+      "answer": {
+        "text": "You spent {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-5",
+              "row": "r8",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "self",
+              "period": "1999",
+              "unit": "JPY"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "You spent 5,000."
+    },
+    {
+      "error": "correct",
+      "name": "name-on-an-outside-row-with-labels",
+      "question": "How much did Leo Brown spend?",
+      "answer": {
+        "text": "Leo Brown spent {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-5",
+              "row": "r8",
+              "column": "amount"
+            },
+            "about": {
+              "subject": "Leo Brown"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      }
+    },
+    {
+      "error": "wrong_concept",
+      "name": "concept-on-an-outside-row",
+      "question": "What is the headcount?",
+      "answer": {
+        "text": "The headcount is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            },
+            "about": {
+              "concept": "headcount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the figure is amount, not headcount"
+    },
+    {
+      "error": "scale",
+      "name": "scale-beside-an-outside-figure",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "{f1} million",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the text scales it: million"
+    },
+    {
+      "error": "sign",
+      "name": "sign-beside-an-outside-figure",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "-{f1}",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the text puts a sign before it"
+    },
+    {
+      "error": "wrong_unit",
+      "name": "percent-beside-an-outside-figure",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "{f1}%",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the text makes it a percentage"
+    },
+    {
+      "error": "correct",
+      "name": "a-unit-word-beside-an-outside-figure",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "{f1} JPY",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "78,000 JPY"
+    },
+    {
+      "error": "fabricated",
+      "name": "an-outside-row-that-does-not-resolve",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "Travel came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r99",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "ev-1 has no row r99"
+    },
+    {
+      "error": "fabricated",
+      "name": "typed-digits-beside-outside-rows",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "It came to 78000.",
+        "figures": [],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "u1": "unsourced"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "text-that-looks-like-a-number-cited",
+      "question": "What do the minutes say travel came to?",
+      "answer": {
+        "text": "The minutes say {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "amount_text"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The minutes say 78000.00."
+    },
+    {
+      "error": "typed_computation",
+      "name": "text-that-looks-like-a-number-computed",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "Travel came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "amount_text"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "amount_text"
+                }
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "is not a number"
+    },
+    {
+      "error": "correct",
+      "name": "mixed-currencies-computed",
+      "question": "How much did travel come to?",
+      "answer": {
+        "text": "Travel came to {f1} in all.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "amount"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "amount"
+                }
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Travel came to 119,000 in all."
+    },
+    {
+      "error": "correct",
+      "name": "ranking-of-outside-rows",
+      "question": "Which meetings spent the most on travel?",
+      "answer": {
+        "text": "The two largest: {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "top_n",
+              "by": {
+                "evidence": "ev-1",
+                "column": "amount"
+              },
+              "rows": [
+                "r1",
+                "r2"
+              ],
+              "n": 2
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      }
+    },
+    {
+      "error": "ranking_wrong_order",
+      "name": "ranking-of-outside-rows-out-of-order",
+      "question": "Which meetings spent the most on travel?",
+      "answer": {
+        "text": "The two largest: {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "top_n",
+              "by": {
+                "evidence": "ev-1",
+                "column": "amount"
+              },
+              "rows": [
+                "r2",
+                "r1"
+              ],
+              "n": 2
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "a-table-of-outside-rows",
+      "question": "Which meetings spent on travel?",
+      "answer": {
+        "text": "The meetings:\n{t1}",
+        "figures": [
+          {
+            "id": "t1",
+            "table": {
+              "evidence": "ev-1",
+              "rows": [
+                "r1",
+                "r2"
+              ],
+              "columns": [
+                "meeting",
+                "amount"
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "t1": "sourced"
+      }
+    },
+    {
+      "error": "table_wrong_order",
+      "name": "a-table-of-outside-rows-ranked-out-of-order",
+      "question": "Which meetings spent the most on travel?",
+      "answer": {
+        "text": "{t1}",
+        "figures": [
+          {
+            "id": "t1",
+            "table": {
+              "evidence": "ev-1",
+              "rows": [
+                "r2",
+                "r1"
+              ],
+              "columns": [
+                "meeting",
+                "amount"
+              ],
+              "rank": {
+                "op": "top_n",
+                "by": "amount"
+              }
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "t1": "mismatch"
+      },
+      "reason": "out of order"
+    },
+    {
+      "error": "quote_of_rows",
+      "name": "a-quote-of-outside-rows",
+      "question": "What do the minutes say?",
+      "answer": {
+        "text": "{q1}",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-1",
+              "index": 1
+            },
+            "text": "Board"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "mismatch"
+      }
+    }
+  ]
+}

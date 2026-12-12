@@ -14,6 +14,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.domain.connector.ConnectorResults;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
@@ -23,6 +24,7 @@ import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.config.AuditText;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
@@ -2344,7 +2346,41 @@ class AgentLoopServiceTest {
   private static final String NO_ARGUMENTS = "{\"type\":\"object\",\"properties\":{}}";
 
   /** The lending version of hr-contracts, as borrowed.json names it. */
-  private static final Lender HR_CONTRACTS_V2 = new Lender("hr-acme", "hr-contracts", "v2");
+  private static final Lender HR_CONTRACTS_V2 =
+      new Lender("hr-acme", "hr-contracts", "v2", Borrowed.AIRLOCK);
+
+  /** The lending version of archive, a connector's, as borrowed.json names it. */
+  private static final Lender ARCHIVE_V1 =
+      new Lender("records", "archive", "v1", Borrowed.CONNECTOR);
+
+  private static final String QUERY_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}";
+
+  /**
+   * What archive's connector answers when its tool server returned 101 minutes: the first 100, cut,
+   * as {@link ConnectorResults} writes them.
+   */
+  private static String cutMinutes() {
+    StringBuilder minutes = new StringBuilder();
+    for (int minute = 1; minute <= 101; minute++) {
+      minutes.append(minute == 1 ? "" : ",").append("{\"minute\":").append(minute).append('}');
+    }
+    JsonNode server =
+        json("{\"content\":[],\"structuredContent\":{\"minutes\":[" + minutes + "]}}");
+    return ((ConnectorResults.Rows) ConnectorResults.convert("search_minutes", "archive", server))
+        .text();
+  }
+
+  /** The tool results a prompt holds, in the order the model was given them. */
+  private static List<String> toolResults(Prompt prompt) {
+    List<String> results = new ArrayList<>();
+    for (Message message : prompt.getInstructions()) {
+      if (message instanceof ToolResponseMessage responses) {
+        responses.getResponses().forEach(response -> results.add(response.responseData()));
+      }
+    }
+    return results;
+  }
 
   /** One team's headcount, as hr-contracts' MCP server writes the result of read_headcount. */
   private static String headcount() {
@@ -2489,7 +2525,10 @@ class AgentLoopServiceTest {
     JsonNode entry = line.path("tools").get(0);
     assertThat(entry.path("name").asString()).isEqualTo("hr-contracts/read_headcount");
     assertThat(entry.path("lender"))
-        .isEqualTo(json("{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+        .isEqualTo(
+            json(
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                    + "\"kind\":\"airlock\"}"));
     assertThat(entry.propertyNames()).containsSubsequence("name", "lender");
     assertThat(entry.path("rows_hash").asString())
         .isEqualTo(RowsHash.of(ToolEvidence.read(headcount()).rows()));
@@ -2927,6 +2966,144 @@ class AgentLoopServiceTest {
     JsonNode entry = audit.events().getFirst().path("tools").get(0);
     assertThat(entry.path("name").asString()).isEqualTo(tool);
     assertThat(entry.path("error").asString()).isEqualTo("failed");
+  }
+
+  @Test
+  void
+      givenACutConnectorResult_whenTheModelRepeatsTheCall_thenTheRepeatSaysMoreAndTheConnectorIsAskedOnce() {
+    // Arrange: a lending of kind connector answering a cut result; the model calls it twice with
+    // the same arguments
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "archive/search_minutes");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    String cut = cutMinutes();
+    lenders
+        .lending(FakeLenders.ARCHIVE)
+        .tool("archive", "search_minutes", QUERY_SCHEMA, args -> cut);
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answerCiting("{f1} minutes.", "ev-1", "r1", "minute");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "Which minutes mention travel?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: the first text says more before its rows; the repeat is REPEATED_CALL's sentence,
+    // then that text whole, more included; the connector received one tools/call
+    List<String> told = toolResults(model.prompts().get(2));
+    assertThat(told).hasSize(2);
+    assertThat(told.getFirst())
+        .startsWith(
+            "{\"evidence_id\":\"ev-1\",\"row_count\":100,\"more\":true,"
+                + "\"rows\":[{\"row\":\"r1\",\"minute\":1}");
+    assertThat(told.getLast())
+        .isEqualTo(
+            ChatExchange.REPEATED_CALL.formatted("archive__search_minutes")
+                + "\n\n"
+                + told.getFirst());
+    assertThat(lenders.calls())
+        .singleElement()
+        .extracting(FakeLenders.Call::tool)
+        .isEqualTo("search_minutes");
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenAConnectorResultInAnotherForm_whenCalled_thenNothingOfItIsLoggedShownOrKept(
+      CapturedOutput output) {
+    // Arrange: a lending of kind connector whose call answers rows with self, the marker in a row
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "archive/search_minutes");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    String marker = "outside-marker-7f3a";
+    String withSelf =
+        "{\"entity\":\"search_minutes\",\"row_count\":1,\"columns\":[\"meeting\",\"amount\"],"
+            + "\"rows\":[{\"meeting\":\""
+            + marker
+            + "\",\"amount\":78000.00,\"self\":true}],"
+            + "\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}";
+    lenders
+        .lending(FakeLenders.ARCHIVE)
+        .tool("archive", "search_minutes", QUERY_SCHEMA, args -> withSelf);
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer("Your travel came to 78,000.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "What did my travel come to?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: a failed call, the model told the fixed sentence and nothing of the result; no
+    // evidence, so the answer is I don't know; the marker in no event, no line and nothing printed
+    assertThat(toolResults(model.prompts().get(1)))
+        .containsExactly("Error: the tool server returned an unreadable result");
+    assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).isEmpty();
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(
+            new ChatEvent.ToolError(
+                "call-1",
+                "archive/search_minutes",
+                ToolCallFailedException.FAILED,
+                null,
+                ARCHIVE_V1));
+    assertThat(answerText()).isEqualTo(ChatExchange.I_DONT_KNOW);
+    assertThat(events.toString()).doesNotContain(marker);
+    assertThat(audit.lines()).singleElement().asString().doesNotContain(marker);
+    // The output holds what the exchange printed, its line, so the marker's absence there is one
+    assertThat(output.getAll()).contains(audit.lines().getFirst()).doesNotContain(marker);
+  }
+
+  @Test
+  void givenACutConnectorResult_whenTheAnswerIsAskedForInTheFormat_thenTheAskSaysMore() {
+    // Arrange: a lending of kind connector answering a cut result; the model's first answer is
+    // not in the answer format, so it is asked for it with the tool results as it was shown them
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "archive/search_minutes");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    String cut = cutMinutes();
+    lenders
+        .lending(FakeLenders.ARCHIVE)
+        .tool("archive", "search_minutes", QUERY_SCHEMA, args -> cut);
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer("The first minute is minute 1.")
+        .answerCiting("The first minute is minute {f1}.", "ev-1", "r1", "minute");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "Which minutes mention travel?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: the ask repeats the result as the model first saw it, more before the rows
+    String ask = model.prompts().get(2).getUserMessage().getText();
+    assertThat(ask)
+        .startsWith(AnswerFormat.ANSWER_IN_FORMAT)
+        .contains(
+            "[ev-1] {\"evidence_id\":\"ev-1\",\"row_count\":100,\"more\":true,"
+                + "\"rows\":[{\"row\":\"r1\",\"minute\":1}");
+    assertThat(answerText()).isEqualTo("The first minute is minute 1.");
   }
 
   @Test

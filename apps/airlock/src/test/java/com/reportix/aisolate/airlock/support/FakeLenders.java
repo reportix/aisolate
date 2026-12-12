@@ -25,11 +25,24 @@ public final class FakeLenders implements Lenders {
 
   /** hr-acme/hr-contracts/v2, lending {@code read_headcount} and {@code read_salaries}. */
   public static final Borrowed.Entry HR_CONTRACTS =
-      entry("hr-acme", "hr-contracts", "v2", "#01", List.of("read_headcount", "read_salaries"));
+      entry(
+          "hr-acme",
+          "hr-contracts",
+          "v2",
+          Borrowed.AIRLOCK,
+          "#01",
+          List.of("read_headcount", "read_salaries"));
 
   /** finance/budget/v3, lending {@code read_budget}. */
   public static final Borrowed.Entry BUDGET =
-      entry("finance", "budget", "v3", "#02", List.of("read_budget"));
+      entry("finance", "budget", "v3", Borrowed.AIRLOCK, "#02", List.of("read_budget"));
+
+  /**
+   * records/archive/v1, a connector lending {@code search_minutes}: its rows are an outside tool
+   * server's, as borrowed.json says.
+   */
+  public static final Borrowed.Entry ARCHIVE =
+      entry("records", "archive", "v1", Borrowed.CONNECTOR, "#03", List.of("search_minutes"));
 
   /** One tools/list as the lending entries would receive it: the lendings asked together. */
   public record ListRequest(
@@ -150,23 +163,23 @@ public final class FakeLenders implements Lenders {
   }
 
   /**
-   * A lending as the controller writes it, of an airlock: its url the address of its fields, its
-   * secret the base64url of {@code borrowing conformance secret <number>}, which says it is none.
+   * A lending as the controller writes it, of an airlock or a connector: its url the address of its
+   * fields, its secret the base64url of {@code borrowing conformance secret <number>}, which says
+   * it is none.
    */
   private static Borrowed.Entry entry(
-      String space, String airlock, String version, String number, List<String> tools) {
+      String space,
+      String airlock,
+      String version,
+      String kind,
+      String number,
+      List<String> tools) {
     String secret =
         Base64.getUrlEncoder()
             .withoutPadding()
             .encodeToString(
                 ("borrowing conformance secret " + number).getBytes(StandardCharsets.UTF_8));
     return new Borrowed.Entry(
-        space,
-        airlock,
-        version,
-        Borrowed.AIRLOCK,
-        Borrowed.address(space, airlock, version),
-        secret,
-        tools);
+        space, airlock, version, kind, Borrowed.address(space, airlock, version), secret, tools);
   }
 }

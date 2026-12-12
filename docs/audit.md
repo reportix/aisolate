@@ -76,15 +76,17 @@ An exchange of an airlock that borrows tools ([Security, A borrowed call](securi
 line, as any, and a borrowed call is an entry of its `tools`, one per call the model made, named as the documents name
 the tool, `<airlock>/<tool>` (`hr-contracts/read_headcount`). Two things on the line are the borrowing pod's:
 
-- **`lender`**, in the entry of a borrowed call, right after `name`: `{"space", "airlock", "version"}`, the lending
-  version, as the pod's `borrowed.json` names it for that call. An own tool's entry has no `lender`, not even `null`, so
-  its bytes are what they were. A call that failed keeps it: the entry holds the name, the `lender` and the `error`,
-  every other field `null`. The entry's `rows` and `rows_hash` are those of the rows the lending airlock returned, as
-  for any call, and its `data_source` is the lending airlock's (a connector's: its tool server's id); a failed call's is
-  `null`, since the lending airlock answers a failed call with its text alone. A connector's result with passages is the
-  exception, until a later release: the borrowing pod reads it as one with as many rows as passages and none of them, so
-  the entry records `rows` the number of passages with the hash of an empty list, which is not the connector's own
-  `rows_hash` ([Connectors, What the borrowing team sees now](connectors.md#what-the-borrowing-team-sees-now)).
+- **`lender`**, in the entry of a borrowed call, right after `name`: `{"space", "airlock", "version", "kind"}`,
+  the lending version, as the pod's `borrowed.json` names it for that call, and its `kind`, `airlock` or `connector`, as
+  `borrowed.json` names the lending version (never read from a result). An own tool's entry has no `lender`, not even
+  `null`, so its bytes are what they were. A call that failed keeps it: the entry holds the name, the `lender` and the
+  `error`, every other field `null`. The entry's `rows` and `rows_hash` are those of the rows the lending airlock
+  returned, as for any call, and its `data_source` is the lending airlock's; a failed call's is `null`, since the
+  lending airlock answers a failed call with its text alone. A connector's answered call has its tool server's id as
+  `data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`, since no rule of AIsolate's
+  applied (the audit schema pins them for a lender of kind `connector`). A connector's result the pod cannot read as
+  rows, passages included until a later release, is a failed call ([Connectors, What the borrowing team sees
+  now](connectors.md#what-the-borrowing-team-sees-now)).
 - **`unavailable`**, right after `tools`, present only when it is not empty: `[{"name", "error"}]`, each borrowed tool
   the exchange could not offer the model, in the order of the version's `spec.tools`, `name` the documents' name and
   `error` `not_lent` (`borrowed.json` does not lend the tool, its lending airlock's list does not hold it or answered

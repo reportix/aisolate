@@ -4,6 +4,7 @@ sealed, clear or dropped."""
 import io
 import json
 import logging
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -383,7 +384,8 @@ def _ran(call: str, evidence: str, args: dict, rules: list[str], fingerprint: st
     return [{"id": call, "tool": "read_records", "args": args, "type": "tool_call"},
             {"id": evidence, "call_id": call, "tool": "read_records", "entity": "hr.contracts", "row_count": 1,
              "columns": ["clause"], "rule_version": "v1.7b2280eab4b5", "rules": rules, "sql_hash": "3f9a1c0d2b7e",
-             "data_source": "hr", "type": "evidence", "_obligations_hash": fingerprint, "_rows_hash": ROWS_HASH}]
+             "data_source": "hr", "outside": False, "type": "evidence", "_obligations_hash": fingerprint,
+             "_rows_hash": ROWS_HASH}]
 
 
 def _refused_login(call: str) -> list[dict]:
@@ -1013,7 +1015,7 @@ def test_given_a_sealing_pod_without_the_key_when_a_lent_call_is_recorded_then_n
 
 BORROWED = "hr-contracts/read_headcount"
 # The version v2 of the airlock hr-contracts of the space hr-acme, which lends.
-LENDER = audit.lender("hr-acme", "hr-contracts", "v2")
+LENDER = audit.lender("hr-acme", "hr-contracts", "v2", "airlock")
 # The airlock workforce-cost of the space planning, which borrows.
 BORROWING = SimpleNamespace(space="planning", id="workforce-cost", version="v1", revision="58ea46666797",
                             model="ollama")
@@ -1039,8 +1041,8 @@ def _borrowed_call(call: str = "call-2", lender: dict | None = LENDER) -> dict:
 def _evidence(call: str, tool: str, rows: int) -> dict:
     return {"id": "ev-" + call.removeprefix("call-"), "call_id": call, "tool": tool, "entity": "hr.headcount",
             "row_count": rows, "columns": [], "rule_version": "v2.25d47e24e424", "rules": ["department-totals"],
-            "sql_hash": "b6b78ec101a3", "data_source": "hr", "type": "evidence", "_obligations_hash": FINGERPRINT,
-            "_rows_hash": ROWS_HASH}
+            "sql_hash": "b6b78ec101a3", "data_source": "hr", "outside": False, "type": "evidence",
+            "_obligations_hash": FINGERPRINT, "_rows_hash": ROWS_HASH}
 
 
 def _failed(call: str, error: str) -> dict:
@@ -1230,37 +1232,41 @@ def test_given_a_tool_error_without_a_call_the_schema_has_no_place_for_when_audi
     assert str(refused.value).endswith(named)
 
 
-# Each a lender's three names, one of them none, and which.
-LENDERS_WITHOUT_A_NAME = {
-    "no space": ((None, "hr-contracts", "v2"), "space"),
-    "no airlock": (("hr-acme", None, "v2"), "airlock"),
-    "no version": (("hr-acme", "hr-contracts", None), "version"),
+@pytest.mark.parametrize(("names", "why"), [
+    ((None, "a", "v1", "airlock"), "a lender's space is no text"),
+    (("s", None, "v1", "airlock"), "a lender's airlock is no text"),
+    (("s", "a", None, "airlock"), "a lender's version is no text"),
+    (("s", "a", "v1", None), "a lender's kind is no text"),
     # Java's record holds a String: a name of another type is none either
-    "a version that is a number": (("hr-acme", "hr-contracts", 2), "version"),
-}
-
-
-@pytest.mark.parametrize("case", LENDERS_WITHOUT_A_NAME)
-def test_given_a_lender_without_one_of_its_names_when_made_then_refused_naming_which(case):
-    # Arrange
-    names, missing = LENDERS_WITHOUT_A_NAME[case]
-
-    # Act
-    with pytest.raises(ValueError) as refused:
+    (("s", "a", 2, "airlock"), "a lender's version is no text"),
+    # The controller's two words, exactly, in their case
+    (("s", "a", "v1", "gateway"), "a lender's kind is airlock or connector"),
+    (("s", "a", "v1", "Connector"), "a lender's kind is airlock or connector"),
+])
+def test_given_a_lender_without_one_of_its_four_or_another_kind_when_made_then_refused_saying_why(names, why):
+    # Act / Assert: never a null on a stored line, nor a label of the borrowing counters that is no name, and never a
+    # kind the schema does not hold; each refused by its own check, which the message names
+    with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
         audit.lender(*names)
 
-    # Assert: never a null on a stored line, nor a label of the borrowing counters that is no name
-    assert str(refused.value) == f"a lender's {missing} is no text"
 
+# The one message every lender of another form is refused with
+NOT_A_LENDERS_FORM = "a lender is its space, airlock, version and kind, in that order"
 
-# What a call's event may carry as its lender that audit.lender never makes.
+# What a call's event may carry as its lender that audit.lender never makes, and the check that refuses it.
 NOT_LENDERS = {
-    "the airlock's id alone": lambda: "hr-contracts",
-    "an empty object": dict,
-    "a null airlock": lambda: {"space": "hr-acme", "airlock": None, "version": "v2"},
-    "its keys in another order": lambda: {"airlock": "hr-contracts", "space": "hr-acme", "version": "v2"},
+    "the airlock's id alone": (lambda: "hr-contracts", NOT_A_LENDERS_FORM),
+    "an empty object": (dict, NOT_A_LENDERS_FORM),
+    "a null airlock": (lambda: {**LENDER, "airlock": None}, "a lender's airlock is no text"),
+    "its keys in another order": (lambda: {"airlock": "hr-contracts", "space": "hr-acme", "version": "v2",
+                                           "kind": "airlock"}, NOT_A_LENDERS_FORM),
+    # The form before the kind: a line must say the controller's word on what lent each call
+    "its three names without its kind": (lambda: {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"},
+                                         NOT_A_LENDERS_FORM),
+    "a kind the controller never writes": (lambda: {**LENDER, "kind": "gateway"},
+                                           "a lender's kind is airlock or connector"),
     # borrowed.json's entry holds the secret and the address: neither goes on a line
-    "the lending's secret beside it": lambda: {**LENDER, "secret": "the-lending-secret"},
+    "the lending's secret beside it": (lambda: {**LENDER, "secret": "the-lending-secret"}, NOT_A_LENDERS_FORM),
 }
 
 
@@ -1268,10 +1274,11 @@ NOT_LENDERS = {
 def test_given_a_lender_audit_lender_never_makes_when_a_call_is_audited_then_refused(given):
     # Arrange: Java's record cannot be made of these; a dict can, so the audit checks again what it writes
     exchange = audit.ExchangeAudit(BORROWING, "eric@example.com", "workforce-chat", None, QUESTION)
+    lender, why = NOT_LENDERS[given]
 
-    # Act / Assert
-    with pytest.raises(ValueError):
-        exchange.accept(_borrowed_call(lender=NOT_LENDERS[given]()))
+    # Act / Assert: refused by its own check, which the message names
+    with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
+        exchange.accept(_borrowed_call(lender=lender()))
 
 
 def _entry(lender) -> dict:
@@ -1280,25 +1287,35 @@ def _entry(lender) -> dict:
             "rules": None, "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": "failed"}
 
 
+# The one message every tool unavailable of another form is refused with
+NOT_AN_UNAVAILABLES_FORM = "a tool unavailable is its name and why, in that order"
+
 # What a line may be handed that neither audit.unavailable nor audit.lender makes: its calls and what it reports
-# unavailable.
+# unavailable, and the check that refuses it.
 NOT_BUILT_BY_THE_AUDIT = {
-    "a tool unavailable with a call id": lambda: (
-        [], [{"name": "budget/read_budget", "error": "not_lent", "call_id": "call-3"}]),
-    "a tool unavailable, its keys in another order": lambda: ([], [{"error": "not_lent", "name": "budget/read_budget"}]),
-    "a tool unavailable for the limit": lambda: ([], [{"name": "budget/read_budget", "error": "limit"}]),
-    "a call whose lender has the lending's secret": lambda: ([_entry({**LENDER, "secret": "the-lending-secret"})], None),
-    "a call whose lender is null": lambda: ([_entry(None)], None),
+    "a tool unavailable with a call id": (lambda: (
+        [], [{"name": "budget/read_budget", "error": "not_lent", "call_id": "call-3"}]), NOT_AN_UNAVAILABLES_FORM),
+    "a tool unavailable, its keys in another order": (
+        lambda: ([], [{"error": "not_lent", "name": "budget/read_budget"}]), NOT_AN_UNAVAILABLES_FORM),
+    "a tool unavailable for the limit": (
+        lambda: ([], [{"name": "budget/read_budget", "error": "limit"}]),
+        "a borrowed tool is unavailable for not_lent, lender_unreachable or failed, not 'limit'"),
+    "a call whose lender has the lending's secret": (
+        lambda: ([_entry({**LENDER, "secret": "the-lending-secret"})], None), NOT_A_LENDERS_FORM),
+    "a call whose lender is null": (lambda: ([_entry(None)], None), NOT_A_LENDERS_FORM),
+    "a call whose lender has no kind": (lambda: (
+        [_entry({"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"})], None), NOT_A_LENDERS_FORM),
 }
 
 
 @pytest.mark.parametrize("given", NOT_BUILT_BY_THE_AUDIT)
 def test_given_what_the_audit_never_makes_when_a_line_is_built_then_refused(given):
     # Arrange: Java's records cannot be made of these; a dict can, so the line's builder checks again what it writes
-    tools, unavailable = NOT_BUILT_BY_THE_AUDIT[given]()
+    made, why = NOT_BUILT_BY_THE_AUDIT[given]
+    tools, unavailable = made()
 
-    # Act / Assert
-    with pytest.raises(ValueError):
+    # Act / Assert: refused by its own check, which the message names
+    with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
         audit._line(datetime(2026, 12, 6, 10, 42, 17, 381000, tzinfo=UTC), "exchange", None, "planning",
                     "workforce-cost", "v1", "58ea46666797", "eric@example.com", "workforce-chat", None, QUESTION,
                     ANSWER, "answered", None, tools, [], [], None, None, None, 7412, unavailable=unavailable)

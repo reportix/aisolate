@@ -462,6 +462,7 @@ final class ChatExchange implements Exchange {
             List.of(),
             "",
             null,
+            false, // a handler's, never an outside tool server's
             null,
             null);
     browserEvidence.add(forBrowser);
@@ -719,7 +720,9 @@ final class ChatExchange implements Exchange {
    * caption, the audit line and the pod's log, its events carrying its lender for the line. The
    * lending entry is asked for the tool by the lending version's name for it, as the current user,
    * within the smaller of {@link #CALL_TIMEOUT} and the time left, and never asked again: its
-   * failure is the call's, as an own tool's is.
+   * failure is the call's, as an own tool's is. A connector's result is read by {@link
+   * OutsideRows}, by the lender's kind as {@code borrowed.json} names it, never by what the result
+   * holds.
    *
    * @param lending the entry of borrowed.json the exchange read as it opened
    * @throws ExchangeDeadlineExceededException the exchange's budget was spent before the call,
@@ -735,7 +738,7 @@ final class ChatExchange implements Exchange {
     return run(
         tool.name(),
         tool.modelName(),
-        new Lender(lending.space(), lending.airlock(), lending.version()),
+        new Lender(lending.space(), lending.airlock(), lending.version(), lending.kind()),
         argumentsJson,
         arguments -> lenders.call(lending, tool.tool(), arguments, airlock.version(), timeout));
   }
@@ -792,10 +795,25 @@ final class ChatExchange implements Exchange {
     long started = System.nanoTime();
     try {
       String evidenceJson = call.apply(toolArguments);
-      ToolEvidence returned = ToolEvidence.read(evidenceJson);
-      if (returned == null) {
-        // The text null reads as no evidence at all: no more readable than text that is no JSON
-        return unreadableResult(callId, toolName, lender);
+      // The lender's kind is borrowed.json's, read as the exchange opened: never the result's
+      boolean outside = lender != null && lender.connector();
+      ToolEvidence returned;
+      boolean more = false;
+      if (outside) {
+        // A connector's result in its one form, or none: nothing in it may set one of AIsolate's
+        // marks
+        OutsideRows read = OutsideRows.read(evidenceJson);
+        if (read == null) {
+          return unreadableResult(callId, toolName, lender);
+        }
+        returned = read.evidence();
+        more = read.more();
+      } else {
+        returned = ToolEvidence.read(evidenceJson);
+        if (returned == null) {
+          // The text null reads as no evidence at all: no more readable than text that is no JSON
+          return unreadableResult(callId, toolName, lender);
+        }
       }
       String evidenceId = "ev-" + (browserEvidence.size() + 1);
       ChatEvent.Evidence forBrowser =
@@ -810,6 +828,7 @@ final class ChatExchange implements Exchange {
               returned.rules(),
               returned.sqlHash(),
               returned.dataSource(),
+              outside,
               returned.obligationsHash(),
               RowsHash.of(returned.rows()));
       browserEvidence.add(forBrowser);
@@ -841,8 +860,9 @@ final class ChatExchange implements Exchange {
                       returned.rowCount())),
               returned.entity(),
               returned.columns(),
-              returned.labels() == null ? ToolEvidence.Labels.NONE : returned.labels(),
-              byHandle));
+              outside || returned.labels() == null ? ToolEvidence.Labels.NONE : returned.labels(),
+              byHandle,
+              outside));
       ExchangeTracing.tag(span, ExchangeTracing.ROWS, returned.rowCount());
       log.info(
           "tool_called tool={} rows={} evidence={} ms={}",
@@ -860,6 +880,11 @@ final class ChatExchange implements Exchange {
       Map<String, Object> forModel = new LinkedHashMap<>();
       forModel.put("evidence_id", evidenceId);
       forModel.put("row_count", returned.rowCount());
+      if (more) {
+        // Before the rows, so the model reads it before the list: a cut list is not the whole
+        // (design 6.1)
+        forModel.put("more", true);
+      }
       forModel.put("rows", shownRows);
       String shown = jsonMapper.writeValueAsString(forModel);
       toolResultsForModel.put(evidenceId, shown);

@@ -8,6 +8,7 @@ import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
+import com.reportix.aisolate.airlock.domain.connector.ConnectorResults;
 import com.reportix.aisolate.airlock.infrastructure.lending.HttpLenders;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -45,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -57,11 +59,15 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -73,13 +79,26 @@ import tools.jackson.databind.node.ObjectNode;
  * lending entries as its proxy, so each request leaves as it leaves a pod, and the scripted model.
  * The person asks the chat endpoint, and the runner compares what the model was offered and told,
  * what each lending entry received, the stream and the audit line with what the case pins. Shared
- * with the Python airlock.
+ * with the Python airlock, but for what this runner alone holds: that each connector's answer the
+ * file gives is the one its tool server's result comes to, and that nothing the case names absent
+ * is in what the pod printed.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class BorrowingConformanceTest {
 
   private static final JsonMapper JSON = ConformanceAsserts.JSON;
 
   private static final JsonNode FILE = read("lending", "borrowing.json");
+
+  /**
+   * {@code ConnectorResults}' own reader settings, and its client's: decimals as written, so {@code
+   * 78000.00} stays {@code 78000.00} and a connector's text compares byte for byte.
+   */
+  private static final JsonMapper AS_WRITTEN =
+      JsonMapper.builder()
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+          .build();
 
   /** The sentence that asks the model to answer from the evidence, as both airlocks send it. */
   private static final String ANSWER_NOW =
@@ -182,8 +201,8 @@ class BorrowingConformanceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
-  void givenACase_whenThePersonAsks_thenThePodBorrowsOffersAndRecordsAsPinned(JsonNode c)
-      throws IOException {
+  void givenACase_whenThePersonAsks_thenThePodBorrowsOffersAndRecordsAsPinned(
+      JsonNode c, CapturedOutput output) throws IOException {
     // Arrange
     String id = c.path("id").asString();
     JsonNode expect = c.path("expect");
@@ -278,6 +297,7 @@ class BorrowingConformanceTest {
               .isEqualTo(replies);
           assertDocument(id, answered, expect.path("document"));
         }
+        assertAbsent(id, expect.path("absent"), asked, lines, output);
       } finally {
         audit.detach();
       }
@@ -286,6 +306,104 @@ class BorrowingConformanceTest {
       // wait for
       entries.close();
       lendingClient.shutdownNow();
+    }
+  }
+
+  static Stream<Arguments> connectorAnswers() {
+    // Every answer of a lender in the file or a case that holds server_result: the shared one, and
+    // each case's. Read as the connector reads, so its decimals are the ones it wrote
+    JsonNode file = AS_WRITTEN.readTree(path("lending", "borrowing.json").toFile());
+    List<Arguments> answers = new ArrayList<>();
+    addConnectorAnswers("lenders", file.path("lenders"), answers);
+    file.path("cases")
+        .forEach(c -> addConnectorAnswers(c.path("id").asString(), c.path("lenders"), answers));
+    return answers.stream();
+  }
+
+  /** Each call's answer that holds server_result, named by where it is and the call it answers. */
+  private static void addConnectorAnswers(String where, JsonNode lenders, List<Arguments> answers) {
+    lenders
+        .properties()
+        .forEach(lender ->
+            lender
+                .getValue()
+                .path("calls")
+                .properties()
+                .forEach(call -> {
+                  if (call.getValue().has("server_result")) {
+                    String named = where + ": " + lender.getKey() + "/" + call.getKey();
+                    // The tool as its connector names it, and the tool server by the connector's
+                    // name, which this file gives both: the result's entity and data_source
+                    answers.add(
+                        arguments(
+                            named(named, named), call.getKey(), lender.getKey(), call.getValue()));
+                  }
+                }));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("connectorAnswers")
+  void givenAConnectorsAnswerInTheCases_whenItsServersResultIsConverted_thenItIsThatAnswer(
+      String where, String tool, String toolServer, JsonNode answer) {
+    // Arrange: the server's result, its numbers as written, as the connector's client reads it
+    JsonNode server = numbersAsWritten(answer.path("server_result"));
+
+    // Act
+    ConnectorResults.Converted converted = ConnectorResults.convert(tool, toolServer, server);
+
+    // Assert: the text and the structured content the case answers are the connector's own
+    String text =
+        switch (converted) {
+          case ConnectorResults.Rows rows -> rows.text();
+          case ConnectorResults.Passages passages -> passages.text();
+          case ConnectorResults.Failed failed ->
+              throw new AssertionError(where + " is no connector's answer");
+        };
+    assertThat(text)
+        .as(where + ": the text")
+        .isEqualTo(answer.path("result").path("content").get(0).path("text").asString());
+    assertThat(numbersAsWritten(answer.path("result").path("structuredContent")))
+        .as(where + ": the structured content")
+        .isEqualTo(AS_WRITTEN.readTree(text));
+  }
+
+  /** A tree as {@link #AS_WRITTEN} reads it: a tree read otherwise is read again. */
+  private static JsonNode numbersAsWritten(JsonNode tree) {
+    return AS_WRITTEN.readTree(AS_WRITTEN.writeValueAsString(tree));
+  }
+
+  /**
+   * Each text the case names absent is in no event of any exchange, no line and nothing the pod
+   * printed: a lender's text the pod refused goes nowhere. Each is looked for as sent, so a text
+   * that JSON escapes would be found nowhere whatever the pod did.
+   */
+  private static void assertAbsent(
+      String step, JsonNode absent, List<Asked> asked, List<String> lines, CapturedOutput output) {
+    if (absent.isMissingNode()) {
+      return;
+    }
+    // A case that names its texts otherwise checks nothing: refused, not skipped
+    assertThat(absent.isArray() && !absent.isEmpty())
+        .as("%s: absent is an array of texts, %s", step, absent)
+        .isTrue();
+    // The output holds what the pod printed, its lines among them, so an absence there is one
+    assertThat(lines).as("%s: a line, which the pod prints", step).isNotEmpty();
+    lines.forEach(
+        line -> assertThat(output.getAll()).as("%s: the line printed", step).contains(line));
+    for (JsonNode text : absent) {
+      assertThat(text.isString()).as("%s: absent holds texts, %s", step, text).isTrue();
+      String marker = text.asString();
+      // The events and the lines are JSON: a text JSON escapes would be in neither as written
+      assertThat(JSON.writeValueAsString(marker))
+          .as("%s: %s is written as it is in JSON", step, marker)
+          .isEqualTo('"' + marker + '"');
+      assertThat(asked)
+          .as("%s: %s in an event", step, marker)
+          .noneMatch(exchange -> exchange.response().body().contains(marker));
+      assertThat(lines)
+          .as("%s: %s on a line", step, marker)
+          .noneMatch(line -> line.contains(marker));
+      assertThat(output.getAll()).as("%s: %s printed", step, marker).doesNotContain(marker);
     }
   }
 
@@ -806,10 +924,14 @@ class BorrowingConformanceTest {
   }
 
   private static JsonNode read(String directory, String file) {
+    return JSON.readTree(path(directory, file).toFile());
+  }
+
+  private static Path path(String directory, String file) {
     String cases = System.getProperty("aisolate.conformance.dir");
     if (cases == null) {
       throw new IllegalStateException("the build passes aisolate.conformance.dir");
     }
-    return JSON.readTree(Path.of(cases, directory, file).toFile());
+    return Path.of(cases, directory, file);
   }
 }

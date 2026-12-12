@@ -105,14 +105,8 @@ class SealingConformanceTest {
   @MethodSource("cases")
   void givenACase_whenItsToolEntriesAreRead_thenEachHasTheSchemasKeysInOrder(JsonNode c) {
     // Arrange: a case must seal the line an airlock writes, every readable field of a call in it
-    List<String> keys =
-        new ArrayList<>(
-            read("audit-event.schema.json")
-                .path("properties")
-                .path("tools")
-                .path("items")
-                .path("properties")
-                .propertyNames());
+    JsonNode tool = read("audit-event.schema.json").path("properties").path("tools").path("items");
+    List<String> keys = new ArrayList<>(tool.path("properties").propertyNames());
 
     boolean connector = isConnectorsCall(line(c));
 
@@ -131,6 +125,13 @@ class SealingConformanceTest {
       sealedKeys.remove("args");
       assertThat(after.get(call)).isEqualTo(sealedKeys);
     }
+    // and a lender's own keys, all of them in the schema's order, before sealing and after: a
+    // schema does not see order, and both runtimes must write the same bytes
+    line(c).path("tools").forEach(entry -> assertLendersKeysInOrder(tool, entry));
+    c.path("expect")
+        .path("line")
+        .path("tools")
+        .forEach(entry -> assertLendersKeysInOrder(tool, entry));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -319,6 +320,20 @@ class SealingConformanceTest {
     if (!entry.contains("lender")) held.remove("lender");
     if (!connector) held.removeAll(CONNECTORS_KEYS);
     return held;
+  }
+
+  /**
+   * A borrowed call's lender holds every key the schema gives it, in the schema's order, as {@code
+   * AuditConformanceTest} checks it on the examples' lines.
+   */
+  private static void assertLendersKeysInOrder(JsonNode tool, JsonNode entry) {
+    if (entry.has("lender")) {
+      assertThat(new ArrayList<>(entry.get("lender").propertyNames()))
+          .as("a lender's keys")
+          .isEqualTo(
+              new ArrayList<>(
+                  tool.path("properties").path("lender").path("properties").propertyNames()));
+    }
   }
 
   /** A connector's {@code tool_call} line: its refusal's entry is any refused call's. */

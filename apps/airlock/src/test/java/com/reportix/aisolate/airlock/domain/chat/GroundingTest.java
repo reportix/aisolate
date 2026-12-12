@@ -28,6 +28,20 @@ class GroundingTest {
 
   private static final String TYPED = "typed in the text, not referenced";
 
+  /** A call to an outside tool server's tool, as a connector lends it. */
+  private static final GroundedAnswer.Call CALL =
+      new GroundedAnswer.Call("archive/search_minutes", Map.of("query", "travel"));
+
+  /**
+   * One row of that call's result, in LinkedHashMaps as Jackson reads rows: Map.of's get(null)
+   * throws, and Labels.NONE's columns are null.
+   */
+  private static final Map<String, Map<String, Object>> ROWS =
+      new LinkedHashMap<>(
+          Map.of(
+              "r1",
+              new LinkedHashMap<String, Object>(Map.of("amount", new BigDecimal("78000.00")))));
+
   /** Fact values of one column: the longest first, whole words, three characters or more. */
   private static final Grounding.Rows DRUGS =
       read(
@@ -117,6 +131,33 @@ class GroundingTest {
                 Map.of("r1", row))),
         List.of(),
         "What is my salary?");
+  }
+
+  @Test
+  void givenOutsideRowsWithLabels_whenMade_thenTheirLabelsAreNone() {
+    // Arrange
+    ToolEvidence.Labels labels =
+        new ToolEvidence.Labels(
+            "meeting",
+            "person",
+            "period",
+            Map.of("amount", "EUR"),
+            Map.of(),
+            Map.of(),
+            List.of("amount"),
+            null,
+            List.of("person"));
+
+    // Act
+    Grounding.Rows outside =
+        new Grounding.Rows("ev-1", CALL, "search_minutes", List.of("amount"), labels, ROWS, true);
+    Grounding.Rows airlock =
+        new Grounding.Rows("ev-1", CALL, "search_minutes", List.of("amount"), labels, ROWS);
+
+    // Assert
+    assertThat(outside.labels()).isSameAs(ToolEvidence.Labels.NONE);
+    assertThat(airlock.labels()).isSameAs(labels);
+    assertThat(airlock.outside()).isFalse();
   }
 
   @ParameterizedTest

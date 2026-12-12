@@ -40,7 +40,9 @@ import java.util.stream.Stream;
  * Turns the model's answer into the user's: each placeholder resolved against this exchange's
  * evidence and written in by AIsolate, each claim checked, every number and fact value the model
  * typed itself flagged. Deterministic: the same answer over the same evidence gives the same
- * result, and no model is asked. What it proves and what it does not: docs/verification.md.
+ * result, and no model is asked. What it proves and what it does not: docs/verification.md. On an
+ * outside row, an outside tool server's through a connector, whom, when and in what unit a figure
+ * is are not judged.
  *
  * <p>A figure is {@code sourced} (a cell that resolves, its labels agreeing with what the model
  * claimed), {@code computed} (an operation AIsolate evaluated over such cells, exact decimals), or
@@ -63,6 +65,8 @@ final class Grounding {
    * One tool result as an answer may cite it.
    *
    * @param byHandle the rows by their handle ({@code r1}, ...), numbered across the exchange
+   * @param outside an outside tool server's rows, through a connector: whom, when and in what unit
+   *     they are AIsolate cannot know
    */
   record Rows(
       String evidence,
@@ -70,7 +74,27 @@ final class Grounding {
       String entity,
       List<String> columns,
       ToolEvidence.Labels labels,
-      Map<String, Map<String, Object>> byHandle) {}
+      Map<String, Map<String, Object>> byHandle,
+      boolean outside) {
+
+    /**
+     * An outside tool server's rows carry no labels: whatever is passed, none is read (design 6.2).
+     */
+    Rows {
+      labels = outside ? ToolEvidence.Labels.NONE : labels;
+    }
+
+    /** An airlock's rows: its own tools', or a lending airlock's. */
+    Rows(
+        String evidence,
+        Call call,
+        String entity,
+        List<String> columns,
+        ToolEvidence.Labels labels,
+        Map<String, Map<String, Object>> byHandle) {
+      this(evidence, call, entity, columns, labels, byHandle, false);
+    }
+  }
 
   /** The passages of one evidence; index 1 is the first. */
   record Passages(String evidence, List<Passage> passages) {}
@@ -863,6 +887,12 @@ final class Grounding {
     String claimed = about == null ? null : about.subject();
     boolean self = claimed != null && SELF.contains(claimed.strip().toLowerCase(Locale.ROOT));
     for (Resolved row : rows) {
+      if (row.rows().outside()) {
+        // Whom an outside row is about AIsolate cannot know (design 6.2): a claim of self or of a
+        // name is neither confirmed nor refused, and its self member, which no outside server may
+        // set, is never read
+        continue;
+      }
       boolean own = Boolean.TRUE.equals(row.row().get("self"));
       if (self && !own) {
         return "the row is not the asking user's own";

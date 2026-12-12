@@ -54,7 +54,8 @@ async def test_given_admitted_question_when_streamed_then_events_in_order_and_on
     events = frames(response.text)
     assert [kind for kind, _ in events] == ["tool_call", "evidence", "answer_chunk", "done"]
     assert list(events[1][1]) == ["id", "call_id", "tool", "entity", "row_count", "columns", "rule_version", "rules",
-                                  "sql_hash", "data_source", "type"]
+                                  "sql_hash", "data_source", "outside", "type"]
+    assert events[1][1]["outside"] is False
     assert events[2][1] == {"content": "Your gross salary is 78,000 EUR.", "type": "answer_chunk"}
     assert events[3][1]["provenance"] == {"status": "all_sourced", "sourced": 1, "computed": 0, "unsourced": 0,
                                           "mismatch": 0}
@@ -135,7 +136,7 @@ async def test_given_accept_json_when_asked_then_one_document_with_the_twelve_fi
 
 # A borrowed call that hit its lender's limit, and a borrowed tool the exchange did not offer: each event as the
 # exchange emits it, its lender the audit line's alone.
-LENT_BY = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}
+LENT_BY = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}
 BORROWED_EVENTS = [
     {"id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Engineering"}, "type": "tool_call",
      "_lender": LENT_BY},
@@ -1567,8 +1568,8 @@ BORROWING = workforce_cost("estimate_cost", "hr-contracts/read_headcount", "hr-c
 TEAM_SCHEMA = '{"type":"object","properties":{"team":{"type":"string"}}}'
 NO_ARGUMENTS = '{"type":"object","properties":{}}'
 ESTIMATE_COST = (ToolSpec("estimate_cost", "What a workforce costs a year", NO_ARGUMENTS),)
-# The lending version of hr-contracts, as borrowed.json names it
-HR_CONTRACTS_V2 = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}
+# The lending version of hr-contracts, as borrowed.json names it, an airlock's
+HR_CONTRACTS_V2 = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}
 # One team's headcount, as hr-contracts' MCP server writes the result of read_headcount
 HEADCOUNT_ROWS = [{"team": "Payroll", "headcount": 12}]
 HEADCOUNT = jsonw.dumps({"entity": "hr.headcount", "row_count": 1, "columns": ["team", "headcount"],

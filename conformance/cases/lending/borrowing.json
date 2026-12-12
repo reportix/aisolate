@@ -1,5 +1,5 @@
 {
-  "description": "What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it (Java ChatExchange, BorrowedToolCallback, HttpLenders; Python exchange.py, lenders.py). The runner starts a pod of the case's own that serves version, whose MCP server is tool_server, whose lending directory holds borrowed as its borrowed.json (lending/borrowed-file.json's file: hr-contracts of hr-acme lends read_headcount and read_salaries by its v2, budget of finance lends read_budget by its v3), whose lending client reaches a stub of each lending entry by its address, answering as lenders says, and whose model answers as the case's model says. The person, whose claims are person, signed into a token, asks question at the chat endpoint. A lending entry's answer is one of: result, the JSON-RPC result answering the request's id; error, a JSON-RPC error; status, with content_type and body when given, an HTTP answer that is none of those; silent, no answer at all; a tool it has no answer for is answered -32602. A case: model, the model's replies in order, each a tool_call {name, arguments} or an answer, after_ms the time it takes; optionally question, claims, testers (a draft), tools (replacing the version's), borrowed (the text in the file's place; null: no file), lenders (laid over the file's: a list replacing its list, calls laid over tool by tool), call_timeout_ms (the most the runner lets a borrowed call take, never a setting of the pod), max_duration_ms (the exchange's budget), tool_server_lists_after_ms (how long the MCP server takes to list), passage (one a context-preparation handler adds), exchanges and borrowed_between (two exchanges, the file rewritten between them), door (a body posted to the version's door instead of a question). expect: offered, the names the model was offered, in order; described, what it was offered under a name; requests, every request each lending airlock received, in order, its JSON-RPC method and, when given, its url, its headers (<token>, <secret> and <traceparent> placeholders; no other header but the HTTP client's framing) and its body byte for byte; events, the stream's events in order, each by its type and the fields given, every event holding exactly the keys event_keys gives its type; told, each call's result as the model read it; document, the answer document of the same question asked once more with Accept: application/json, without its trace_id; line, fields of the clear audit line (unavailable absent: the line holds none); answer; status; borrowed_reads; asked_to_answer; opened_within_ms; door_tools; first, for the first of two exchanges. See conformance/README.md, lending/borrowing.json.",
+  "description": "What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it (Java ChatExchange, BorrowedToolCallback, HttpLenders; Python exchange.py, lenders.py). The runner starts a pod of the case's own that serves version, whose MCP server is tool_server, whose lending directory holds borrowed as its borrowed.json (the two lendings of lending/borrowed-file.json's file: hr-contracts of hr-acme lends read_headcount and read_salaries by its v2, budget of finance lends read_budget by its v3; plus a third: archive of records, a connector by its kind, lends search_minutes by its v1, which the shared version does not list), whose lending client reaches a stub of each lending entry by its address, answering as lenders says, and whose model answers as the case's model says. The person, whose claims are person, signed into a token, asks question at the chat endpoint. A lending entry's answer is one of: result, the JSON-RPC result answering the request's id; error, a JSON-RPC error; status, with content_type and body when given, an HTTP answer that is none of those; silent, no answer at all; a tool it has no answer for is answered -32602. A call's answer may also hold server_result, the tool server's result a connector's answer comes from, which no stub sends: the Java runner checks that ConnectorResults writes the answer from it. A case: model, the model's replies in order, each a tool_call {name, arguments} or an answer, after_ms the time it takes; optionally question, claims, testers (a draft), tools (replacing the version's), borrowed (the text in the file's place; null: no file), lenders (laid over the file's: a list replacing its list, calls laid over tool by tool), call_timeout_ms (the most the runner lets a borrowed call take, never a setting of the pod), max_duration_ms (the exchange's budget), tool_server_lists_after_ms (how long the MCP server takes to list), passage (one a context-preparation handler adds), exchanges and borrowed_between (two exchanges, the file rewritten between them), door (a body posted to the version's door instead of a question). expect: offered, the names the model was offered, in order; described, what it was offered under a name; requests, every request each lending airlock received, in order, its JSON-RPC method and, when given, its url, its headers (<token>, <secret> and <traceparent> placeholders; no other header but the HTTP client's framing) and its body byte for byte; events, the stream's events in order, each by its type and the fields given, every event holding exactly the keys event_keys gives its type; told, each call's result as the model read it; document, the answer document of the same question asked once more with Accept: application/json, without its trace_id; line, fields of the clear audit line (unavailable absent: the line holds none); answer; status; borrowed_reads; absent, texts no event and no line holds (the Java runner: nor anything the pod printed), each one JSON writes as it is; asked_to_answer; opened_within_ms; door_tools; first, for the first of two exchanges. See conformance/README.md, lending/borrowing.json.",
   "token": {"issuer": "https://idp.example/realms/conformance", "audience": "aisolate"},
   "version": {
     "space": "planning",
@@ -19,7 +19,7 @@
       "estimate_cost": {"text": "{\"entity\":\"planning.cost\",\"row_count\":1,\"columns\":[\"headcount\",\"salary\",\"cost\"],\"rows\":[{\"headcount\":12,\"salary\":84000,\"cost\":1008000.00}],\"rule_version\":\"3f1c0a9e2b7d\",\"rules\":[],\"sql_hash\":\"\",\"labels\":null,\"obligations_hash\":\"\",\"data_source\":null}", "isError": false, "_meta": null}
     }
   },
-  "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"kind\":\"airlock\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+  "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"kind\":\"airlock\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"kind\":\"airlock\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]},{\"space\":\"records\",\"airlock\":\"archive\",\"version\":\"v1\",\"kind\":\"connector\",\"url\":\"http://records-archive-v1-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDM\",\"tools\":[\"search_minutes\"]}]}",
   "lenders": {
     "hr-contracts": {
       "list": {"result": {"tools": [{"name": "read_headcount", "description": "Headcount by department.", "inputSchema": {"type": "object", "properties": {"department": {"type": "string"}}}}, {"name": "read_salaries", "description": "Gross salaries by department.", "inputSchema": {"type": "object", "properties": {"department": {"type": "string"}}}}]}},
@@ -33,12 +33,18 @@
       "calls": {
         "read_budget": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"finance.budget\",\"row_count\":1,\"columns\":[\"department\",\"budget\"],\"rows\":[{\"department\":\"Finance\",\"budget\":1200000.00}],\"rule_version\":\"5d0e8a1c3b94\",\"rules\":[\"department-budget\"],\"sql_hash\":\"4b6fa363fad1\",\"labels\":null,\"obligations_hash\":\"972eac774a08cc7b85d8e8d6a94bf4bb2939aa113080d4a4ed3b546c6ee7e2f0\",\"data_source\":\"finance_ledger\"}"}], "isError": false}}
       }
+    },
+    "archive": {
+      "list": {"result": {"tools": [{"name": "search_minutes", "description": "Search the board's minutes.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}}]}},
+      "calls": {
+        "search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":3,\"columns\":[\"meeting\",\"person\",\"period\",\"amount\",\"currency\"],\"rows\":[{\"meeting\":\"Board 2025-03\",\"person\":\"Eric Smith\",\"period\":\"2025-Q1\",\"amount\":78000.00,\"currency\":\"EUR\"},{\"meeting\":\"Board 2025-06\",\"person\":\"Leo Brown\",\"period\":\"2025-Q2\",\"amount\":41000,\"currency\":\"USD\"},{\"meeting\":\"Board 2025-09\",\"person\":\"Ivy Chen\",\"period\":\"2025-Q3\",\"amount\":12500.50,\"currency\":\"EUR\"}],\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 3, "columns": ["meeting", "person", "period", "amount", "currency"], "rows": [{"meeting": "Board 2025-03", "person": "Eric Smith", "period": "2025-Q1", "amount": 78000.00, "currency": "EUR"}, {"meeting": "Board 2025-06", "person": "Leo Brown", "period": "2025-Q2", "amount": 41000, "currency": "USD"}, {"meeting": "Board 2025-09", "person": "Ivy Chen", "period": "2025-Q3", "amount": 12500.50, "currency": "EUR"}], "truncated": false, "labels": null, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "{\"minutes\":[{\"meeting\":\"Board 2025-03\",\"person\":\"Eric Smith\",\"period\":\"2025-Q1\",\"amount\":78000.00,\"currency\":\"EUR\"},{\"meeting\":\"Board 2025-06\",\"person\":\"Leo Brown\",\"period\":\"2025-Q2\",\"amount\":41000,\"currency\":\"USD\"},{\"meeting\":\"Board 2025-09\",\"person\":\"Ivy Chen\",\"period\":\"2025-Q3\",\"amount\":12500.50,\"currency\":\"EUR\"}]}"}], "structuredContent": {"minutes": [{"meeting": "Board 2025-03", "person": "Eric Smith", "period": "2025-Q1", "amount": 78000.00, "currency": "EUR"}, {"meeting": "Board 2025-06", "person": "Leo Brown", "period": "2025-Q2", "amount": 41000, "currency": "USD"}, {"meeting": "Board 2025-09", "person": "Ivy Chen", "period": "2025-Q3", "amount": 12500.50, "currency": "EUR"}]}, "isError": false}}
+      }
     }
   },
   "event_keys": {
     "tool_call": ["id", "tool", "args", "type"],
     "tool_error": ["call_id", "tool", "error", "type"],
-    "evidence": ["id", "call_id", "tool", "entity", "row_count", "columns", "rule_version", "rules", "sql_hash", "data_source", "type"],
+    "evidence": ["id", "call_id", "tool", "entity", "row_count", "columns", "rule_version", "rules", "sql_hash", "data_source", "outside", "type"],
     "answer_chunk": ["content", "type"],
     "verification": ["verdicts", "type"],
     "done": ["evidence_ids", "grounded", "answer", "segments", "figures", "tables", "quotes", "provenance", "type"],
@@ -68,14 +74,14 @@
         },
         "events": [
           {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr"},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr", "outside": false},
           {"type": "answer_chunk", "content": "Finance has 12 people."},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "Finance has 12 people.", "figures": [{"id": "f1", "display": "12", "value": "12", "status": "sourced", "source": {"evidence": "ev-1", "entity": "hr.headcount", "column": "headcount", "row_key": "Finance"}}]}
         ],
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people.",
@@ -167,14 +173,14 @@
         "events": [
           {"type": "tool_error", "call_id": null, "tool": "budget/read_budget", "error": "not_lent"},
           {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr"},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr", "outside": false},
           {"type": "answer_chunk", "content": "Finance has 12 people."},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "Finance has 12 people.", "figures": [{"id": "f1", "display": "12", "value": "12", "status": "sourced", "source": {"evidence": "ev-1", "entity": "hr.headcount", "column": "headcount", "row_key": "Finance"}}]}
         ],
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ],
           "unavailable": [{"name": "budget/read_budget", "error": "not_lent"}]
         },
@@ -201,7 +207,7 @@
           {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_salaries", "error": "not_lent"},
           {"type": "tool_error", "call_id": null, "tool": "budget/read_budget", "error": "not_lent"},
           {"type": "tool_call", "id": "call-1", "tool": "estimate_cost", "args": {"headcount": 12, "salary": 84000}},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "estimate_cost", "row_count": 1},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "estimate_cost", "row_count": 1, "outside": false},
           {"type": "answer_chunk"},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true}
         ],
@@ -563,7 +569,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
           ]
         },
         "answer": "I couldn't reach the data to answer this.",
@@ -600,7 +606,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -636,7 +642,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "limit"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "limit"}
           ]
         },
         "answer": "I don't know"
@@ -672,7 +678,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -708,7 +714,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -744,7 +750,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -780,7 +786,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -816,7 +822,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -853,7 +859,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -889,7 +895,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -925,7 +931,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -961,7 +967,7 @@
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
           ]
         },
         "answer": "I don't know"
@@ -989,14 +995,14 @@
         },
         "events": [
           {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "row_count": 0, "data_source": null},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "row_count": 0, "data_source": null, "outside": false},
           {"type": "answer_chunk", "content": "I don't know"},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "I don't know"}
         ],
         "line": {
           "outcome": "dont_know",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": null, "rows": 0, "rule_version": "7b2280eab4b5", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": null, "rows": 0, "rule_version": "7b2280eab4b5", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "error": null}
           ]
         },
         "answer": "I don't know"
@@ -1038,8 +1044,8 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"},
-            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"},
+            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3", "kind": "airlock"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "lender_unreachable"}
           ]
         },
         "answer": "I couldn't reach the data to answer this."
@@ -1102,7 +1108,7 @@
           "outcome": "answered",
           "tools": [
             {"name": "estimate_cost", "args": {"headcount": 12, "salary": 84000}, "data_source": null, "rows": 1, "rule_version": "3f1c0a9e2b7d", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "f50058ee4f1971fc19e337f283d6c3d6eaa00bdc8f3c84fcfaaba365eca3f11e", "error": null},
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null},
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null},
             {"name": "estimate_cost", "args": {"headcount": 40, "salary": 84000}, "data_source": null, "rows": 1, "rule_version": "3f1c0a9e2b7d", "rules": [], "obligations_hash": "", "sql_hash": "", "rows_hash": "f50058ee4f1971fc19e337f283d6c3d6eaa00bdc8f3c84fcfaaba365eca3f11e", "error": null}
           ]
         },
@@ -1131,7 +1137,7 @@
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance", "year": 2026}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance", "year": 2026}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people."
@@ -1159,14 +1165,14 @@
         },
         "events": [
           {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr"},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "entity": "hr.headcount", "row_count": 1, "columns": ["department", "headcount"], "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "sql_hash": "52612ddbb88b", "data_source": "acme_hr", "outside": false},
           {"type": "answer_chunk", "content": "Finance has 12 people."},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "Finance has 12 people.", "figures": [{"id": "f1", "display": "12", "value": "12", "status": "sourced", "source": {"evidence": "ev-1", "entity": "hr.headcount", "column": "headcount", "row_key": "Finance"}}]}
         ],
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "acme_hr", "rows": 1, "rule_version": "7b2280eab4b5", "rules": ["department-totals"], "obligations_hash": "c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2", "sql_hash": "52612ddbb88b", "rows_hash": "535ca7b72f0f2a6344d9dd1b646477e05dea370cdddf44dd9fae7a0c0eeda980", "error": null}
           ]
         },
         "answer": "Finance has 12 people.",
@@ -1271,7 +1277,7 @@
         },
         "events": [
           {"type": "tool_call", "id": "call-1", "tool": "estimate_cost"},
-          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "estimate_cost"},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "estimate_cost", "outside": false},
           {"type": "answer_chunk"},
           {"type": "done"}
         ],
@@ -1298,7 +1304,7 @@
           {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_headcount", "error": "not_lent"},
           {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_salaries", "error": "not_lent"},
           {"type": "tool_error", "call_id": null, "tool": "budget/read_budget", "error": "not_lent"},
-          {"type": "evidence", "id": "ev-1", "call_id": null, "tool": "workforce-handbook", "row_count": 1},
+          {"type": "evidence", "id": "ev-1", "call_id": null, "tool": "workforce-handbook", "row_count": 1, "outside": false},
           {"type": "answer_chunk", "content": "Hello!"},
           {"type": "done", "answer": "Hello!"}
         ],
@@ -1378,6 +1384,367 @@
           "reason": "deadline",
           "tools": []
         }
+      }
+    },
+    {
+      "id": "a-connectors-rows",
+      "description": "The version borrows search_minutes of archive, a connector by borrowed.json's kind, beside budget's read_budget. archive is listed and called as any lending airlock is, at its address with its own secret; its answer is the connector's own (ConnectorResults' text of its tool server's three minutes, which the Java runner checks against server_result). The model is told the rows as an airlock's are, with no more, since the result was not cut. The evidence event names the tool server as its data source, holds no rule, no rules and no query, and says outside. The figure cites a cell and is sourced: whom it is about (self), its period and its unit are not judged on an outside row, so a claim of each is neither confirmed nor refused. The line names the lender with kind connector, the tool server as data_source, and no rule.",
+      "question": "What did my travel come to?",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "{\"text\":\"Your travel came to {f1}.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"amount\"},\"about\":{\"subject\":\"self\",\"period\":\"2019\",\"unit\":\"JPY\"}}],\"quotes\":[],\"dont_know\":false}"}
+      ],
+      "expect": {
+        "offered": ["estimate_cost", "archive__search_minutes", "budget__read_budget"],
+        "described": {"archive__search_minutes": {"description": "Search the board's minutes.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}}},
+        "requests": {
+          "archive": [
+            {"method": "tools/list", "url": "http://records-archive-v1-airlock:8082/lending/mcp", "headers": {"Authorization": "Bearer <token>", "AIsolate-Lending": "<secret>", "AIsolate-Borrowing-Version": "v1", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", "traceparent": "<traceparent>"}, "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}"},
+            {"method": "tools/call", "url": "http://records-archive-v1-airlock:8082/lending/mcp", "headers": {"Authorization": "Bearer <token>", "AIsolate-Lending": "<secret>", "AIsolate-Borrowing-Version": "v1", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", "traceparent": "<traceparent>"}, "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"search_minutes\",\"arguments\":{\"query\":\"travel\"}}}"}
+          ],
+          "budget": [
+            {"method": "tools/list", "url": "http://finance-budget-v3-airlock:8082/lending/mcp", "headers": {"Authorization": "Bearer <token>", "AIsolate-Lending": "<secret>", "AIsolate-Borrowing-Version": "v1", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", "traceparent": "<traceparent>"}, "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "archive/search_minutes", "entity": "search_minutes", "row_count": 3, "columns": ["meeting", "person", "period", "amount", "currency"], "rule_version": null, "rules": null, "sql_hash": null, "data_source": "archive", "outside": true},
+          {"type": "answer_chunk", "content": "Your travel came to 78,000."},
+          {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "Your travel came to 78,000.", "figures": [{"id": "f1", "display": "78,000", "value": "78000", "status": "sourced", "source": {"evidence": "ev-1", "entity": "search_minutes", "column": "amount"}}]}
+        ],
+        "told": ["{\"evidence_id\":\"ev-1\",\"row_count\":3,\"rows\":[{\"row\":\"r1\",\"meeting\":\"Board 2025-03\",\"person\":\"Eric Smith\",\"period\":\"2025-Q1\",\"amount\":78000.00,\"currency\":\"EUR\"},{\"row\":\"r2\",\"meeting\":\"Board 2025-06\",\"person\":\"Leo Brown\",\"period\":\"2025-Q2\",\"amount\":41000,\"currency\":\"USD\"},{\"row\":\"r3\",\"meeting\":\"Board 2025-09\",\"person\":\"Ivy Chen\",\"period\":\"2025-Q3\",\"amount\":12500.50,\"currency\":\"EUR\"}]}"],
+        "line": {
+          "outcome": "answered",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "travel"}, "data_source": "archive", "rows": 3, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "0efb1b4b7a35c793851cf91dbe0f8345dc54ab0c5e4d95d9684b0c47bdfbcc86", "error": null}
+          ]
+        },
+        "answer": "Your travel came to 78,000.",
+        "borrowed_reads": 1
+      }
+    },
+    {
+      "id": "a-connectors-cut-rows",
+      "description": "archive's tool server answered 101 records, which the connector cut to its 100 (truncated, ConnectorResults' text, which the Java runner checks against server_result): the model is told \"more\": true right after row_count and before the rows, so it does not take the cut list for the whole. The figure cites a cell as on any rows.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":100,\"columns\":[\"minute\"],\"rows\":[{\"minute\":1},{\"minute\":2},{\"minute\":3},{\"minute\":4},{\"minute\":5},{\"minute\":6},{\"minute\":7},{\"minute\":8},{\"minute\":9},{\"minute\":10},{\"minute\":11},{\"minute\":12},{\"minute\":13},{\"minute\":14},{\"minute\":15},{\"minute\":16},{\"minute\":17},{\"minute\":18},{\"minute\":19},{\"minute\":20},{\"minute\":21},{\"minute\":22},{\"minute\":23},{\"minute\":24},{\"minute\":25},{\"minute\":26},{\"minute\":27},{\"minute\":28},{\"minute\":29},{\"minute\":30},{\"minute\":31},{\"minute\":32},{\"minute\":33},{\"minute\":34},{\"minute\":35},{\"minute\":36},{\"minute\":37},{\"minute\":38},{\"minute\":39},{\"minute\":40},{\"minute\":41},{\"minute\":42},{\"minute\":43},{\"minute\":44},{\"minute\":45},{\"minute\":46},{\"minute\":47},{\"minute\":48},{\"minute\":49},{\"minute\":50},{\"minute\":51},{\"minute\":52},{\"minute\":53},{\"minute\":54},{\"minute\":55},{\"minute\":56},{\"minute\":57},{\"minute\":58},{\"minute\":59},{\"minute\":60},{\"minute\":61},{\"minute\":62},{\"minute\":63},{\"minute\":64},{\"minute\":65},{\"minute\":66},{\"minute\":67},{\"minute\":68},{\"minute\":69},{\"minute\":70},{\"minute\":71},{\"minute\":72},{\"minute\":73},{\"minute\":74},{\"minute\":75},{\"minute\":76},{\"minute\":77},{\"minute\":78},{\"minute\":79},{\"minute\":80},{\"minute\":81},{\"minute\":82},{\"minute\":83},{\"minute\":84},{\"minute\":85},{\"minute\":86},{\"minute\":87},{\"minute\":88},{\"minute\":89},{\"minute\":90},{\"minute\":91},{\"minute\":92},{\"minute\":93},{\"minute\":94},{\"minute\":95},{\"minute\":96},{\"minute\":97},{\"minute\":98},{\"minute\":99},{\"minute\":100}],\"truncated\":true,\"labels\":null,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 100, "columns": ["minute"], "rows": [{"minute": 1}, {"minute": 2}, {"minute": 3}, {"minute": 4}, {"minute": 5}, {"minute": 6}, {"minute": 7}, {"minute": 8}, {"minute": 9}, {"minute": 10}, {"minute": 11}, {"minute": 12}, {"minute": 13}, {"minute": 14}, {"minute": 15}, {"minute": 16}, {"minute": 17}, {"minute": 18}, {"minute": 19}, {"minute": 20}, {"minute": 21}, {"minute": 22}, {"minute": 23}, {"minute": 24}, {"minute": 25}, {"minute": 26}, {"minute": 27}, {"minute": 28}, {"minute": 29}, {"minute": 30}, {"minute": 31}, {"minute": 32}, {"minute": 33}, {"minute": 34}, {"minute": 35}, {"minute": 36}, {"minute": 37}, {"minute": 38}, {"minute": 39}, {"minute": 40}, {"minute": 41}, {"minute": 42}, {"minute": 43}, {"minute": 44}, {"minute": 45}, {"minute": 46}, {"minute": 47}, {"minute": 48}, {"minute": 49}, {"minute": 50}, {"minute": 51}, {"minute": 52}, {"minute": 53}, {"minute": 54}, {"minute": 55}, {"minute": 56}, {"minute": 57}, {"minute": 58}, {"minute": 59}, {"minute": 60}, {"minute": 61}, {"minute": 62}, {"minute": 63}, {"minute": 64}, {"minute": 65}, {"minute": 66}, {"minute": 67}, {"minute": 68}, {"minute": 69}, {"minute": 70}, {"minute": 71}, {"minute": 72}, {"minute": 73}, {"minute": 74}, {"minute": 75}, {"minute": 76}, {"minute": 77}, {"minute": 78}, {"minute": 79}, {"minute": 80}, {"minute": 81}, {"minute": 82}, {"minute": 83}, {"minute": 84}, {"minute": 85}, {"minute": 86}, {"minute": 87}, {"minute": 88}, {"minute": 89}, {"minute": 90}, {"minute": 91}, {"minute": 92}, {"minute": 93}, {"minute": 94}, {"minute": 95}, {"minute": 96}, {"minute": 97}, {"minute": 98}, {"minute": 99}, {"minute": 100}], "truncated": true, "labels": null, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "{\"minutes\":[{\"minute\":1},{\"minute\":2},{\"minute\":3},{\"minute\":4},{\"minute\":5},{\"minute\":6},{\"minute\":7},{\"minute\":8},{\"minute\":9},{\"minute\":10},{\"minute\":11},{\"minute\":12},{\"minute\":13},{\"minute\":14},{\"minute\":15},{\"minute\":16},{\"minute\":17},{\"minute\":18},{\"minute\":19},{\"minute\":20},{\"minute\":21},{\"minute\":22},{\"minute\":23},{\"minute\":24},{\"minute\":25},{\"minute\":26},{\"minute\":27},{\"minute\":28},{\"minute\":29},{\"minute\":30},{\"minute\":31},{\"minute\":32},{\"minute\":33},{\"minute\":34},{\"minute\":35},{\"minute\":36},{\"minute\":37},{\"minute\":38},{\"minute\":39},{\"minute\":40},{\"minute\":41},{\"minute\":42},{\"minute\":43},{\"minute\":44},{\"minute\":45},{\"minute\":46},{\"minute\":47},{\"minute\":48},{\"minute\":49},{\"minute\":50},{\"minute\":51},{\"minute\":52},{\"minute\":53},{\"minute\":54},{\"minute\":55},{\"minute\":56},{\"minute\":57},{\"minute\":58},{\"minute\":59},{\"minute\":60},{\"minute\":61},{\"minute\":62},{\"minute\":63},{\"minute\":64},{\"minute\":65},{\"minute\":66},{\"minute\":67},{\"minute\":68},{\"minute\":69},{\"minute\":70},{\"minute\":71},{\"minute\":72},{\"minute\":73},{\"minute\":74},{\"minute\":75},{\"minute\":76},{\"minute\":77},{\"minute\":78},{\"minute\":79},{\"minute\":80},{\"minute\":81},{\"minute\":82},{\"minute\":83},{\"minute\":84},{\"minute\":85},{\"minute\":86},{\"minute\":87},{\"minute\":88},{\"minute\":89},{\"minute\":90},{\"minute\":91},{\"minute\":92},{\"minute\":93},{\"minute\":94},{\"minute\":95},{\"minute\":96},{\"minute\":97},{\"minute\":98},{\"minute\":99},{\"minute\":100},{\"minute\":101}]}"}], "structuredContent": {"minutes": [{"minute": 1}, {"minute": 2}, {"minute": 3}, {"minute": 4}, {"minute": 5}, {"minute": 6}, {"minute": 7}, {"minute": 8}, {"minute": 9}, {"minute": 10}, {"minute": 11}, {"minute": 12}, {"minute": 13}, {"minute": 14}, {"minute": 15}, {"minute": 16}, {"minute": 17}, {"minute": 18}, {"minute": 19}, {"minute": 20}, {"minute": 21}, {"minute": 22}, {"minute": 23}, {"minute": 24}, {"minute": 25}, {"minute": 26}, {"minute": 27}, {"minute": 28}, {"minute": 29}, {"minute": 30}, {"minute": 31}, {"minute": 32}, {"minute": 33}, {"minute": 34}, {"minute": 35}, {"minute": 36}, {"minute": 37}, {"minute": 38}, {"minute": 39}, {"minute": 40}, {"minute": 41}, {"minute": 42}, {"minute": 43}, {"minute": 44}, {"minute": 45}, {"minute": 46}, {"minute": 47}, {"minute": 48}, {"minute": 49}, {"minute": 50}, {"minute": 51}, {"minute": 52}, {"minute": 53}, {"minute": 54}, {"minute": 55}, {"minute": 56}, {"minute": 57}, {"minute": 58}, {"minute": 59}, {"minute": 60}, {"minute": 61}, {"minute": 62}, {"minute": 63}, {"minute": 64}, {"minute": 65}, {"minute": 66}, {"minute": 67}, {"minute": 68}, {"minute": 69}, {"minute": 70}, {"minute": 71}, {"minute": 72}, {"minute": 73}, {"minute": 74}, {"minute": 75}, {"minute": 76}, {"minute": 77}, {"minute": 78}, {"minute": 79}, {"minute": 80}, {"minute": 81}, {"minute": 82}, {"minute": 83}, {"minute": 84}, {"minute": 85}, {"minute": 86}, {"minute": 87}, {"minute": 88}, {"minute": 89}, {"minute": 90}, {"minute": 91}, {"minute": 92}, {"minute": 93}, {"minute": 94}, {"minute": 95}, {"minute": 96}, {"minute": 97}, {"minute": 98}, {"minute": 99}, {"minute": 100}, {"minute": 101}]}, "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "minutes"}}},
+        {"answer": "{\"text\":\"{f1} minutes.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"minute\"}}],\"quotes\":[],\"dont_know\":false}"}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "minutes"}},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "archive/search_minutes", "entity": "search_minutes", "row_count": 100, "columns": ["minute"], "rule_version": null, "rules": null, "sql_hash": null, "data_source": "archive", "outside": true},
+          {"type": "answer_chunk"},
+          {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "figures": [{"id": "f1", "display": "1", "value": "1", "status": "sourced", "source": {"evidence": "ev-1", "entity": "search_minutes", "column": "minute"}}]}
+        ],
+        "told": [{"starts_with": "{\"evidence_id\":\"ev-1\",\"row_count\":100,\"more\":true,\"rows\":[{\"row\":\"r1\""}],
+        "line": {
+          "outcome": "answered",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "minutes"}, "data_source": "archive", "rows": 100, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "3eee2c219b8a3ecfbc8fee61a7cfb9d75f6b5d9d4d05e52f76f37a482d88008e", "error": null}
+          ]
+        }
+      }
+    },
+    {
+      "id": "the-same-claim-on-an-airlocks-rows",
+      "description": "Two figures each claim to be about the asking person (self): one on archive's rows, a connector's, the other on budget's, an airlock lender's. The connector's is sourced, its whom not judged; budget's is judged as before, and its row holds no self mark, so it is a mismatch, though its result carries no labels (labels: null), as a connector's does: an airlock's rows are judged by the lender's kind, never by what the result holds. Its evidence says outside false, and the line names budget with kind airlock and its rule.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"tool_call": {"name": "budget__read_budget", "arguments": {"department": "Finance"}}},
+        {"answer": "{\"text\":\"{f1} and {f2}.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"amount\"},\"about\":{\"subject\":\"self\"}},{\"id\":\"f2\",\"cell\":{\"evidence\":\"ev-2\",\"row\":\"r4\",\"column\":\"budget\"},\"about\":{\"subject\":\"self\"}}],\"quotes\":[],\"dont_know\":false}"}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "archive/search_minutes", "entity": "search_minutes", "row_count": 3, "columns": ["meeting", "person", "period", "amount", "currency"], "rule_version": null, "rules": null, "sql_hash": null, "data_source": "archive", "outside": true},
+          {"type": "tool_call", "id": "call-2", "tool": "budget/read_budget", "args": {"department": "Finance"}},
+          {"type": "evidence", "id": "ev-2", "call_id": "call-2", "tool": "budget/read_budget", "entity": "finance.budget", "row_count": 1, "columns": ["department", "budget"], "rule_version": "5d0e8a1c3b94", "rules": ["department-budget"], "sql_hash": "4b6fa363fad1", "data_source": "finance_ledger", "outside": false},
+          {"type": "answer_chunk"},
+          {"type": "done", "evidence_ids": ["ev-1", "ev-2"], "grounded": true, "figures": [{"id": "f1", "display": "78,000", "value": "78000", "status": "sourced", "source": {"evidence": "ev-1", "entity": "search_minutes", "column": "amount"}}, {"id": "f2", "display": "1,200,000", "status": "mismatch", "source": {"evidence": "ev-2", "entity": "finance.budget", "column": "budget"}, "reason": "the row is not the asking user's own"}]}
+        ],
+        "line": {
+          "outcome": "answered",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "travel"}, "data_source": "archive", "rows": 3, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "0efb1b4b7a35c793851cf91dbe0f8345dc54ab0c5e4d95d9684b0c47bdfbcc86", "error": null},
+            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "finance_ledger", "rows": 1, "rule_version": "5d0e8a1c3b94", "rules": ["department-budget"], "obligations_hash": "972eac774a08cc7b85d8e8d6a94bf4bb2939aa113080d4a4ed3b546c6ee7e2f0", "sql_hash": "4b6fa363fad1", "rows_hash": "0562376c4aa27723a126666ab3bfe2d49f3919815903499a549e31830f5db783", "error": null}
+          ]
+        }
+      }
+    },
+    {
+      "id": "the-kind-is-the-files",
+      "description": "budget, an airlock by borrowed.json's kind, answers its rows with truncated true, outside true and kind connector in the result: none of them is read. The model is told no more; the evidence says outside false and holds budget's rule; the figure's claim of self is judged, as on any airlock's rows, and is a mismatch; the line names budget with kind airlock and its rule fields. Whose result it is comes from borrowed.json alone.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "budget": {"calls": {"read_budget": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"finance.budget\",\"row_count\":1,\"columns\":[\"department\",\"budget\"],\"rows\":[{\"department\":\"Finance\",\"budget\":1200000.00}],\"rule_version\":\"5d0e8a1c3b94\",\"rules\":[\"department-budget\"],\"sql_hash\":\"4b6fa363fad1\",\"labels\":null,\"obligations_hash\":\"972eac774a08cc7b85d8e8d6a94bf4bb2939aa113080d4a4ed3b546c6ee7e2f0\",\"data_source\":\"finance_ledger\",\"truncated\":true,\"outside\":true,\"kind\":\"connector\"}"}], "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "budget__read_budget", "arguments": {"department": "Finance"}}},
+        {"answer": "{\"text\":\"Your budget is {f1}.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"budget\"},\"about\":{\"subject\":\"self\"}}],\"quotes\":[],\"dont_know\":false}"}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"}
+          ],
+          "budget": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "budget/read_budget", "args": {"department": "Finance"}},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "budget/read_budget", "entity": "finance.budget", "row_count": 1, "columns": ["department", "budget"], "rule_version": "5d0e8a1c3b94", "rules": ["department-budget"], "sql_hash": "4b6fa363fad1", "data_source": "finance_ledger", "outside": false},
+          {"type": "answer_chunk"},
+          {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "figures": [{"id": "f1", "display": "1,200,000", "status": "mismatch", "source": {"evidence": "ev-1", "entity": "finance.budget", "column": "budget"}, "reason": "the row is not the asking user's own"}]}
+        ],
+        "told": ["{\"evidence_id\":\"ev-1\",\"row_count\":1,\"rows\":[{\"row\":\"r1\",\"department\":\"Finance\",\"budget\":1200000.00}]}"],
+        "line": {
+          "outcome": "answered",
+          "tools": [
+            {"name": "budget/read_budget", "lender": {"space": "finance", "airlock": "budget", "version": "v3", "kind": "airlock"}, "args": {"department": "Finance"}, "data_source": "finance_ledger", "rows": 1, "rule_version": "5d0e8a1c3b94", "rules": ["department-budget"], "obligations_hash": "972eac774a08cc7b85d8e8d6a94bf4bb2939aa113080d4a4ed3b546c6ee7e2f0", "sql_hash": "4b6fa363fad1", "rows_hash": "0562376c4aa27723a126666ab3bfe2d49f3919815903499a549e31830f5db783", "error": null}
+          ]
+        }
+      }
+    },
+    {
+      "id": "a-connectors-passages",
+      "description": "archive's tool server answered two text blocks, which the connector writes as passages (ConnectorResults' text, which the Java runner checks against server_result). The asking pod reads a connector's result only in the one form a connector writes rows, until a tool's passages are read: failed, the model told the result was unreadable and nothing of it, I don't know. The line's entry keeps its connector lender and the error, every other field null.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":2,\"passages\":[\"The board met on 3 March 2025.\",\"Travel was discussed and approved.\"],\"truncated\":false,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 2, "passages": ["The board met on 3 March 2025.", "Travel was discussed and approved."], "truncated": false, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "The board met on 3 March 2025."}, {"type": "text", "text": "Travel was discussed and approved."}], "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "Your travel came to 78,000."}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "archive/search_minutes", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the tool server returned an unreadable result"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "a-connectors-row-with-self",
+      "description": "archive's result is the connector's rows with self: true in the first row, the marker outside-marker-7f3a as its meeting. A connector never writes self, which marks the asking person's own row: the result is unreadable, as a-connectors-passages, and the marker is in no event and no line (the Java runner: nor in anything the pod printed).",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":3,\"columns\":[\"meeting\",\"person\",\"period\",\"amount\",\"currency\"],\"rows\":[{\"meeting\":\"outside-marker-7f3a\",\"person\":\"Eric Smith\",\"period\":\"2025-Q1\",\"amount\":78000.00,\"currency\":\"EUR\",\"self\":true},{\"meeting\":\"Board 2025-06\",\"person\":\"Leo Brown\",\"period\":\"2025-Q2\",\"amount\":41000,\"currency\":\"USD\"},{\"meeting\":\"Board 2025-09\",\"person\":\"Ivy Chen\",\"period\":\"2025-Q3\",\"amount\":12500.50,\"currency\":\"EUR\"}],\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 3, "columns": ["meeting", "person", "period", "amount", "currency"], "rows": [{"meeting": "outside-marker-7f3a", "person": "Eric Smith", "period": "2025-Q1", "amount": 78000.00, "currency": "EUR", "self": true}, {"meeting": "Board 2025-06", "person": "Leo Brown", "period": "2025-Q2", "amount": 41000, "currency": "USD"}, {"meeting": "Board 2025-09", "person": "Ivy Chen", "period": "2025-Q3", "amount": 12500.50, "currency": "EUR"}], "truncated": false, "labels": null, "data_source": "archive"}, "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "Your travel came to 78,000."}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "archive/search_minutes", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the tool server returned an unreadable result"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know",
+        "absent": ["outside-marker-7f3a"]
+      }
+    },
+    {
+      "id": "a-connectors-result-with-labels",
+      "description": "archive's result is the connector's rows with labels: a connector never writes one, and no outside server may label its rows: unreadable, as a-connectors-passages.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":3,\"columns\":[\"meeting\",\"person\",\"period\",\"amount\",\"currency\"],\"rows\":[{\"meeting\":\"Board 2025-03\",\"person\":\"Eric Smith\",\"period\":\"2025-Q1\",\"amount\":78000.00,\"currency\":\"EUR\"},{\"meeting\":\"Board 2025-06\",\"person\":\"Leo Brown\",\"period\":\"2025-Q2\",\"amount\":41000,\"currency\":\"USD\"},{\"meeting\":\"Board 2025-09\",\"person\":\"Ivy Chen\",\"period\":\"2025-Q3\",\"amount\":12500.50,\"currency\":\"EUR\"}],\"truncated\":false,\"labels\":{\"subject\":\"person\"},\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 3, "columns": ["meeting", "person", "period", "amount", "currency"], "rows": [{"meeting": "Board 2025-03", "person": "Eric Smith", "period": "2025-Q1", "amount": 78000.00, "currency": "EUR"}, {"meeting": "Board 2025-06", "person": "Leo Brown", "period": "2025-Q2", "amount": 41000, "currency": "USD"}, {"meeting": "Board 2025-09", "person": "Ivy Chen", "period": "2025-Q3", "amount": 12500.50, "currency": "EUR"}], "truncated": false, "labels": {"subject": "person"}, "data_source": "archive"}, "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "Your travel came to 78,000."}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "archive/search_minutes", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the tool server returned an unreadable result"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "a-connectors-empty-result",
+      "description": "archive's tool server answered no record (its structured content {\"minutes\": []}): the connector's empty result (ConnectorResults.empty, which the Java runner checks against server_result) is an evidence of 0 rows that says outside, and the answer is I don't know, whatever the model wrote.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":0,\"columns\":[],\"rows\":[],\"truncated\":false,\"labels\":null,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 0, "columns": [], "rows": [], "truncated": false, "labels": null, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "{\"minutes\":[]}"}], "structuredContent": {"minutes": []}, "isError": false}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "Your travel came to 78,000."}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "evidence", "id": "ev-1", "call_id": "call-1", "tool": "archive/search_minutes", "entity": "search_minutes", "row_count": 0, "columns": [], "rule_version": null, "rules": null, "sql_hash": null, "data_source": "archive", "outside": true},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "answer": "I don't know"}
+        ],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "travel"}, "data_source": "archive", "rows": 0, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "error": null}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "a-connectors-failed-call",
+      "description": "The connector answers the call with its fixed sentence and isError, as it answers a tool server that failed: failed, the model told the sentence, I don't know. The line's entry keeps its connector lender; it names no data source, since the asking pod knows the tool server only from an answer.",
+      "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
+      "lenders": {
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "the tool server rejected the request"}], "isError": true}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
+        {"answer": "Your travel came to 78,000."}
+      ],
+      "expect": {
+        "requests": {
+          "archive": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "archive/search_minutes", "args": {"query": "travel"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "archive/search_minutes", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the tool server rejected the request"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "outside-is-false-for-the-rest",
+      "description": "Every evidence that is not a connector's says outside false: a context-preparation handler's passage, the version's own tool's rows and an airlock lender's rows.",
+      "tools": ["estimate_cost", "hr-contracts/read_headcount"],
+      "passage": {"source": "workforce-handbook", "title": "Workforce planning", "section": "Cost", "body": "A role costs its gross salary and the employer's charges."},
+      "model": [
+        {"tool_call": {"name": "estimate_cost", "arguments": {"headcount": 12, "salary": 84000}}},
+        {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
+        {"answer": "{\"text\":\"Finance has {f1} people.\",\"figures\":[{\"id\":\"f1\",\"cell\":{\"evidence\":\"ev-3\",\"row\":\"r2\",\"column\":\"headcount\"}}],\"quotes\":[],\"dont_know\":false}"}
+      ],
+      "expect": {
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ]
+        },
+        "events": [
+          {"type": "evidence", "id": "ev-1", "call_id": null, "tool": "workforce-handbook", "data_source": null, "outside": false},
+          {"type": "tool_call", "id": "call-1", "tool": "estimate_cost", "args": {"headcount": 12, "salary": 84000}},
+          {"type": "evidence", "id": "ev-2", "call_id": "call-1", "tool": "estimate_cost", "data_source": null, "outside": false},
+          {"type": "tool_call", "id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
+          {"type": "evidence", "id": "ev-3", "call_id": "call-2", "tool": "hr-contracts/read_headcount", "data_source": "acme_hr", "outside": false},
+          {"type": "answer_chunk", "content": "Finance has 12 people."},
+          {"type": "done", "evidence_ids": ["ev-1", "ev-2", "ev-3"], "grounded": true, "answer": "Finance has 12 people."}
+        ],
+        "answer": "Finance has 12 people."
       }
     }
   ]

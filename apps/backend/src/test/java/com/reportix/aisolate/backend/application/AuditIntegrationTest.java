@@ -304,7 +304,8 @@ class AuditIntegrationTest {
         .isEqualTo(sent.path("tools").path(1).path("lender"))
         .isEqualTo(
             JSON.readTree(
-                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                    + "\"kind\":\"airlock\"}"));
     assertThat(read.path("event").path("tools").path(0).has("lender")).isFalse();
     assertThat(read.path("event").path("unavailable"))
         .isEqualTo(sent.path("unavailable"))

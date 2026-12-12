@@ -102,7 +102,7 @@ async def test_given_context_preparators_when_asked_then_passages_first_and_cont
     assert events[0] == ("evidence", {"id": "ev-1", "call_id": None, "tool": "Read HR documents",
                                       "entity": "Read HR documents", "row_count": 1, "columns": ["title", "section"],
                                       "rule_version": "", "rules": [], "sql_hash": "", "data_source": None,
-                                      "type": "evidence"})
+                                      "outside": False, "type": "evidence"})
     system, context, question = model.calls[0]["messages"]
     assert system["content"] == (prompts.PLATFORM_PREAMBLE + "\n\nYou answer HR questions.\n\n"
                                  + prompts.ANSWER_FORMAT_INSTRUCTION)

@@ -25,7 +25,7 @@ from opentelemetry import trace
 from aisolate_airlock import answer_format, audit, jsonw, mcp_client, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
 from aisolate_airlock.conversations import OpenConversation
-from aisolate_airlock.evidence import ToolEvidence
+from aisolate_airlock.evidence import Labels, ToolEvidence, outside_rows
 from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages, Rows
 from aisolate_airlock.grounding import number as grounding_number
 from aisolate_airlock.lenders import Listed, NotLent, Unreachable
@@ -270,7 +270,8 @@ class ChatExchange:
         content_json = jsonw.dumps([{"title": p.title, "section": p.section, "body": p.body} for p in passages])
         for_browser = {"id": evidence_id, "call_id": None, "tool": source, "entity": source,
                        "row_count": len(passages), "columns": ["title", "section"], "rule_version": "",
-                       "rules": [], "sql_hash": "", "data_source": None, "type": "evidence"}
+                       # A handler's, never an outside tool server's
+                       "rules": [], "sql_hash": "", "data_source": None, "outside": False, "type": "evidence"}
         self.browser_evidence.append(for_browser)
         self.retained[evidence_id] = Evidence(evidence_id, source, content_json)
         self.citable_passages[evidence_id] = Passages(evidence_id, [Passage(p.title, p.section, p.body)
@@ -505,14 +506,18 @@ class ChatExchange:
         never asked again: its failure is the call's, as an own tool's is.
 
         ``lending`` is the entry of borrowed.json the exchange read as it opened. :class:`DeadlineExceeded` when the
-        exchange's budget was spent before the call, which is then neither told nor made, or went while it ran."""
+        exchange's budget was spent before the call, which is then neither told nor made, or went while it ran. A
+        connector's result is read by :func:`~aisolate_airlock.evidence.outside_rows`, by the lender's kind as
+        borrowed.json names it, never by what the result holds."""
         # Taken before the call is told: with no time left the client would send nothing and answer lender_unreachable,
         # and the line would blame a lending airlock that was never asked
         timeout = self._time_left_up_to(CALL_TIMEOUT)
         if timeout <= 0:
             raise DeadlineExceeded()
+        # The kind is borrowed.json's, the controller's word, never read from what the lender answers
+        lender = audit.lender(lending.space, lending.airlock, lending.version, lending.kind)
         return await self._run(
-            tool.name, tool.model_name, audit.lender(lending.space, lending.airlock, lending.version), arguments,
+            tool.name, tool.model_name, lender, arguments,
             lambda args: self.lenders.call(lending, tool.tool, args, self.bearer, self.airlock.version, timeout))
 
     async def _run(self, name: str, called_as: str, lender: dict | None, arguments, call) -> str:
@@ -549,22 +554,26 @@ class ChatExchange:
                 self.emit({"call_id": call_id, "tool": name, "error": failed.error, "type": "tool_error",
                            "_data_source": failed.data_source, **lent})
                 return f"Error: {failed}"
-            try:
-                returned = ToolEvidence.parse(text)
-            except ValueError:
-                # Never quoted: the parser's message holds the text it choked on, and that holds rows. The text null
-                # reads as no evidence at all, no more readable than text that is no JSON or nested past the reader's
-                # depth, which a lending airlock's answer may be as much as the own tool server's: refused here,
-                # before anything of it is emitted or walked again
-                self.tool_failures += 1
-                self.emit({"call_id": call_id, "tool": name, "error": mcp_client.FAILED, "type": "tool_error",
-                           "_data_source": None, **lent})
-                return "Error: the tool server returned an unreadable result"
+            # The lender's kind is borrowed.json's, read as the exchange opened: never the result's
+            outside = lender is not None and lender["kind"] == borrowed_file.CONNECTOR
+            more = False
+            if outside:
+                # A connector's result in its one form, or none: nothing in it may set one of AIsolate's marks
+                read = outside_rows(text)
+                if read is None:
+                    return self._unreadable(call_id, name, lent)
+                returned, more = read.evidence, read.more
+            else:
+                try:
+                    returned = ToolEvidence.parse(text)
+                except ValueError:
+                    return self._unreadable(call_id, name, lent)
             evidence_id = f"ev-{len(self.browser_evidence) + 1}"
             for_browser = {"id": evidence_id, "call_id": call_id, "tool": name, "entity": returned.entity,
                            "row_count": returned.row_count, "columns": returned.columns,
                            "rule_version": returned.rule_version, "rules": returned.rules,
-                           "sql_hash": returned.sql_hash, "data_source": returned.data_source, "type": "evidence",
+                           "sql_hash": returned.sql_hash, "data_source": returned.data_source, "outside": outside,
+                           "type": "evidence",
                            # The audit line's alone: the browser learns the rules that matched, not what they bound
                            "_obligations_hash": returned.obligations_hash, "_rows_hash": audit.rows_hash(returned.rows)}
             self.browser_evidence.append(for_browser)
@@ -579,16 +588,31 @@ class ChatExchange:
                 shown_rows.append({"row": handle, **row})
             self.citable_rows[evidence_id] = Rows(
                 evidence_id, Call(name, applied(args, self.declared.get(name, set()), returned.row_count)),
-                returned.entity, returned.columns, returned.labels, by_handle)
+                returned.entity, returned.columns, Labels.NONE if outside else returned.labels, by_handle,
+                outside=outside)
             tracing.tag(span, "aisolate.rows", returned.row_count)
             log.info("tool_called tool=%s rows=%d evidence=%s ms=%d", name, returned.row_count, evidence_id,
                      _ms(started))
             if self._out_of_time():
                 raise DeadlineExceeded()
-            shown = jsonw.dumps({"evidence_id": evidence_id, "row_count": returned.row_count, "rows": shown_rows})
+            shown = jsonw.dumps({"evidence_id": evidence_id, "row_count": returned.row_count,
+                                 # Before the rows, so the model reads it before the list (design 6.1)
+                                 **({"more": True} if more else {}), "rows": shown_rows})
             self.tool_results_for_model[evidence_id] = shown
             self.answered_calls[key] = shown
             return shown
+
+    def _unreadable(self, call_id: str, name: str, lent: dict) -> str:
+        """A result that is no evidence, or a connector's in another form than its rows: the call failed.
+
+        Never quoted: the parser's message holds the text it choked on, and that holds rows. The text null reads as no
+        evidence at all, no more readable than text that is no JSON or nested past the reader's depth, which a lending
+        airlock's answer may be as much as the own tool server's: refused here, before anything of it is emitted or
+        walked again."""
+        self.tool_failures += 1
+        self.emit({"call_id": call_id, "tool": name, "error": mcp_client.FAILED, "type": "tool_error",
+                   "_data_source": None, **lent})
+        return "Error: the tool server returned an unreadable result"
 
     # ── the answer ──
 

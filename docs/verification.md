@@ -129,6 +129,32 @@ column labels nothing, and a masked fact column is not scanned (its values arriv
 are its groups: the grouping column keys them, `value` is in the aggregated column's fixed unit (a count in none),
 `function` says it is about a group, and no column is a fact.
 
+## Rows from an outside tool server
+
+An airlock that borrows tools through a connector ([Connectors](connectors.md)) gets rows from an outside tool server.
+AIsolate does not govern that server's answer, and the rows carry no labels: the result's `labels` are none, whatever
+the server sent. A figure cites a cell and AIsolate writes the value in, as always. What is checked and what is not:
+
+- **Not judged: whom, when and in what unit.** A claim of whom a figure is about (a name or `self`), of its period or
+  of its unit is neither confirmed nor refused. The rows carry no labels that say them, so AIsolate has
+  nothing to judge the claim against. The row's own `self` member is never read, and a row holding one never reaches
+  grounding, since the pod refuses it first.
+- **No outside row is the person's own.** `self` is a mark of an airlock's tool server, which knows who asked; an
+  outside server's row cannot carry it. A record holding a member `self` or `row` makes the connector's whole result
+  passages, which the pod reads as a failed call until a later release; and the pod refuses such a row in any result
+  a connector returns.
+- **Still checked, as for any rows:** the reference (the evidence, the row and the column exist), `concept` against
+  the column's name, the words beside the figure (no scale, sign or percentage), a ranking, a table and a
+  computation over the cells.
+- **A unit word beside an outside figure is shown as written,** and the figure stays sourced: "78,000 JPY" over a
+  cell nobody labelled passes, where the same word beside an airlock's row with another unit is a mismatch.
+- **A computation cannot tell mixed units.** A sum over amounts in EUR and in USD is computed.
+- **A value sent as text that looks like a number is text.** It is cited as written and refused in a computation.
+- **A quote of a connector's rows is refused,** as a quote of any tool result is. A later release makes a connector's
+  passages quotable, not its rows.
+- **An airlock's rows are judged as always,** with their labels or without. Only a connector's rows are exempt, and a
+  figure over both kinds judges the airlock's rows as before.
+
 ## What is proven, and what is not
 
 Proven, for every figure marked `sourced` or `computed`:
@@ -140,7 +166,8 @@ Proven, for every figure marked `sourced` or `computed`:
   wrong scale, no wrong sign, no unit but the row's.
 - Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a
   value computed over cells may instead be about what every row it is computed from holds. Nothing proves that
-  those rows are the whole group.
+  those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
+  from an outside tool server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
@@ -269,3 +296,6 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ```
 ./gradlew :apps:airlock:test --tests '*GoldenSetTest*'
 ```
+
+`connector-rows.json` is the set for a connector's rows (24 cases): the claims not judged, `self` included, the checks
+that stand, mixed currencies computed, a number sent as text, a quote refused, and an airlock's rows judged beside them.

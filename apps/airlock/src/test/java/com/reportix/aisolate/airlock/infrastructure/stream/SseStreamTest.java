@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatNoException;
 
 import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
+import com.reportix.aisolate.config.Borrowed;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.io.IOException;
@@ -67,7 +68,7 @@ class SseStreamTest {
   void givenABorrowedCallsEvents_whenAccepted_thenNothingOfItsLenderIsWritten() throws IOException {
     // Arrange: the lender rides with the events for the audit line alone
     SseStream stream = new SseStream(response, jsonMapper).open();
-    Lender lender = new Lender("hr-acme", "hr-contracts", "v2");
+    Lender lender = new Lender("hr-acme", "hr-contracts", "v2", Borrowed.AIRLOCK);
 
     // Act
     stream.accept(

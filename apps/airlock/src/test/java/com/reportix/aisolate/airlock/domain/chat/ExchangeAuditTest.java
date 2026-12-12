@@ -10,6 +10,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.Unavailable;
 import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.Borrowed;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +28,8 @@ class ExchangeAuditTest {
   /**
    * The version v2 of the airlock {@code hr-contracts} of the space {@code hr-acme}, which lends.
    */
-  private static final Lender LENDER = new Lender("hr-acme", "hr-contracts", "v2");
+  private static final Lender LENDER =
+      new Lender("hr-acme", "hr-contracts", "v2", Borrowed.AIRLOCK);
 
   static Stream<Arguments> whatCameOfABorrowedCall() {
     return Stream.of(
@@ -123,6 +125,7 @@ class ExchangeAuditTest {
         List.of("department-totals"),
         "b6b78ec101a3",
         "hr",
+        false,
         "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
         "7effd156f3720746a60878afaadbf97bdb58f80d0805f3a7948faaa3a3611f19");
   }
