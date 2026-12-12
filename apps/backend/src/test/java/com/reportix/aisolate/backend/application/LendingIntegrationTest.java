@@ -44,6 +44,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -138,6 +139,24 @@ class LendingIntegrationTest {
       """;
 
   private static final List<String> SEARCH = List.of("search_minutes");
+
+  /** A lending airlock as LENDER is, which also defines ARCHIVE's tool server archive. */
+  private static final String LENDER_WITH_ARCHIVE =
+      """
+      {"id":"%1$s","name":"HR assistant","callers":["*"],
+       "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
+               {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api","secret_ref":"loan-hr-%1$s-ts-archive-abc123"}],
+       "lending":%2$s}
+      """;
+
+  /** A connector c1 offering its tool server's read_records, a name its airlock's v1 lists too. */
+  private static final String RECORDS_CONNECTOR =
+      """
+      {"version":"c1","description":"The archived records.",
+       "connector":{"tool_server":"archive"},"tools":["read_records"]}
+      """;
 
   /** A version of an airlock deployed with the code it is sent with, listing those tools. */
   private static final String VERSION =
@@ -540,6 +559,84 @@ class LendingIntegrationTest {
         .isEqualTo(JSON.readTree(before));
   }
 
+  // The marks of an outside tool server: the lending side's rows alone
+
+  @Test
+  void
+      givenToolsLentByAConnectorAChatVersionAndNoOne_whenTheBorrowerIsRead_thenOnlyTheConnectorsAreOutside() {
+    // Arrange: archive's connector lends search_minutes to wc, and lender's chat version v1 lends
+    // read_records; wc's v1 borrows both, and two tools no one lends it, written in the database
+    // since a save refuses them: archive's read_minute, and a tool of ghost. wc's v1 is read while
+    // no airlock ghost exists; then ghost is made a connector that lends search_minutes to another
+    // airlock alone
+    String archive = archive();
+    String lender = lender();
+    String wc = borrower(BORROWERS);
+    String ghost = "ghost-" + UUID.randomUUID().toString().substring(0, 8);
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(archive),
+            ARCHIVE.formatted(archive, lending("v1", entry(BORROWERS, wc, SEARCH)))));
+    lent(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    borrowing(
+        BORROWERS, wc, "v1", "granite", archive + "/search_minutes", lender + "/read_records");
+    listing(wc, "v1", archive + "/read_minute");
+    listing(wc, "v1", ghost + "/search_minutes");
+    String withoutGhost = versionOf(wc, "v1").body();
+    archive(ghost);
+    ok(
+        lab.put(
+            jasmine,
+            airlockPath(ghost),
+            ARCHIVE.formatted(
+                ghost, lending("v1", entry(BORROWERS, borrower(BORROWERS), SEARCH)))));
+
+    // Act
+    HttpResponse<String> read = versionOf(wc, "v1");
+
+    // Assert: outside only where the airlock the name names lends that tool now from a connector;
+    // the answer is the same bytes whether ghost exists or not
+    assertThat(JSON.readTree(read.body()).path("borrowed"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"%1$s/search_minutes","airlock":"%1$s","lent":true,"outside":true},
+                 {"name":"%2$s/read_records","airlock":"%2$s","lent":true,"outside":false},
+                 {"name":"%1$s/read_minute","airlock":"%1$s","lent":false,"outside":false},
+                 {"name":"%3$s/search_minutes","airlock":"%3$s","lent":false,"outside":false}]
+                """
+                    .formatted(archive, lender, ghost)));
+    assertThat(read.body()).isEqualTo(withoutGhost);
+  }
+
+  @Test
+  void givenALendingMovedToAConnector_whenTheBorrowerIsRead_thenItsToolsAreOutside() {
+    // Arrange: lender's chat version v1 lends read_records to wc, whose v1 borrows it; lender also
+    // defines the tool server archive, and its connector c1 offers a read_records of that server
+    String lender = lender();
+    String wc = borrower(BORROWERS);
+    lentWithArchive(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    lab.created(jasmine, airlockPath(lender) + "/versions", RECORDS_CONNECTOR);
+    borrowing(BORROWERS, wc, "v1", "granite", lender + "/read_records");
+    JsonNode fromChat = borrowed(wc, "v1");
+
+    // Act: the lending moved to c1, then back to v1
+    lentWithArchive(lender, lending("c1", entry(BORROWERS, wc, READ)));
+    JsonNode fromConnector = borrowed(wc, "v1");
+    lentWithArchive(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    JsonNode backToChat = borrowed(wc, "v1");
+
+    // Assert: lent throughout, and outside while a connector lends it
+    String mark =
+        """
+        [{"name":"%1$s/read_records","airlock":"%1$s","lent":true,"outside":%2$s}]
+        """;
+    assertThat(fromChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
+    assertThat(fromConnector).isEqualTo(JSON.readTree(mark.formatted(lender, true)));
+    assertThat(backToChat).isEqualTo(JSON.readTree(mark.formatted(lender, false)));
+  }
+
   // The record
 
   @Test
@@ -668,9 +765,14 @@ class LendingIntegrationTest {
    */
   private String archive() {
     String archive = "archive-" + UUID.randomUUID().toString().substring(0, 8);
+    archive(archive);
+    return archive;
+  }
+
+  /** {@link #archive()} under that id. */
+  private void archive(String archive) {
     lab.created(jasmine, "/v1/spaces/" + LENDERS + "/airlocks", ARCHIVE.formatted(archive, "null"));
     lab.created(jasmine, airlockPath(archive) + "/versions", MINUTES);
-    return archive;
   }
 
   /** A borrowing airlock of its own in the space, jasmine's, with no version. */
@@ -727,6 +829,44 @@ class LendingIntegrationTest {
     HttpResponse<String> saved =
         lab.post(bearer, "/v1/spaces/" + space + "/airlocks/" + airlock + "/versions", form);
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+  }
+
+  /**
+   * A tool written in the database at the end of the tools of a version of a borrowing airlock of
+   * loan-plan, as a version saved before the lending changed lists it: a save refuses a borrowed
+   * tool that is not lent.
+   */
+  private void listing(String airlock, String version, String tool) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET definition = jsonb_set(definition, '{tools}',"
+                    + " (definition -> 'tools') || CAST(? AS jsonb)) WHERE airlock_id = ? AND"
+                    + " version = ?")
+            .params(JSON.writeValueAsString(List.of(tool)), airlock, version)
+            .update();
+    assertThat(updated).isEqualTo(1);
+  }
+
+  /** A version of a borrowing airlock of loan-plan as jasmine reads it, which must be answered. */
+  private HttpResponse<String> versionOf(String airlock, String version) {
+    HttpResponse<String> read =
+        lab.get(
+            jasmine, "/v1/spaces/" + BORROWERS + "/airlocks/" + airlock + "/versions/" + version);
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    return read;
+  }
+
+  /** The borrowed tools of that version, as jasmine reads it ({@link #versionOf}). */
+  private JsonNode borrowed(String airlock, String version) {
+    return JSON.readTree(versionOf(airlock, version).body()).path("borrowed");
+  }
+
+  /**
+   * jasmine's save of the lending airlock's form defining the tool server archive, with that
+   * lending, which must go through.
+   */
+  private void lentWithArchive(String lender, String lending) {
+    ok(lab.put(jasmine, airlockPath(lender), LENDER_WITH_ARCHIVE.formatted(lender, lending)));
   }
 
   /** jasmine's save of the lending airlock's form with that lending, which must go through. */

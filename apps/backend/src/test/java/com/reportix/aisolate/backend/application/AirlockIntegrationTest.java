@@ -1578,7 +1578,11 @@ class AirlockIntegrationTest {
     assertThat(JSON.readTree(response.body()).path("borrowed"))
         .isEqualTo(
             JSON.readTree(
-                "[{\"name\":\"" + name + "\",\"airlock\":\"" + airlock + "\",\"lent\":false}]"));
+                "[{\"name\":\""
+                    + name
+                    + "\",\"airlock\":\""
+                    + airlock
+                    + "\",\"lent\":false,\"outside\":false}]"));
     assertThat(masked(response.body(), name)).isEqualTo(masked(nothing, NOTHING_OF_THAT_ID));
   }
 
@@ -1599,7 +1603,8 @@ class AirlockIntegrationTest {
     // Assert: the save's answer says it too; no call of the last day failed
     JsonNode lent =
         JSON.readTree(
-            "[{\"name\":\"lab-payroll/read_records\",\"airlock\":\"lab-payroll\",\"lent\":true}]");
+            "[{\"name\":\"lab-payroll/read_records\",\"airlock\":\"lab-payroll\",\"lent\":true,"
+                + "\"outside\":false}]");
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
     assertThat(JSON.readTree(saved.body()).path("borrowed")).isEqualTo(lent);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -1694,7 +1699,7 @@ class AirlockIntegrationTest {
         .isEqualTo(
             JSON.readTree(
                 "[{\"name\":\"lab-payroll/read_records\",\"airlock\":\"lab-payroll\","
-                    + "\"lent\":true}]"));
+                    + "\"lent\":true,\"outside\":false}]"));
     assertThat(byName.get("v1").path("borrowed")).isEqualTo(JSON.readTree("[]"));
     assertThat(byName.values())
         .allSatisfy(version -> {

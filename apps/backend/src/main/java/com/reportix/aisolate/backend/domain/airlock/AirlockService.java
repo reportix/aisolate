@@ -52,10 +52,11 @@ import tools.jackson.databind.json.JsonMapper;
  * for the lending record ({@link LendingRecord#changed}), which compares what is lent, and the
  * models of the versions that borrow, just before it commits.
  *
- * <p>Every version it answers says which of its borrowed tools are lent to its airlock now ({@link
- * AirlockVersion#borrowed}), worked out from the lending side's rows alone ({@link
- * LendingState#lentTo}): the airlock a borrowed name names is never looked up, so the answer is the
- * same whether it exists or not.
+ * <p>Every version it answers says which of its borrowed tools are lent to its airlock now, and
+ * which of those from a connector ({@link AirlockVersion#borrowed}), worked out from the lending
+ * side's rows alone ({@link LendingState#lentTo}, {@link LendingState#connectorsLendingTo}): the
+ * airlock a borrowed name names is never looked up, so the answer is the same whether it exists or
+ * not.
  */
 @Service
 @RequiredArgsConstructor
@@ -293,7 +294,7 @@ public class AirlockService {
     GlobalDocument global = globals.document();
     List<AirlockVersionRepository.Row> rows = versions.list(airlockId);
     List<VersionFormDTO> forms = rows.stream().map(row -> VersionFormDTO.from(row, json)).toList();
-    Map<String, List<String>> lent = lentTo(airlock, forms);
+    LentNow lent = lentTo(airlock, forms);
     return IntStream.range(0, rows.size())
         .mapToObj(i -> buildVersion(rows.get(i), forms.get(i), airlock, space, global, lent))
         .toList();
@@ -809,39 +810,65 @@ public class AirlockService {
   }
 
   /**
-   * What is lent to the airlock now, by lending airlock ({@link LendingState#lentTo}), when one of
-   * the versions lists a borrowed tool ({@link BorrowedTool#parse}); empty when none does. Called
-   * once per answer, a list's included: it reads every lending of the install, and never the
-   * airlock a borrowed name names.
+   * What is lent to an airlock now, by lending airlock, and which of those airlocks lend it from a
+   * connector: one read of the lending side's rows ({@link LendingState#lent}).
+   *
+   * @param tools what is lent, by lending airlock ({@link LendingState#lentTo})
+   * @param connectors the lending airlocks whose lending version is a connector ({@link
+   *     LendingState#connectorsLendingTo})
+   */
+  private record LentNow(Map<String, List<String>> tools, Set<String> connectors) {
+
+    static final LentNow NOTHING = new LentNow(Map.of(), Set.of());
+
+    /** The airlock the borrowed tool names lends that tool now. */
+    boolean lends(BorrowedTool tool) {
+      return tools.getOrDefault(tool.airlock(), List.of()).contains(tool.tool());
+    }
+
+    /** It lends that tool now from a connector: the tool is an outside tool server's. */
+    boolean outside(BorrowedTool tool) {
+      return lends(tool) && connectors.contains(tool.airlock());
+    }
+  }
+
+  /**
+   * What is lent to the airlock now, and from which connectors ({@link LentNow}), when one of the
+   * versions lists a borrowed tool ({@link BorrowedTool#parse}); nothing when none does. Called
+   * once per answer, a list's included: one read of every lending of the install, which gives both
+   * and never reads the airlock a borrowed name names.
    *
    * @param forms the versions' forms, as the answer's {@link #buildVersion} takes them
    */
-  private Map<String, List<String>> lentTo(Airlock airlock, List<VersionFormDTO> forms) {
+  private LentNow lentTo(Airlock airlock, List<VersionFormDTO> forms) {
     boolean borrows =
         forms.stream()
             .flatMap(form -> form.tools().stream())
             .anyMatch(name -> BorrowedTool.parse(name) != null);
-    return borrows ? lending.lentTo(airlock.spaceId(), airlock.id()) : Map.of();
+    if (!borrows) {
+      return LentNow.NOTHING;
+    }
+    List<LendingState.Lent> now = lending.lent();
+    return new LentNow(
+        LendingState.lentTo(now, airlock.spaceId(), airlock.id()),
+        LendingState.connectorsLendingTo(now, airlock.spaceId(), airlock.id()));
   }
 
   /**
    * Each borrowed tool the form lists, in its order, lent when the airlock its name names lends
-   * that tool to this one now. A name with a {@code /} that is no borrowed tool names nothing; the
-   * form refuses it on a save.
+   * that tool to this one now, and outside when it lends it from a connector. A name with a {@code
+   * /} that is no borrowed tool names nothing; the form refuses it on a save.
    *
    * @param lent what is lent to the version's airlock ({@link #lentTo})
    */
-  private static List<AirlockVersion.Borrowed> borrowed(
-      VersionFormDTO form, Map<String, List<String>> lent) {
+  private static List<AirlockVersion.Borrowed> borrowed(VersionFormDTO form, LentNow lent) {
     List<AirlockVersion.Borrowed> borrowed = new ArrayList<>();
     for (String name : form.tools()) {
       BorrowedTool tool = BorrowedTool.parse(name);
       if (tool != null) {
         borrowed.add(
             new AirlockVersion.Borrowed(
-                name,
-                tool.airlock(),
-                lent.getOrDefault(tool.airlock(), List.of()).contains(tool.tool())));
+                name, tool.airlock(), lent.lends(tool), lent.outside(tool)));
       }
     }
     return List.copyOf(borrowed);
@@ -890,7 +917,8 @@ public class AirlockService {
 
   /**
    * {@link #buildVersion(AirlockVersionRepository.Row, VersionFormDTO, Airlock, Space,
-   * GlobalDocument, Map)} for one version: its form read once, for what is lent and for the answer.
+   * GlobalDocument, LentNow)} for one version: its form read once, for what is lent and for the
+   * answer.
    */
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
@@ -905,7 +933,7 @@ public class AirlockService {
    * asked, so it has no endpoint, and runs no model.
    *
    * @param form the row's form ({@link VersionFormDTO#from}), read once per answer
-   * @param lent what is lent to the version's airlock ({@link #lentTo})
+   * @param lent what is lent to the version's airlock, and from which connectors ({@link #lentTo})
    */
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row,
@@ -913,7 +941,7 @@ public class AirlockService {
       Airlock airlock,
       Space space,
       GlobalDocument global,
-      Map<String, List<String>> lent) {
+      LentNow lent) {
     AirlockVersionRepository.Built built = row.built();
     Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
     boolean gateway = form.isGateway();

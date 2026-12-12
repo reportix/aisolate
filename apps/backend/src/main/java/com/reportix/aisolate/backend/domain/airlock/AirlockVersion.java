@@ -28,7 +28,7 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param state where it stands between draft and withdrawn
  * @param invalidReason why it no longer fits the version it follows; null while it fits
  * @param borrowed each borrowed tool its tools list, in their order, with whether it is lent to its
- *     airlock now; empty when it borrows none
+ *     airlock now, and whether from a connector; empty when it borrows none
  * @param borrowedErrors the errors of its borrowed tools since it was created, over the last day at
  *     most, by lending airlock; empty when there were none. Null in a list of versions: the single
  *     version's answer alone reads the audit for them; null on it too when that read failed.
@@ -57,16 +57,20 @@ public record AirlockVersion(
     List<BorrowedErrors> borrowedErrors) {
 
   /**
-   * A borrowed tool the version lists ({@code BorrowedTool}), and whether the airlock it names
-   * lends it to this version's airlock now. Lent is worked out from the lending side's rows alone
-   * ({@code LendingState#lentTo}), so it is false alike whether that airlock does not exist, has no
-   * such tool, lends it to someone else or names a lending version that cannot lend: the version's
-   * page tells a developer nothing more of another team's airlock than whether it lends.
+   * A borrowed tool the version lists ({@code BorrowedTool}), whether the airlock it names lends it
+   * to this version's airlock now, and whether it lends it from a connector. Both are worked out
+   * from the lending side's rows alone ({@code LendingState#lentTo}, {@code
+   * LendingState#connectorsLendingTo}), so they are false alike whether that airlock does not
+   * exist, has no such tool, lends it to someone else or names a lending version that cannot lend:
+   * the version's page tells a developer nothing more of another team's airlock than whether it
+   * lends, and from what.
    *
    * @param name as the version lists it, {@code <airlock>/<tool>}
    * @param airlock the lending airlock's id, as the name gives it
+   * @param outside lent now from a connector, so the tool is an outside tool server's; false for a
+   *     tool that is not lent
    */
-  public record Borrowed(String name, String airlock, boolean lent) {}
+  public record Borrowed(String name, String airlock, boolean lent, boolean outside) {}
 
   /**
    * The errors of the version's borrowed tools since it was created, over the last day at most, of

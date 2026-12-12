@@ -12,9 +12,11 @@ import com.reportix.aisolate.config.BorrowedTool;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -107,15 +109,56 @@ public class LendingState {
    * tools.
    */
   public Map<String, List<String>> lentTo(String borrowerSpace, String borrower) {
-    Map<String, List<String>> lent = new LinkedHashMap<>();
-    for (Lent entry : lent()) {
-      if (borrowerSpace.equals(entry.borrowerSpace()) && borrower.equals(entry.borrower())) {
+    return lentTo(lent(), borrowerSpace, borrower);
+  }
+
+  /**
+   * {@link #lentTo(String, String)} over the entries of a read of {@link #lent()} already made: an
+   * answer that also asks {@link #connectorsLendingTo(List, String, String)} reads the lending of
+   * the install once, and both agree.
+   */
+  public static Map<String, List<String>> lentTo(
+      List<Lent> lent, String borrowerSpace, String borrower) {
+    Map<String, List<String>> tools = new LinkedHashMap<>();
+    for (Lent entry : lent) {
+      if (names(entry, borrowerSpace, borrower)) {
         // A block that saved names an airlock once; two entries would add up rather than hide one.
-        lent.computeIfAbsent(entry.lender(), lender -> new ArrayList<>()).addAll(entry.tools());
+        tools.computeIfAbsent(entry.lender(), lender -> new ArrayList<>()).addAll(entry.tools());
       }
     }
-    lent.replaceAll((lender, tools) -> List.copyOf(tools));
-    return Collections.unmodifiableMap(lent);
+    tools.replaceAll((lender, listed) -> List.copyOf(listed));
+    return Collections.unmodifiableMap(tools);
+  }
+
+  /**
+   * The ids of the airlocks that lend to the airlock {@code borrower} of {@code borrowerSpace} now
+   * from a connector, in the order of {@link #lent()}: where the mark of an outside tool server
+   * comes from. Built from {@link #lent()} alone, as {@link #lentTo(String, String)} is: an airlock
+   * that does not exist, lends this airlock nothing, or lends from a chat version is absent alike,
+   * and none is looked up by the id a borrowing version names.
+   */
+  public Set<String> connectorsLendingTo(String borrowerSpace, String borrower) {
+    return connectorsLendingTo(lent(), borrowerSpace, borrower);
+  }
+
+  /**
+   * {@link #connectorsLendingTo(String, String)} over the entries of a read of {@link #lent()}
+   * already made, beside {@link #lentTo(List, String, String)} over the same.
+   */
+  public static Set<String> connectorsLendingTo(
+      List<Lent> lent, String borrowerSpace, String borrower) {
+    Set<String> connectors = new LinkedHashSet<>();
+    for (Lent entry : lent) {
+      if (names(entry, borrowerSpace, borrower) && Borrowed.CONNECTOR.equals(entry.kind())) {
+        connectors.add(entry.lender());
+      }
+    }
+    return Collections.unmodifiableSet(connectors);
+  }
+
+  /** The entry lends to exactly this airlock of this space, by its space and its id alone. */
+  private static boolean names(Lent entry, String borrowerSpace, String borrower) {
+    return borrowerSpace.equals(entry.borrowerSpace()) && borrower.equals(entry.borrower());
   }
 
   /**

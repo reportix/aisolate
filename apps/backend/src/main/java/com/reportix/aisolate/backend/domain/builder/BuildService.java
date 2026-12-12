@@ -15,6 +15,7 @@ import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingRecord;
+import com.reportix.aisolate.backend.domain.lending.LendingState;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
@@ -29,7 +30,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -62,6 +65,7 @@ public class BuildService {
   private final AirlockService airlockService;
   private final VersionEvents events;
   private final LendingRecord record;
+  private final LendingState lending;
   private final Access access;
   private final BuilderProperties properties;
   private final IdentityProperties identity;
@@ -477,24 +481,46 @@ public class BuildService {
         row.description(),
         itsOwn ? "" : form.llm(),
         form.prompt(),
-        toolsListed(form, row.jar()),
+        toolsListed(form, row.jar(), outside(airlock, form)),
         BuildRules.modelsOffered(row, global, space, airlock),
         properties.maxPromptChars());
   }
 
   /**
+   * The borrowed tools ({@link BorrowedTool}) the airlock's lending airlocks lend it now from a
+   * connector: the mark of an outside tool server. One read of the lending side's rows per opened
+   * version, and none when it borrows nothing ({@link LendingState#lentTo}, {@link
+   * LendingState#connectorsLendingTo}); the airlock a borrowed name names is never looked up.
+   */
+  private Predicate<BorrowedTool> outside(Airlock airlock, VersionFormDTO form) {
+    if (form.tools().stream().noneMatch(name -> BorrowedTool.parse(name) != null)) {
+      return tool -> false;
+    }
+    List<LendingState.Lent> now = lending.lent();
+    Map<String, List<String>> lent = LendingState.lentTo(now, airlock.spaceId(), airlock.id());
+    Set<String> connectors = LendingState.connectorsLendingTo(now, airlock.spaceId(), airlock.id());
+    return tool ->
+        connectors.contains(tool.airlock())
+            && lent.getOrDefault(tool.airlock(), List.of()).contains(tool.tool());
+  }
+
+  /**
    * The tools the version lists, in its order: its own as its code publishes them, a borrowed one
-   * ({@link BorrowedTool}) by its name and its lending airlock alone. Nothing else is said of a
-   * borrowed tool: neither the lending airlock nor its code is read, and whether it is lent is the
-   * version's page's to tell its developers.
+   * ({@link BorrowedTool}) by its name, its lending airlock and whether it is an outside tool
+   * server's. Nothing else is said of a borrowed tool: neither the lending airlock nor its code is
+   * read, and whether it is lent is the version's page's to tell its developers; the mark says it
+   * in the positive alone.
+   *
+   * @param outside the borrowed tools lent now from a connector ({@link #outside})
    */
   private static List<OpenedVersionDTO.Tool> toolsListed(
-      VersionFormDTO form, JarInspector.Contents jar) {
+      VersionFormDTO form, JarInspector.Contents jar, Predicate<BorrowedTool> outside) {
     List<OpenedVersionDTO.Tool> listed = new ArrayList<>();
     for (String name : form.tools()) {
       BorrowedTool borrowed = BorrowedTool.parse(name);
       if (borrowed != null) {
-        listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
+        listed.add(
+            new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock(), outside.test(borrowed)));
       } else if (jar != null && !BorrowedTool.isBorrowed(name)) {
         // A name with a / is never the code's; one that is no borrowed tool names nothing, and the
         // version's form refuses it.
@@ -502,7 +528,8 @@ public class BuildService {
             .filter(tool -> tool.name().equals(name))
             .findFirst()
             .map(tool ->
-                new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource(), null))
+                new OpenedVersionDTO.Tool(
+                    tool.name(), tool.description(), tool.dataSource(), null, false))
             .ifPresent(listed::add);
       }
     }

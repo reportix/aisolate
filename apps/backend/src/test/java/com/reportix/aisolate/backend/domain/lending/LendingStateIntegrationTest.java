@@ -20,6 +20,7 @@ import com.reportix.aisolate.config.BorrowedTool;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -173,9 +174,13 @@ class LendingStateIntegrationTest {
 
     // Act
     List<Lent> lent = lending.lent().stream().filter(l -> l.lender().equals(lender)).toList();
+    Set<String> connectors = lending.connectorsLendingTo("planning-" + s, "workforce-cost-" + s);
 
-    // Assert: the kind as borrowed.json names it, the tools whatever the kind
+    // Assert: the kind as borrowed.json names it, the tools whatever the kind; the lender among
+    // the connectors lending to workforce-cost when its lending version is one
     assertThat(lent).extracting(Lent::kind).isEqualTo(kinds);
+    assertThat(connectors)
+        .isEqualTo(kinds.contains(Borrowed.CONNECTOR) ? Set.of(lender) : Set.of());
     assertThat(lent).allSatisfy(each -> assertThat(each.tools()).isEqualTo(BOTH));
     assertThat(LendingState.canLend(v2, byName)).isEqualTo(canLend);
     assertThat(LendingState.runsChat(v2, byName).isPresent()).isEqualTo(runsChat);
