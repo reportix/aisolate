@@ -32,9 +32,15 @@ class GroundingTest {
   private static final GroundedAnswer.Call CALL =
       new GroundedAnswer.Call("archive/search_minutes", Map.of("query", "travel"));
 
-  /** One row of that call's result. */
+  /**
+   * One row of that call's result, in LinkedHashMaps as Jackson reads rows: Map.of's get(null)
+   * throws, and Labels.NONE's columns are null.
+   */
   private static final Map<String, Map<String, Object>> ROWS =
-      Map.of("r1", Map.of("amount", new BigDecimal("78000.00")));
+      new LinkedHashMap<>(
+          Map.of(
+              "r1",
+              new LinkedHashMap<String, Object>(Map.of("amount", new BigDecimal("78000.00")))));
 
   /** Fact values of one column: the longest first, whole words, three characters or more. */
   private static final Grounding.Rows DRUGS =

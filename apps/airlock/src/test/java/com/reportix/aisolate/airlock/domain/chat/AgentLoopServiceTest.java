@@ -3096,8 +3096,7 @@ class AgentLoopServiceTest {
             NO_CONVERSATION,
             events::add);
 
-    // Assert: the ask repeats the result as the model first saw it, more before the rows; the
-    // message that asks for an answer once the calls are spent reads the same results
+    // Assert: the ask repeats the result as the model first saw it, more before the rows
     String ask = model.prompts().get(2).getUserMessage().getText();
     assertThat(ask)
         .startsWith(AnswerFormat.ANSWER_IN_FORMAT)

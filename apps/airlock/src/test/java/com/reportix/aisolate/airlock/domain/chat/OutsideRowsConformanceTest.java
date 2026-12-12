@@ -51,8 +51,8 @@ class OutsideRowsConformanceTest {
       return;
     }
     assertThat(read).isNotNull();
-    // The rows the evidence holds, not only those the form was checked on: a member given twice
-    // must be read as one value by both, or a row checked clean could arrive holding self
+    // The rows the evidence holds are checked too, a second guard that the evidence never carries a
+    // reserved member (self, row) past a form check that passed
     assertThat(read.evidence().rows())
         .allSatisfy(row -> assertThat(row).doesNotContainKeys("self", "row"));
     if (expect.has("more")) {
