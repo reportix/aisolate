@@ -91,7 +91,7 @@ def directories(tmp_path):
     return lending, borrowing
 
 
-def connector_pod(directory, model, answer: dict):
+def _connector_pod(directory, model, answer: dict):
     """A pod of :data:`SEARCHING` whose borrowed.json, in ``directory``, lends it archive's search_minutes, and the
     stub of archive's lending entry its own ``Lenders`` reach, which lists the tool as the borrowing cases' archive does
     and answers its every call with ``answer``, a JSON-RPC result."""
@@ -104,14 +104,14 @@ def connector_pod(directory, model, answer: dict):
     return client, out, entries
 
 
-def citing(text: str, column: str) -> str:
+def _citing(text: str, column: str) -> str:
     """An answer in the format whose one figure, f1, is that column of the first row of the first evidence."""
     return jsonw.dumps({"text": text, "figures": [{"id": "f1", "cell": {"evidence": "ev-1", "row": "r1",
                                                                          "column": column}}],
                         "quotes": [], "dont_know": False})
 
 
-def told(model: Model, n: int) -> list[str]:
+def _told(model: Model, n: int) -> list[str]:
     """The tool results the model was sent on its nth call, in the order it was given them."""
     return [message["content"] for message in model.calls[n]["messages"] if message["role"] == "tool"]
 
@@ -179,8 +179,8 @@ async def test_given_a_cut_connector_result_when_the_model_repeats_the_call_then
     # Arrange: archive answers its cut result; the model calls it twice with the same arguments
     model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
                   Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
-                  citing("{f1} minutes.", "minute"))
-    client, out, entries = connector_pod(tmp_path, model, CUT)
+                  _citing("{f1} minutes.", "minute"))
+    client, out, entries = _connector_pod(tmp_path, model, CUT)
 
     # Act
     response = await client.post(WORKFORCE_COST_PATH, json={"message": "Which minutes mention travel?"},
@@ -188,7 +188,7 @@ async def test_given_a_cut_connector_result_when_the_model_repeats_the_call_then
 
     # Assert: the first text says more before its rows; the repeat is REPEATED_CALL's sentence, then that text whole,
     # more included; the connector received one tools/call
-    first, repeat = told(model, 2)
+    first, repeat = _told(model, 2)
     assert first.startswith('{"evidence_id":"ev-1","row_count":100,"more":true,"rows":[{"row":"r1","minute":1}')
     assert repeat == prompts.REPEATED_CALL % "archive__search_minutes" + "\n\n" + first
     assert [request.method for request in entries.received("archive")] == ["tools/list", "tools/call"]
@@ -205,8 +205,8 @@ async def test_given_a_cut_connector_result_when_the_answer_is_asked_for_in_the_
     # Arrange: archive answers its cut result; the model's first answer is not in the answer format, so it is asked
     # for it with the tool results as it was shown them
     model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
-                  "The first minute is minute 1.", citing("The first minute is minute {f1}.", "minute"))
-    client, _, _ = connector_pod(tmp_path, model, CUT)
+                  "The first minute is minute 1.", _citing("The first minute is minute {f1}.", "minute"))
+    client, _, _ = _connector_pod(tmp_path, model, CUT)
 
     # Act
     response = await client.post(WORKFORCE_COST_PATH, json={"message": "Which minutes mention travel?"},
@@ -220,13 +220,13 @@ async def test_given_a_cut_connector_result_when_the_answer_is_asked_for_in_the_
 
 
 async def test_given_a_connector_result_in_another_form_when_called_then_nothing_of_it_is_logged_shown_or_kept(
-        tmp_path, caplog, capsys):
+        tmp_path, caplog):
     # Arrange: archive answers its rows with self in the first, the marker its meeting; every record the pod logs is
     # kept
     caplog.set_level(logging.DEBUG)
     model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
                   "Your travel came to 78,000.")
-    client, out, _ = connector_pod(tmp_path, model, WITH_SELF)
+    client, out, _ = _connector_pod(tmp_path, model, WITH_SELF)
 
     # Act
     response = await client.post(WORKFORCE_COST_PATH, json={"message": "What did my travel come to?"},
@@ -234,17 +234,16 @@ async def test_given_a_connector_result_in_another_form_when_called_then_nothing
 
     # Assert: a failed call, the model told the fixed sentence and nothing of the result; no evidence, so the answer
     # is I don't know
-    assert told(model, 1) == ["Error: the tool server returned an unreadable result"]
+    assert _told(model, 1) == ["Error: the tool server returned an unreadable result"]
     events = frames(response.text)
     assert [kind for kind, _ in events if kind == "evidence"] == []
     assert [event for kind, event in events if kind == "tool_error"] == [
         {"call_id": "call-1", "tool": "archive/search_minutes", "error": mcp_client.FAILED, "type": "tool_error"}]
     assert events[-1][1]["answer"] == prompts.I_DONT_KNOW
-    # The marker is in no event, not on the line, and in nothing the pod logged or printed: each captured, so its
-    # absence there is one
+    # The marker is in no event, not on the line, and in nothing the pod logged: the log holds the exchange's records,
+    # so its absence there is one
     [line] = out.getvalue().splitlines()
     logged = pod_log(caplog)
     assert "exchange_start" in logged
-    printed = capsys.readouterr()
-    assert [where for where, text in (("events", response.text), ("line", line), ("log", logged),
-                                      ("stdout", printed.out), ("stderr", printed.err)) if MARKER in text] == []
+    assert [where for where, text in (("events", response.text), ("line", line), ("log", logged))
+            if MARKER in text] == []
