@@ -9,15 +9,19 @@ import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.lending.LendingState.Lent;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.BorrowedTool;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,12 +58,14 @@ class LendingStateIntegrationTest {
 
   @Autowired LendingState lending;
   @Autowired AirlockRepository airlocks;
+  @Autowired AirlockVersionRepository versions;
   @Autowired JdbcClient db;
 
   /** What the version the block names is. */
   enum Kind {
     DEVELOPERS,
     GATEWAY,
+    CONNECTOR,
     DRAFT,
     AWAITING_APPROVAL,
     PUBLISHED,
@@ -128,13 +134,51 @@ class LendingStateIntegrationTest {
                         named,
                         "planning-" + s,
                         e.getKey() + "-" + s,
-                        e.getValue()))
+                        e.getValue(),
+                        Borrowed.AIRLOCK))
                 .toList());
     Map<String, List<String>> expected = new LinkedHashMap<>();
     lends.stream()
         .filter(e -> e.getKey().equals("workforce-cost"))
         .forEach(e -> expected.put(lender, e.getValue()));
     assertThat(lentToWorkforceCost).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> givenEachKindOfLendingVersion_whenLent_thenItsKind() {
+    return Stream.of(
+        arguments(named("a chat version", Kind.DEVELOPERS), List.of(Borrowed.AIRLOCK), true, true),
+        // It lends as a chat version does, and borrows nothing
+        arguments(named("a connector", Kind.CONNECTOR), List.of(Borrowed.CONNECTOR), true, false),
+        arguments(named("a gateway", Kind.GATEWAY), List.of(), false, false),
+        // It borrows for its testers, and lends to nobody
+        arguments(named("a built draft", Kind.DRAFT), List.of(), false, true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenEachKindOfLendingVersion_whenLent_thenItsKind(
+      Kind kind, List<String> kinds, boolean canLend, boolean runsChat) {
+    // Arrange: the block names v2, which lists both tools, and lends them to workforce-cost
+    String s = suffix();
+    String lender = "hr-contracts-" + s;
+    lender(
+        "hr-" + s,
+        lender,
+        new LendingFormDTO(
+            "v2",
+            List.of(new LendingFormDTO.Borrower("planning-" + s, "workforce-cost-" + s, BOTH))));
+    lendingVersion(lender, kind, BOTH);
+    Function<String, Row> byName = name -> versions.find(lender, name).orElse(null);
+    Row v2 = byName.apply("v2");
+
+    // Act
+    List<Lent> lent = lending.lent().stream().filter(l -> l.lender().equals(lender)).toList();
+
+    // Assert: the kind as borrowed.json names it, the tools whatever the kind
+    assertThat(lent).extracting(Lent::kind).isEqualTo(kinds);
+    assertThat(lent).allSatisfy(each -> assertThat(each.tools()).isEqualTo(BOTH));
+    assertThat(LendingState.canLend(v2, byName)).isEqualTo(canLend);
+    assertThat(LendingState.runsChat(v2, byName).isPresent()).isEqualTo(runsChat);
   }
 
   @Test
@@ -261,7 +305,8 @@ class LendingStateIntegrationTest {
                 "v1",
                 "planning-" + s,
                 "workforce-cost-" + s,
-                List.of("read_contract_terms")));
+                List.of("read_contract_terms"),
+                Borrowed.AIRLOCK));
     assertThat(lentTo).containsExactly(entry(lender, List.of("read_contract_terms")));
   }
 
@@ -291,6 +336,7 @@ class LendingStateIntegrationTest {
     switch (kind) {
       case DEVELOPERS -> developersVersion(airlock, "v2", tools, false, false);
       case GATEWAY -> developersVersion(airlock, "v2", tools, true, false);
+      case CONNECTOR -> connector(airlock, tools);
       case DRAFT -> builtVersion(airlock, tools, "draft", null);
       case AWAITING_APPROVAL -> builtVersion(airlock, tools, "awaiting_approval", null);
       case PUBLISHED -> builtVersion(airlock, tools, "published", null);
@@ -322,6 +368,21 @@ class LendingStateIntegrationTest {
             "sha256:" + airlock + "-" + version,
             published,
             opened)
+        .update();
+  }
+
+  /**
+   * A connector v2, as the AIsolate UI saves it: the tools of its airlock's tool server archive,
+   * and no code.
+   */
+  private void connector(String airlock, List<String> tools) {
+    ObjectNode definition = JSON.createObjectNode();
+    definition.putObject("connector").put("tool_server", "archive");
+    tools.forEach(definition.putArray("tools")::add);
+    db.sql(
+            "INSERT INTO airlock_versions (airlock_id, version, definition) VALUES (?, 'v2',"
+                + " ?::jsonb)")
+        .params(airlock, JSON.writeValueAsString(definition))
         .update();
   }
 

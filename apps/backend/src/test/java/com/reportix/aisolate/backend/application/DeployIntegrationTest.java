@@ -146,6 +146,24 @@ class DeployIntegrationTest {
           + COST_V1
           + "spec.tools X is not lent to this airlock\"]}";
 
+  /**
+   * deploy-block's archive, defining the tool server archive with a Secret name AIsolate would give
+   * it, which a backend without a cluster keeps; with this lending, {@code null} for none.
+   */
+  private static final String ARCHIVE =
+      """
+      {"id":"archive","name":"Archive","callers":["*"],
+       "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
+                        "audience":"archive-api",
+                        "secret_ref":"deploy-block-archive-ts-archive-abc123"}],
+       "lending":%s}
+      """;
+
+  /** archive's v1: a connector offering the tool server's search_minutes. */
+  private static final String ARCHIVE_V1 =
+      "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
+          + "\"tools\":[\"search_minutes\"]}";
+
   /** The name a deploy gives an airlock while a save of it is under way. */
   private static final String RENAMED = "Renamed by the deploy";
 
@@ -508,18 +526,7 @@ class DeployIntegrationTest {
   void givenAStoredConnector_whenAProjectNamesIt_thenRefusedAndNothingSaved() {
     // Arrange: v1 of archive is a connector, made through the API; the file would save the
     // airlock, then v1 with code
-    create(
-        BLOCK + "/airlocks",
-        """
-        {"id":"archive","name":"Archive",
-         "tool_servers":[{"id":"archive","url":"https://archive.internal.example/mcp",
-                          "audience":"archive-api",
-                          "secret_ref":"deploy-block-archive-ts-archive-abc123"}]}
-        """);
-    create(
-        BLOCK + "/airlocks/archive/versions",
-        "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
-            + "\"tools\":[\"search_minutes\"]}");
+    archive();
     String documents = airlockOf("archive", "  description: Never saved.\n") + versionOf("archive");
 
     // Act
@@ -1073,6 +1080,53 @@ class DeployIntegrationTest {
     }
   }
 
+  @Test
+  @Order(36)
+  void
+      givenAConnectorLendingIt_whenTheBorrowerDeploys_thenSavedAndBeforeTheLendingTheOneSentence() {
+    // Arrange: archive's v1 is a connector offering search_minutes, and archive lends nothing yet;
+    // hr-lender-1 to 8 each lend read_contract_terms to workforce-cost
+    lenders();
+    archive();
+    List<String> tools = List.of("estimate_cost", "archive/search_minutes");
+    List<String> ninth = new ArrayList<>(List.of("estimate_cost"));
+    for (int i = 1; i <= 8; i++) {
+      ninth.add("hr-lender-" + i + "/read_contract_terms");
+    }
+    ninth.add("archive/search_minutes");
+
+    // Act: before the lending, after it, and the connector the ninth airlock the version borrows
+    // from
+    HttpResponse<String> before = deployCost("v1", tools);
+    HttpResponse<String> lent =
+        lab.put(
+            jasmine,
+            BLOCK + "/airlocks/archive",
+            ARCHIVE.formatted(
+                "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\","
+                    + "\"airlock\":\"workforce-cost\",\"tools\":[\"search_minutes\"]}]}"));
+    HttpResponse<String> after = deployCost("v5", tools);
+    HttpResponse<String> past = deployCost("v1", ninth);
+
+    // Assert: not lent, the one sentence and its face, whoever the lender is; lent, saved as
+    // written; past the limit, the connector counts as any lending airlock
+    assertThat(before.statusCode()).as(before.body()).isEqualTo(400);
+    assertThat(errors(before))
+        .containsExactly(COST_V1 + "spec.tools archive/search_minutes is not lent to this airlock");
+    assertThat(before.body().replace("archive/search_minutes", "X")).isEqualTo(NOT_LENT);
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    assertThat(after.statusCode()).as(after.body()).isEqualTo(200);
+    JsonNode v5 = JSON.readTree(get(jasmine, BORROWER + "/versions/v5").body());
+    assertThat(strings(v5.path("form").path("tools"))).isEqualTo(tools);
+    assertThat(past.statusCode()).as(past.body()).isEqualTo(400);
+    assertThat(errors(past))
+        .containsExactly(
+            COST_V1
+                + "spec.tools archive/search_minutes: this version borrows from more than 8"
+                + " airlocks (platform.lending.maxAirlocks)");
+    assertThat(get(jasmine, BORROWER + "/versions/v1").statusCode()).isEqualTo(404);
+  }
+
   /**
    * planning and its workforce-cost, and the airlocks of deploy-lab that lend to it, or seem to:
    * hr-contracts lends v3's read_contract_terms and the names the models cannot take to it, and
@@ -1128,6 +1182,17 @@ class DeployIntegrationTest {
       lend("hr-lender-" + i, "v1", lendsToCost("v1", "read_contract_terms, fetch_salary"));
     }
     lendersReady = true;
+  }
+
+  /**
+   * deploy-block's archive, lending nothing, and its v1, a connector, made through the API once:
+   * the first test that needs them makes them.
+   */
+  private void archive() {
+    if (get(jasmine, BLOCK + "/airlocks/archive").statusCode() == 404) {
+      create(BLOCK + "/airlocks", ARCHIVE.formatted("null"));
+      create(BLOCK + "/airlocks/archive/versions", ARCHIVE_V1);
+    }
   }
 
   /** jasmine's deploy of a lending airlock into deploy-lab with the contract tools. */

@@ -7,6 +7,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.builder.Effective;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.BorrowedTool;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,6 +29,9 @@ import org.springframework.stereotype.Service;
  * version names: such a read can find nothing, and an answer that differed for it would tell a
  * developer about another team's airlock. A borrower is matched against the entries that name it,
  * by its space and its id, and against nothing else.
+ *
+ * <p>A lending version is a chat version that is no draft, or a connector, which relays to an
+ * outside tool server and is never a draft. A gateway runs no tool and lends nothing.
  */
 @Service
 @RequiredArgsConstructor
@@ -38,6 +42,8 @@ public class LendingState {
    *
    * @param version the lending version's label
    * @param tools what the borrower is lent, in the entry's order, at least one
+   * @param kind what the lending version is, as {@code borrowed.json} names it: {@link
+   *     Borrowed#AIRLOCK} for a chat version, {@link Borrowed#CONNECTOR} for a connector
    */
   public record Lent(
       String lenderSpace,
@@ -45,7 +51,8 @@ public class LendingState {
       String version,
       String borrowerSpace,
       String borrower,
-      List<String> tools) {
+      List<String> tools,
+      String kind) {
     public Lent {
       tools = List.copyOf(tools);
     }
@@ -68,6 +75,7 @@ public class LendingState {
         continue;
       }
       List<String> own = ownTools(lending.get());
+      String kind = lending.get().isConnector() ? Borrowed.CONNECTOR : Borrowed.AIRLOCK;
       for (LendingFormDTO.Borrower entry : block.to()) {
         // The save refuses an airlock that lends to itself; an entry that got past it lends to
         // nobody, as the controller has it.
@@ -83,7 +91,8 @@ public class LendingState {
                   block.version(),
                   entry.space(),
                   entry.airlock(),
-                  tools));
+                  tools,
+                  kind));
         }
       }
     }
@@ -109,7 +118,11 @@ public class LendingState {
     return Collections.unmodifiableMap(lent);
   }
 
-  /** A stored version can lend: a chat version that runs and is no draft. */
+  /**
+   * A stored version can lend: one that runs a chat version and is no draft, or a connector. A
+   * connector's tools are its tool server's, which it offers by their names, and it is never a
+   * draft: it cannot be opened, so nothing is built from it.
+   */
   public static boolean canLend(Row row, Function<String, Row> byName) {
     return lendingForm(row, byName).isPresent();
   }
@@ -138,24 +151,27 @@ public class LendingState {
   }
 
   /**
-   * What the version runs when it runs a chat version, a draft included; empty for a gateway or
-   * nothing. A draft borrows for its testers, so {@code Borrowers} asks this; only lending leaves a
-   * draft out ({@link #canLend}).
+   * What the version runs when it runs a chat version, a draft included; empty for a gateway, a
+   * connector or nothing. A draft borrows for its testers, so {@code Borrowers} asks this; only
+   * lending leaves a draft out ({@link #canLend}). A connector borrows nothing, so no borrowing
+   * version is ever one.
    *
    * @param byName a version of the same airlock by its name, as stored now; null for none
    */
   public static Optional<VersionFormDTO> runsChat(Row row, Function<String, Row> byName) {
     // A version that runs nothing (stopped, withdrawn, Invalid) runs no chat version.
-    return runs(row, byName).filter(form -> !form.isGateway());
+    return runs(row, byName).filter(VersionFormDTO::isChat);
   }
 
   /**
-   * What the version runs, when it can lend.
+   * What the version runs, when it can lend: a chat version that is no draft, or a connector.
    *
    * @param byName a version of the same airlock by its name, as stored now; null for none
    */
   private static Optional<VersionFormDTO> lendingForm(Row row, Function<String, Row> byName) {
-    return isDraft(row) ? Optional.empty() : runsChat(row, byName);
+    return isDraft(row)
+        ? Optional.empty()
+        : runs(row, byName).filter(form -> form.isChat() || form.isConnector());
   }
 
   /** What the version runs ({@link Effective}); empty for one that runs nothing. */

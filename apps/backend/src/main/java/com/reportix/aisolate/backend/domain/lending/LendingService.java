@@ -179,10 +179,12 @@ public class LendingService {
   }
 
   /**
-   * One per version the block could be moved to: every chat version of the airlock that is no draft
-   * but the one it names, stopped and Invalid ones included, which run nothing and so lack every
-   * lent tool. A lent tool is one an entry of {@code lends} lends; each is told with those entries,
-   * in the block's order.
+   * One per version the block could be moved to: every chat version of the airlock that is no
+   * draft, and every connector, but the one it names; stopped and Invalid ones included, which run
+   * nothing and so lack every lent tool. A lent tool is one an entry of {@code lends} lends; each
+   * is told with those entries, in the block's order. A connector has no code, so no input schema
+   * is compared for it, as a candidate or as the version the block names: its tools' schemas are
+   * its tool server's, which the backend never asks.
    *
    * @param lends the entries that lend, as {@link #lending} works them out
    */

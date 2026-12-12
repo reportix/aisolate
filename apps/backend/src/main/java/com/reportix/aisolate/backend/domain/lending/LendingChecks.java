@@ -38,9 +38,12 @@ public class LendingChecks {
   private final JsonMapper json;
 
   /**
-   * The airlock's block against its versions: the version it names is one of this airlock's, a chat
-   * version and no draft, and lists every tool the entries lend. A stopped or Invalid built version
-   * may be named: it is a chat version and no draft, and lends nothing while it runs nothing.
+   * The airlock's block against its versions: the version it names is one of this airlock's, a
+   * connector or a chat version that is no draft ({@link LendingState#canLend}), and lists every
+   * tool the entries lend. A connector's tools are checked as a chat version's are: the ones it
+   * offers, by its tool server's names, and no other the server may list. A stopped or Invalid
+   * built version may be named: it is a chat version and no draft, and lends nothing while it runs
+   * nothing.
    *
    * @return one sentence on the version, or one per tool it lacks, each starting with {@code
    *     lending}; empty when the block holds, has no entry (a withdrawal, whatever version it
@@ -61,6 +64,7 @@ public class LendingChecks {
     if (row == null) {
       return List.of("lending.version " + version + " is no version of this airlock");
     }
+    // A connector passes both: it is no gateway, and never a draft.
     if (LendingState.isGateway(row, byName)) {
       return List.of(
           "lending.version " + version + " is a gateway: a gateway runs no tool and cannot lend");
@@ -88,9 +92,10 @@ public class LendingChecks {
   /**
    * The lent tools a save of {@code version} listing {@code tools} would take from a borrower: a
    * tool the stored version lists that an entry of the airlock's block lends, and the save leaves
-   * out. A tool leaves a borrower by the lending alone. A version the block does not name, or one
-   * not stored yet, lends nothing a save could drop; a tool an entry names that the stored version
-   * never listed was never lent, and {@link #lendingProblems} tells it on the airlock's save.
+   * out, a chat version's or a connector's alike. A tool leaves a borrower by the lending alone. A
+   * version the block does not name, or one not stored yet, lends nothing a save could drop; a tool
+   * an entry names that the stored version never listed was never lent, and {@link
+   * #lendingProblems} tells it on the airlock's save.
    *
    * @param airlock as the save's transaction reads it, the deploy's own save of it included
    * @return one sentence per entry and tool, starting with {@code tools:}
