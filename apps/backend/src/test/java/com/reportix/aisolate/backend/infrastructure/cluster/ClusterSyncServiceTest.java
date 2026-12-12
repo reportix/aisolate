@@ -42,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -870,6 +871,41 @@ class ClusterSyncServiceTest {
     // for
     assertThat(status).isEmpty();
     assertThat(waited).isLessThan(Duration.ofSeconds(4));
+  }
+
+  // The controller reports on the spec it last saw, and says which with observedGeneration: a state
+  // written before the last save is that of a spec the version no longer has, which the page would
+  // show as the connector's now.
+  @ParameterizedTest(name = "observed generation {0}, saved {1} times since created")
+  @CsvSource({"1, 0, true", "2, 1, true", "1, 1, false", ", 0, false", ", 1, false"})
+  void givenAStatus_whenRead_thenItsStateOnlyWhenItIsOfTheCurrentSpec(
+      Long observed, int saves, boolean read) {
+    // Arrange: created at generation 1, each save of its spec one more
+    createWithStatus("archive-v1", reported(observed, "Invalid"));
+    for (int save = 1; save <= saves; save++) {
+      String tool = "search_minutes_" + save;
+      client
+          .genericKubernetesResources(ClusterSyncService.AIRLOCK_VERSIONS)
+          .inNamespace("aisolate")
+          .withName("archive-v1")
+          .edit(resource -> {
+            resource.setAdditionalProperty(
+                "spec", Map.of("airlock", "archive", "tools", List.of(tool)));
+            return resource;
+          });
+    }
+    assertThat(inCluster("archive-v1").getMetadata().getGeneration()).isEqualTo(1L + saves);
+    ClusterSyncService sync = syncOf();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> state = sync.statusOf("archive-v1");
+
+    // Assert
+    if (read) {
+      assertThat(state).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(PROBLEM)));
+    } else {
+      assertThat(state).isEmpty();
+    }
   }
 
   /**

@@ -622,11 +622,12 @@ public class ClusterSyncService implements AutoCloseable {
   }
 
   /**
-   * The state the controller reports on the AirlockVersion of that name: its {@code status.phase}
-   * and {@code status.problems}, read with one {@code GET}, which the backend's Role allows, not
-   * tried again and given up after {@link #GLANCE_PATIENCE}. Empty without a cluster, when the
-   * cluster holds no such resource or the controller has written no status on it yet, and when the
-   * read fails: the state is an addition to an answer, which goes on without it. A failure is
+   * The state the controller last reported on the AirlockVersion of that name for the spec it
+   * holds: its {@code status.phase} and {@code status.problems}, read with one {@code GET}, which
+   * the backend's Role allows, not tried again and given up after {@link #GLANCE_PATIENCE}. Empty
+   * without a cluster, when the cluster holds no such resource, when the controller has written no
+   * status on it yet or none for its spec since the last save ({@link #ofTheCurrentSpec}), and when
+   * the read fails: the state is an addition to an answer, which goes on without it. A failure is
    * logged naming the resource and the answer's code, never its body.
    *
    * @param name the AirlockVersion's {@code metadata.name}, {@code <airlock>-<version>}
@@ -655,7 +656,8 @@ public class ClusterSyncService implements AutoCloseable {
     }
     if (resource == null
         || !(resource.getAdditionalProperties().get("status") instanceof Map<?, ?> status)
-        || !(status.get("phase") instanceof String phase)) {
+        || !(status.get("phase") instanceof String phase)
+        || !ofTheCurrentSpec(resource.getMetadata().getGeneration(), status)) {
       return Optional.empty();
     }
     List<String> problems =
@@ -663,6 +665,20 @@ public class ClusterSyncService implements AutoCloseable {
             ? listed.stream().filter(String.class::isInstance).map(String.class::cast).toList()
             : List.of();
     return Optional.of(new AirlockVersion.ClusterStatus(phase, problems));
+  }
+
+  /**
+   * Whether the status is the controller's report on the spec the resource holds: its {@code
+   * observedGeneration} is the resource's {@code metadata.generation}, which every change of the
+   * spec raises. A status without it, beside a generation, says nothing of which spec it reports
+   * on. A resource without a generation is taken as it is.
+   */
+  private static boolean ofTheCurrentSpec(Long generation, Map<?, ?> status) {
+    if (generation == null) {
+      return true;
+    }
+    return status.get("observedGeneration") instanceof Number observed
+        && observed.longValue() >= generation;
   }
 
   /**

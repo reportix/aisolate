@@ -32,10 +32,11 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param borrowedErrors the errors of its borrowed tools since it was created, over the last day at
  *     most, by lending airlock; empty when there were none. Null in a list of versions: the single
  *     version's answer alone reads the audit for them; null on it too when that read failed.
- * @param clusterStatus a connector's state as the controller reports it on its AirlockVersion: its
- *     page shows it, since a connector can be held back for what no save checks, a host the admin
- *     has not mapped. Null on any other version, in a list of versions, without a cluster, while
- *     the controller has written none, and when the read failed.
+ * @param clusterStatus a connector's state on its AirlockVersion, as the controller last reported
+ *     it for the version's current spec; null until it has. Its page shows it, since a connector
+ *     can be held back for what no save checks, a host the admin has not mapped. Null on any other
+ *     version, in a list of versions, on the answer of its create, without a cluster, and when the
+ *     read failed.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(

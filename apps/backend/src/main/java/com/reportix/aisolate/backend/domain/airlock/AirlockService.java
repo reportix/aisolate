@@ -314,12 +314,12 @@ public class AirlockService {
 
   /**
    * A version saved in the AIsolate UI: no code until a deploy brings it. Answered as {@link
-   * #findVersion} answers it, once saved.
+   * #findVersion} answers it, once saved, but for a connector's state: the cluster holds no version
+   * before the sync of its create, which comes after this answer, so there is none to read.
    */
   public AirlockVersion createVersion(
       String spaceId, String airlockId, VersionFormDTO form, Creator actor) {
-    return withClusterStatus(
-        withBorrowedErrors(spaceId, createVersion(spaceId, airlockId, form, null, actor)));
+    return withBorrowedErrors(spaceId, createVersion(spaceId, airlockId, form, null, actor));
   }
 
   /**
@@ -919,10 +919,11 @@ public class AirlockService {
   }
 
   /**
-   * A connector with its state as the controller reports it on its AirlockVersion ({@link
-   * ClusterSyncService#statusOf}), which its page shows; any other version as it is, without asking
-   * the cluster. Called once a save's transaction has committed, as {@link #withBorrowedErrors}: no
-   * row stays locked while the API server answers. Without a state, the answer says none.
+   * A connector with its state as the controller last reported it for the spec its AirlockVersion
+   * holds ({@link ClusterSyncService#statusOf}), which its page shows; any other version as it is,
+   * without asking the cluster. Called once a save's transaction has committed, as {@link
+   * #withBorrowedErrors}: no row stays locked while the API server answers. Without a state, the
+   * answer says none.
    */
   private AirlockVersion withClusterStatus(AirlockVersion version) {
     if (!version.form().isConnector()) {

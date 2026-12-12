@@ -482,6 +482,33 @@ class ClusterSyncIntegrationTest {
         .allSatisfy(version -> assertThat(version.get("cluster_status").isNull()).isTrue());
   }
 
+  // The cluster holds no version before the sync of its create, which comes after its answer is
+  // made: that answer has no state to read, and asks the cluster nothing of it.
+  @Test
+  @Order(10)
+  void givenAConnectorCreated_whenAnswered_thenNoStateAndTheClusterNotAskedForIt()
+      throws InterruptedException {
+    // Arrange
+    String id = "cluster-created";
+    saveArchive(id, CLIENT_SECRET);
+    requestLines();
+
+    // Act
+    HttpResponse<String> created =
+        post(
+            airlockPath(id) + "/versions",
+            "{\"version\":\"v1\",\"connector\":{\"tool_server\":\"archive\"},"
+                + "\"tools\":[\"search_minutes\"]}");
+
+    // Assert: the sync after it created its resource, and nothing read it
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    assertThat(JSON.readTree(created.body()).get("cluster_status").isNull()).isTrue();
+    String versions = "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions";
+    assertThat(requestLines())
+        .contains("POST " + versions)
+        .doesNotContain("GET " + versions + "/" + id + "-v1");
+  }
+
   @Test
   @Order(10)
   void givenGatewayCreatedThroughTheApi_whenApplied_thenItsDocumentHoldsItsBlockAlone() {
@@ -1471,10 +1498,15 @@ class ClusterSyncIntegrationTest {
     return PluginJars.buildJar(entries);
   }
 
-  /** The controller writes this status on the AirlockVersion of that name, as after a pass. */
+  /**
+   * The controller writes this status on the AirlockVersion of that name, as after a pass over the
+   * spec it holds: observed at its generation.
+   */
   private static void reported(String name, Map<String, Object> status) {
     GenericKubernetesResource version = resource(AIRLOCK_VERSIONS, name);
-    version.setAdditionalProperty("status", status);
+    Map<String, Object> observed = new LinkedHashMap<>(status);
+    observed.put("observedGeneration", version.getMetadata().getGeneration());
+    version.setAdditionalProperty("status", observed);
     client
         .genericKubernetesResources(AIRLOCK_VERSIONS)
         .inNamespace("aisolate")
