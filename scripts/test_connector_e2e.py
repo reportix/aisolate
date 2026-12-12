@@ -384,8 +384,8 @@ def test_given_a_log_holding_a_value_when_judged_then_refused_naming_where_and_w
     # Assert: named, never shown
     said = str(refused.value)
     leaked = "s3cret-1" in said
+    assert not leaked  # first: a failing comparison below would print the text
     assert said == str(named)
-    assert not leaked
 
 
 @pytest.mark.parametrize(("texts", "said"), [

@@ -67,7 +67,8 @@
 # lender's tools alone when its version lists more or is absent; then it waits until the asker's lending Secret names
 # no lending of the connector's airlock, and asks the asker --short-question, its answer not judged, until one ask is
 # answered without an error, three at most: a model server on a CPU may read the version's long prompt for longer than
-# the airlock's model read timeout (90 s), and keeps what it read for the asks that share it, the steps' among them.
+# the airlock's model read timeout (90 s), and keeps what it read for the asks that share the prompt's prefix, as the
+# steps' asks do with the version step 3 redeploys.
 # Without --setup, the run checks that state, but for the model, and stops (exit 2) when it does not hold.
 # With --clean-up it ends by removing the connector's entry for the asker (after a FAIL too), the fake and the realm's
 # objects, and waits until the asker's lending Secret no longer names the connector.
