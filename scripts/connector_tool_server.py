@@ -7,6 +7,8 @@
 #   search_minutes  records, marked read-only: {"minutes": [flat records]} as structuredContent, and its JSON text
 #   read_minute     prose, marked read-only: one text block
 #   delete_minute   unmarked: no annotations, so a connector never offers it, and never calls it
+# UNMARKED, comma-separated tool names, lists those without their annotations as well, so that a run can take the
+# read-only mark away from a tool between two exchanges (scripts/e2e-connector-answer.py, a lost mark).
 #
 # Every request needs a bearer token, and the server reads the token's payload alone, never its signature: what it
 # proves is what a connector sent, not that the identity provider signed it (the run reads the same claims from the
@@ -17,7 +19,8 @@
 # names, the request's header names (never a value), the token's claims aud, azp and sub, and the status answered. Never
 # the token, a header's value or the body.
 #
-# Run: python3 -I -B -u connector_tool_server.py (PORT, default 8080; AUDIENCE). Checked with uvx ruff@0.17.6 check.
+# Run: python3 -I -B -u connector_tool_server.py (PORT, default 8080; AUDIENCE; UNMARKED). Checked with uvx ruff@0.17.6
+# check.
 import base64
 import json
 import os
@@ -27,6 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROTOCOL = "2025-06-18"
 PORT = int(os.environ.get("PORT", "8080"))
 AUDIENCE = os.environ.get("AUDIENCE", "archive-api")
+# The tools listed without their annotations, the read-only mark with them: none unless the run names some
+UNMARKED = frozenset(name.strip() for name in os.environ.get("UNMARKED", "").split(",") if name.strip())
 # AIsolate's own audience: a token meant for an airlock is never one for this server
 AISOLATE = "aisolate"
 # A request's body is a JSON-RPC message, small; anything larger is refused unread
@@ -55,6 +60,12 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "delete_minute", "description": "Deletes one meeting's minutes.", "inputSchema": ID},
 ]
+
+
+def listed(unmarked: frozenset[str]) -> list[dict]:
+    """The tools as tools/list gives them: each one named in ``unmarked`` without its annotations."""
+    return [{k: v for k, v in tool.items() if k != "annotations"} if tool["name"] in unmarked else tool
+            for tool in TOOLS]
 
 
 def claims(authorization: str | None) -> dict | None:
@@ -113,7 +124,7 @@ def answered(message: dict) -> dict | None:
     if method == "ping":
         return result(message_id, {})
     if method == "tools/list":
-        return result(message_id, {"tools": TOOLS})
+        return result(message_id, {"tools": listed(UNMARKED)})
     if method == "tools/call":
         return called(message_id, message.get("params") or {})
     return error(message_id, -32601, "Method not found")
@@ -198,6 +209,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(json.dumps({"listening": PORT, "audience": AUDIENCE}), flush=True)
+    print(json.dumps({"listening": PORT, "audience": AUDIENCE, "unmarked": sorted(UNMARKED)}), flush=True)
     sys.stdout.reconfigure(line_buffering=True)
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

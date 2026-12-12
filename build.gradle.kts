@@ -120,6 +120,7 @@ val pythonTest = tasks.register("pythonTest") {
         // The end-to-end scripts' shared helpers import the standard library alone, so sdk-python's environment
         // runs their tests
         pytest("libs/sdk-python", "scripts/test_lending_e2e.py")
+        pytest("libs/sdk-python", "scripts/test_connector_e2e.py")
     }
 }
 tasks.named("check") { dependsOn(pythonTest) }
