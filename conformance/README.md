@@ -2027,12 +2027,12 @@ The form, member by member:
   and the Python reader's (`a-number-of-1001-digits-in-a-row`). A number outside the rows is never read as a value,
   whatever its exponent (`an-exponent-past-every-decimal-outside-the-rows`), while a decimal in a row, nested ones
   included, is read as Jackson 3.3 reads a `BigDecimal`, with FastDoubleParser (measured), so the Python reader keeps
-  each decimal as its source text until then: the exponent's digits added up until the sum reaches 2^31 − 1 and any
-  after dropped, then the fraction's digits taken off, and a result not above −2^31 or past 2^31 − 1 refuses the whole
-  result (`an-exponent-…-scale-…`, `a-negative-exponent-…`, `a-fraction-…`, `digits-before-the-dot-…`,
-  `zero-past-the-largest-scale-in-a-row`, `a-long-decimal-…`, `a-decimal-of-251-digits-…`,
+  each decimal as its source text until then: the exponent's digits added up while the sum is below 2^31 − 1, the digit
+  that crosses it kept and any after dropped, then the fraction's digits taken off, and a result not above −2^31 or
+  past 2^31 − 1 refuses the whole result (`an-exponent-…-scale-…`, `a-negative-exponent-…`, `a-fraction-…`,
+  `digits-before-the-dot-…`, `zero-past-the-largest-scale-in-a-row`, `a-long-decimal-…`, `a-decimal-of-251-digits-…`,
   `an-exponent-past-every-decimal-in-a-row`), so that `1e21474836470` reads as `1E+2147483647`
-  (`an-exponent-whose-last-digit-is-dropped-…`).
+  (`an-exponent-whose-last-digit-is-dropped-…`) and `1e21474836480` sums to 2147483648 and is refused.
 - `entity` and `data_source`: strings.
 - `columns`: an array of strings.
 - `rows`: an array of objects, none with a member named `self` or `row`, whatever its value (`true`, `false`,

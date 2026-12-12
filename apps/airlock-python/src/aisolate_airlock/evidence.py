@@ -149,10 +149,10 @@ _SCALE = 2**31
 
 def _decimal(written: str) -> decimal.Decimal | None:
     """A decimal of a row as the Java airlock's evidence holds it: Jackson 3.3 reads a BigDecimal with FastDoubleParser
-    (``USE_FAST_BIG_NUMBER_PARSER``, on by default), which adds the exponent's digits up until the sum reaches
-    2^31 - 1, drops any after, then takes the fraction's digits off; None unless that is above -2^31 and at most
-    2^31 - 1, which it refuses. The value is ``Decimal(written)``'s wherever no digit was dropped (measured on
-    Jackson 3.3.0: conformance/cases/lending/outside-rows.json)."""
+    (``USE_FAST_BIG_NUMBER_PARSER``, on by default), which adds the exponent's digits up while the sum is below
+    2^31 - 1, keeping the digit that crosses it and dropping any after, then takes the fraction's digits off; None
+    unless that is above -2^31 and at most 2^31 - 1, which it refuses. The value is ``Decimal(written)``'s wherever
+    no digit was dropped (measured on Jackson 3.3.0: conformance/cases/lending/outside-rows.json)."""
     sign, whole, fraction, negative, digits = _DECIMAL.fullmatch(written).groups()
     exponent = 0
     for digit in digits or "":

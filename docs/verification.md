@@ -141,7 +141,8 @@ the server sent. A figure cites a cell and AIsolate writes the value in, as alwa
   grounding, since the pod refuses it first.
 - **No outside row is the person's own.** `self` is a mark of an airlock's tool server, which knows who asked; an
   outside server's row cannot carry it. A record holding a member `self` or `row` makes the connector's whole result
-  passages, which the pod reads as a failed call until a later release; and the pod refuses such a row in any result.
+  passages, which the pod reads as a failed call until a later release; and the pod refuses such a row in any result
+  a connector returns.
 - **Still checked, as for any rows:** the reference (the evidence, the row and the column exist), `concept` against
   the column's name, the words beside the figure (no scale, sign or percentage), a ranking, a table and a
   computation over the cells.

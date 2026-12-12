@@ -1128,9 +1128,9 @@ tool entry of its own ([Audit, A connector's lines](audit.md#a-connectors-lines)
 
 An exchange of an airlock that borrows tools is one `exchange` line, and each borrowed call the model made is an entry
 of its `tools`, named `<airlock>/<tool>`. The entry has `lender`, `{"space", "airlock", "version", "kind"}`, right after
-`name`: the lending version as `borrowed.json` names it, and its `kind`, `airlock` or `connector`, as `borrowed.json` gives it
-(never read from a result). An own tool's entry has no `lender`, not even `null`. The entry's `rows`
-and `rows_hash` are those of the lending airlock's answer, and `data_source` the lending airlock's own data source id; a
+`name`: the lending version as `borrowed.json` names it, and its `kind`, `airlock` or `connector`, as `borrowed.json`
+gives it (never read from a result). An own tool's entry has no `lender`, not even `null`. The entry's `rows` and
+`rows_hash` are those of the lending airlock's answer, and `data_source` the lending airlock's own data source id; a
 call that failed keeps its name, its `lender` and its `error`, every other field `null` (the lending entry answers a
 failed call with its text alone, so it names no data source). A connector's answered call has its tool server's id as
 `data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`: the audit schema pins them to

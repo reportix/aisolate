@@ -176,10 +176,11 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
   in, as for any rows.
 - **Whom, when and in what unit are not judged.** The rows carry no labels, so a claim of whom a figure is about (a
   name or `self`), its period or its unit is neither confirmed nor refused. The row's own `self` member is never read,
-  and a row holding one never reaches grounding, since the pod refuses it first. The reference, the concept against the column's name, the words beside the figure, a ranking, a table and a
-  computation are checked as for any rows. A computation cannot tell mixed units. A value sent as text that looks like
-  a number is text. A unit word beside an outside figure is shown as written and the figure stays sourced. A quote of a
-  connector's rows is refused ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
+  and a row holding one never reaches grounding, since the pod refuses it first. The reference, the concept against the
+  column's name, the words beside the figure, a ranking, a table and a computation are checked as for any rows. A
+  computation cannot tell mixed units. A value sent as text that looks like a number is text. A unit word beside an
+  outside figure is shown as written and the figure stays sourced. A quote of a connector's rows is refused
+  ([Verification, Rows from an outside tool server](verification.md#rows-from-an-outside-tool-server)).
 - **A cut result says so.** When `truncated` is `true`, the model is shown `"more": true` after `row_count`, so it
   knows the rows are not all the server had.
 - **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
@@ -267,7 +268,7 @@ The residual risks, in short ([Security, Residual risks](security.md#residual-ri
 - **The pod holds people's exchanged tokens,** in memory, until 5 seconds before the earlier of their end and the
   person's token's, or until the server answers one 401 or 403, for at most 1,024 people.
 - **Rows without labels.** A wrong unit, period or person in an answer over outside rows is not caught, and a
-  computation over mixed units is computed.
+  computation over mixed units is not refused.
 - **The server sees who uses the borrowing airlock,** for the calls that reach it, and a trace id per call.
 
 ## Settings
