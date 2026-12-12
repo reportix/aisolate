@@ -331,7 +331,8 @@ is never answered, stored in a definition, printed or logged ([Security, Credent
 - **A save sends the tool servers back.** The key is not optional on a `PUT`: absent or `null`, it means no tool
   server, as `data_sources` does. Every save from the AIsolate UI sends the stored rows back.
 - **The form's sentences are the loader's,** without `spec.`: `toolServers[0].audience is required`, and the rest of the
-  list above. What only the backend checks is in the API's words: `tool_servers[0].client_secret: required`,
+  list under [A connector's document](#a-connectors-document). What only the backend checks is in the API's words:
+  `tool_servers[0].client_secret: required`,
   `tool_servers[0].client_secret: required again with a new client_id`, `tool_servers[0].client_secret: no cluster is
   configured to keep it in a Secret` and `tool_servers[0].secret_ref: not a Secret of this airlock`.
 - **A tool server a connector names cannot be taken out.** A save that drops, or renames, one is refused, once for each
@@ -400,11 +401,11 @@ project's version is refused (`aisolate.yaml: AirlockVersion <name>: spec.connec
 it in the AIsolate UI or through the API`), and so is a project that names a connector the backend already holds
 (`AirlockVersion <name>: version: <airlock>/<v> is a connector, which takes no code`), before anything is saved.
 
-**The backend's save of a connector** gives the loader's sentences, each without `spec.`, and two of its own. It
-refuses the save that drops a tool server a connector names (`toolServers <id> is used by the connector <v>; take the
-version out first`), and the save of a connector that drops a tool its airlock lends (`tools: <t> is lent by this
-airlock's lending (lending.to[<i>]); take it out of the lending first`). A connector cannot be opened for building
-(`opened: a connector cannot be opened for building`).
+**The backend's save of a connector** gives the loader's sentences, each without `spec.`, and some of its own. The
+airlock's save refuses a save that drops a tool server a connector names (`toolServers <id> is used by the connector
+<v>; take the version out first`). The connector's own save refuses a save that drops a tool its airlock lends (`tools:
+<t> is lent by this airlock's lending (lending.to[<i>]); take it out of the lending first`). Opening a connector for
+building is refused (`opened: a connector cannot be opened for building`).
 
 The controller adds three cases, each making the version `Invalid` ([What the controller
 checks](release.md#what-the-controller-checks)): the host of its tool server is neither mapped nor proxied
@@ -737,8 +738,8 @@ The loader refuses a set of documents and names the file, the document and the f
 
 The controller adds its own checks for a connector: the host of its tool server is mapped, its tool server names a
 `secretRef`, and, on an install without a backend, that Secret holds a `clientSecret` ([A connector's
-document](#a-connectors-document)). The deploy adds two refusals: a `spec.connector` and a `spec.toolServers` in a
-project's documents.
+document](#a-connectors-document)). The deploy adds three refusals: a `spec.connector` and a `spec.toolServers` in a
+project's documents, and a project that names a connector the backend already holds.
 
 An airlock pod with a problem refuses to start. The command that checks a release before it is applied is in
 [Validate the documents](release.md#validate-the-documents); what the controller checks on top is in
