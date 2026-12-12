@@ -2035,20 +2035,20 @@ What is pinned:
   whose words the passage does not hold is a `mismatch`, `these words are not in ev-1, passage 2`, and the line's
   `figures` count none, since a quote is no figure (`a-quote-not-in-the-passage`). The model is told `"more": true`
   right after `evidence_id`, before the passages, when the connector cut them (`a-connectors-cut-passages`), and never
-  otherwise. A passage is told as JSON writes it, letters past ASCII as they are and a control character escaped, and
-  hashed as text alike (`a-connectors-passages-escaped`). A document's passages and a tool's sit in one exchange, each
-  quoted under its own evidence: the handler's first, `call_id` `null` and `outside` `false`, quoted with its title and
-  section, then the tool's; the line holds the tool's call alone (`a-document-and-a-tools-passages`). An answer from
-  passages in prose, with no digit, stands as written, with no figure, no quote and `provenance` `no_figures`, and the
-  model is not asked for the format (`an-answer-from-passages-in-prose`). From an airlock, passages are no evidence:
-  `budget`'s result in the passages form is `failed`, the model told `Error: the tool server returned an unreadable
-  result` and nothing of it, the answer `I don't know`, and its entry keeps its `lender` of `kind` `airlock` and its
-  error, every other field `null` (`an-airlocks-passages`). One answer holds a governed figure, an outside figure and an
-  outside quote within the three calls an exchange may make
-  (`a-governed-figure-an-outside-figure-and-an-outside-quote`): the own tool's cell sourced under its rule, a
-  connector's cell sourced and a connector's passage quoted, the digits inside the quote not unsourced; `outside`
-  `false` on the own tool's evidence and `true` on the connector's two; the line's three entries, the own call with its
-  rule, the connector's rows (`rows` 3) and the connector's passage (`rows` `null`, `passages` 1).
+  otherwise. A passage is told as Jackson writes it, letters past ASCII and a line separator (U+2028), which JSON
+  writers treat differently, as they are and a control character (U+0007) escaped, and hashed as text alike
+  (`a-connectors-passages-escaped`). A document's passages and a tool's sit in one exchange, each quoted under its own
+  evidence: the handler's first, `call_id` `null` and `outside` `false`, quoted with its title and section, then the
+  tool's; the line holds the tool's call alone (`a-document-and-a-tools-passages`). An answer from passages in prose,
+  with no digit, stands as written, with no figure, no quote and `provenance` `no_figures`, and the model is not asked
+  for the format (`an-answer-from-passages-in-prose`). From an airlock, passages are no evidence: `budget`'s result in
+  the passages form is `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of
+  it, the answer `I don't know`, and its entry keeps its `lender` of `kind` `airlock` and its error, every other field
+  `null` (`an-airlocks-passages`). One answer holds a governed figure, an outside figure and an outside quote within the
+  three calls an exchange may make (`a-governed-figure-an-outside-figure-and-an-outside-quote`): the own tool's cell
+  sourced under its rule, a connector's cell sourced and a connector's passage quoted, the digits inside the quote not
+  unsourced; `outside` `false` on the own tool's evidence and `true` on the connector's two; the line's three entries,
+  the own call with its rule, the connector's rows (`rows` 3) and the connector's passage (`rows` `null`, `passages` 1).
 
 What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach of
 `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and

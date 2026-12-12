@@ -1649,11 +1649,11 @@
     },
     {
       "id": "a-connectors-passages-escaped",
-      "description": "archive's tool server answered two text blocks, the first holding letters past ASCII and a control character: the connector writes them as JSON writes them (ConnectorResults' text, which the Java runner checks against server_result), and the model is told each passage as the same writer writes it, the control character escaped and every other character as it is. The quote of the first passage's words is quoted; the line's rows_hash is the connector's hash of the passages as text.",
+      "description": "archive's tool server answered two text blocks, the first holding letters past ASCII and a control character (U+0007), the second a line separator (U+2028), which JSON writers treat differently: the connector writes them as Jackson writes them (ConnectorResults' text, which the Java runner checks against server_result), and the model is told each passage as the same writer writes it, the control character escaped and every other character, the line separator among them, as it is. The quote of the first passage's words is quoted; the line's rows_hash is the connector's hash of the passages as text.",
       "question": "What do the minutes say about travel?",
       "tools": ["estimate_cost", "archive/search_minutes", "budget/read_budget"],
       "lenders": {
-        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":2,\"passages\":[\"Café — budget\\u0007 approved.\",\"Line one line two.\"],\"truncated\":false,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 2, "passages": ["Café — budget\u0007 approved.", "Line one line two."], "truncated": false, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "Café — budget\u0007 approved."}, {"type": "text", "text": "Line one line two."}], "isError": false}}}}
+        "archive": {"calls": {"search_minutes": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"search_minutes\",\"row_count\":2,\"passages\":[\"Café — budget\\u0007 approved.\",\"Line one\u2028line two.\"],\"truncated\":false,\"data_source\":\"archive\"}"}], "structuredContent": {"entity": "search_minutes", "row_count": 2, "passages": ["Café — budget\u0007 approved.", "Line one\u2028line two."], "truncated": false, "data_source": "archive"}, "isError": false}, "server_result": {"content": [{"type": "text", "text": "Café — budget\u0007 approved."}, {"type": "text", "text": "Line one\u2028line two."}], "isError": false}}}}
       },
       "model": [
         {"tool_call": {"name": "archive__search_minutes", "arguments": {"query": "travel"}}},
@@ -1675,11 +1675,11 @@
           {"type": "answer_chunk"},
           {"type": "done", "evidence_ids": ["ev-1"], "grounded": true, "quotes": [{"id": "q1", "status": "quoted", "evidence": "ev-1", "index": 1, "text": "Café — budget"}]}
         ],
-        "told": ["{\"evidence_id\":\"ev-1\",\"passages\":[{\"index\":1,\"text\":\"Café — budget\\u0007 approved.\"},{\"index\":2,\"text\":\"Line one line two.\"}]}"],
+        "told": ["{\"evidence_id\":\"ev-1\",\"passages\":[{\"index\":1,\"text\":\"Café — budget\\u0007 approved.\"},{\"index\":2,\"text\":\"Line one\u2028line two.\"}]}"],
         "line": {
           "outcome": "answered",
           "tools": [
-            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "travel"}, "data_source": "archive", "rows": null, "passages": 2, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "3a8c3687e3674bf18e0efc4e75d9a59df6522dbe5f45a4901abb7c5bc1c9fede", "error": null}
+            {"name": "archive/search_minutes", "lender": {"space": "records", "airlock": "archive", "version": "v1", "kind": "connector"}, "args": {"query": "travel"}, "data_source": "archive", "rows": null, "passages": 2, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": "d4dd85ffaf26dcb25b1d3b1264bb055e6439f8c389ec6e90a46e5fe92791ae33", "error": null}
           ]
         }
       }
