@@ -987,7 +987,7 @@ of what every airlock's context preparators read, and on an airlock only those w
 
 | Threat | Enters through | Held by | Left to the developer |
 |---|---|---|---|
-| Indirect prompt injection: a document carries instructions | the passages in the model's context | no credential in the prompt; passages and handler context travel in a user-role `<context>` message the preamble calls data, never in the system message; only the airlock's governed tools are callable; only text leaves | a wrong figure or misleading advice: `AnswerVerifier` handlers annotate, they do not block |
+| Indirect prompt injection: a document or a tool's passages carry instructions | the passages in the model's context, and the passages a connector's tool returns | no credential in the prompt; passages and handler context travel in a user-role `<context>` message the preamble calls data, never in the system message, and a tool's passages arrive as the tool's result, which the preamble calls data too; only the airlock's governed tools are callable; only text leaves | a wrong figure or misleading advice: `AnswerVerifier` handlers annotate, they do not block |
 | Ranking leak: filtering after top-k reveals a restricted passage by its absence | the search query | the audience and owner predicates in the `WHERE` clause, before `ORDER BY` and `LIMIT`, as the template has them | the handler author's invariant |
 | Embedding egress: questions and sections go to the embedding model | the embedding call | an LLM of the airlock's catalog, a local Ollama in the demo | a confidential corpus needs an embedding model inside the network |
 | Model egress: an OpenAI-compatible or Bedrock model outside the network receives the questions, passages and tool results | the main LLM and code's `llm(id)` calls | its host must be one the admin mapped (`platform.egress.hosts`); its API key or Bedrock access keys stay in a Secret, never in a document, a response or a log line; no error or log line carries a Bedrock response body, which can quote the conversation | choose a provider whose terms fit the data; a key with the least scope (for Bedrock, the IAM policy of [Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)) |
@@ -1134,7 +1134,9 @@ gives it (never read from a result). An own tool's entry has no `lender`, not ev
 call that failed keeps its name, its `lender` and its `error`, every other field `null` (the lending entry answers a
 failed call with its text alone, so it names no data source). A connector's answered call has its tool server's id as
 `data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`: the audit schema pins them to
-`null` for a lender of kind `connector`, since no rule of AIsolate's applied. The line's `unavailable` lists each
+`null` for a lender of kind `connector`, since no rule of AIsolate's applied. A connector's call that answered passages
+has `rows` `null` and `passages` their number right after it, on that entry alone, and its `rows_hash` is the hash of
+the passages ([Audit, A borrowed call](audit.md#a-borrowed-call)). The line's `unavailable` lists each
 borrowed tool the exchange did not offer ([the fields](#audit-trail)); an excerpt of a clear line:
 
 ```json

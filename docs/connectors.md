@@ -185,10 +185,13 @@ No rule of AIsolate's applies to an outside server's answer: a result has no `ru
   knows the rows are not all the server had.
 - **The evidence says it is outside.** The chat's `evidence` event has `outside` `true` for a connector's result
   ([API](api.md#sse-events)); its rule fields are `null`.
-- **A result with passages is a failed call,** until a later release, as is any result not in the form above. The tool
-  error is `failed` and the model is told "the tool server returned an unreadable result"; nothing of the result is
-  shown, kept or logged. The connector writes the passages all the same, and its own line records them. A tool whose
-  answers are text cannot be used by a borrower yet.
+- **A result with passages is read as passages.** The pod reads them in the one form a connector writes them, and
+  shows the model `{"evidence_id", "passages": [{"index", "text"}]}`, with `"more": true` after `evidence_id` when the
+  connector cut them. A quote of them is checked as a document's is, and a figure, a table or a computation that cites
+  one is refused ([Verification, Passages from an outside tool
+  server](verification.md#passages-from-an-outside-tool-server)). Any result not in the form of rows or of passages is a
+  failed call: the tool error is `failed` and the model is told "the tool server returned an unreadable result";
+  nothing of the result is shown, kept or logged.
 - **A tool that stops being offered** (the server drops it, or its mark) is not offered from the next exchange, and the
   person is told it was not available.
 
@@ -238,7 +241,9 @@ its server; the borrowing team its questions and answers; neither reads the othe
 
 The borrowing airlock's exchange line names each call's `lender` with its `kind`, `connector` for a connector, and the
 call's `data_source` is the tool server's id. Its `rule_version`, `rules`, `obligations_hash` and `sql_hash` are `null`:
-no rule of AIsolate's applied ([Audit, A borrowed call](audit.md#a-borrowed-call)).
+no rule of AIsolate's applied. The entry of a call that answered passages has `rows` `null`, `passages` their number,
+and `rows_hash` the one the connector's own line holds for the call ([Audit, A borrowed
+call](audit.md#a-borrowed-call)).
 
 ## What AIsolate does not enforce
 

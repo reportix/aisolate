@@ -84,8 +84,10 @@ the tool, `<airlock>/<tool>` (`hr-contracts/read_headcount`). Two things on the 
   returned, as for any call, and its `data_source` is the lending airlock's; a failed call's is `null`, since the
   lending airlock answers a failed call with its text alone. A connector's answered call has its tool server's id as
   `data_source` and `null` `rule_version`, `rules`, `obligations_hash` and `sql_hash`, since no rule of AIsolate's
-  applied (the audit schema pins them for a lender of kind `connector`). A connector's result the pod cannot read as
-  rows, passages included until a later release, is a failed call ([Connectors, What the borrowing team sees
+  applied (the audit schema pins them for a lender of kind `connector`). A connector's call that answered passages has `rows` `null` and
+  `passages` right after it, their number, present on that entry alone; its `rows_hash` is that of `[{"text":
+  <passage>}, …]` in order, which the connector's own line holds too, so the two records join on it. A connector's
+  result the pod can read as neither rows nor passages is a failed call ([Connectors, What the borrowing team sees
   now](connectors.md#what-the-borrowing-team-sees-now)).
 - **`unavailable`**, right after `tools`, present only when it is not empty: `[{"name", "error"}]`, each borrowed tool
   the exchange could not offer the model, in the order of the version's `spec.tools`, `name` the documents' name and
