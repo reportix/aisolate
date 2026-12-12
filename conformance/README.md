@@ -51,6 +51,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable`, and a connector's rows, read by its lender's kind | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `OutsideRows`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
 | `cases/lending/outside-rows.json` | A connector's result as the asking pod reads it: the one form a connector writes rows (design section 5.6), `more` its `truncated`, anything else unreadable | `OutsideRows.read` | `apps/airlock` `OutsideRowsConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_rows.py` (`evidence.outside_rows`) |
+| `cases/lending/outside-passages.json` | A connector's passages as the asking pod reads them: the one form a connector writes passages (design sections 5.6 and 6.1), each passage text whatever it looks like, `more` its `truncated`, anything else unreadable | `OutsidePassages.read` | `apps/airlock` `OutsidePassagesConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_passages.py` (`evidence.outside_passages`) |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -2063,6 +2064,48 @@ the tool server `archive`, `78000.00` as written; every other case is the base, 
 `row-count-false-on-the-empty-result` the empty result, with the change its id names.
 `OutsideRowsTest` holds that the base, `a-connectors-empty-result` (`ConnectorResults.empty`) and `passages` are the
 connector's own texts byte for byte, so the cases test what a connector sends.
+
+## lending/outside-passages.json
+
+A connector's passages as the asking pod reads them, from a lender whose `borrowed.json` entry says `kind` `connector`
+(Java `OutsidePassages.read`, Python `evidence.outside_passages`): in the one form a connector writes passages
+(`ConnectorResults`, design sections 5.6 and 6.1), or not at all. A case: `id`, `text`, the result text as the lending
+entry answers it, and `expect`: `{"readable": false}`, or `{"readable": true}` with, when given, `more`, the result's
+`truncated`, and `passages`, the number of passages read. The runner reads the text, compares, and checks that every
+passage read is text.
+
+The form, member by member:
+
+- The text is one JSON object (not the array alone, `an-array`; not the text `null`; not a text that is no JSON,
+  `not-json`).
+- `entity` and `data_source`: strings (`entity-absent`, `entity-not-text`, `data-source-not-text`).
+- `passages`: an array of strings. A passage is text whatever it looks like: one holding JSON, even
+  `{"self":true,"row":"r1"}`, is read as its text, never as a row or a mark (`a-passage-holding-json`). An object,
+  `null` or a number in a passage's place refuses the whole result (`a-passage-an-object`, `a-passage-null`,
+  `a-passage-a-number`), and so does a `passages` that is text or `null` (`passages-not-an-array`, `passages-null`). An
+  empty array is an empty result, which the exchange answers `I don't know` as any empty result
+  (`an-empty-list-of-passages`); a connector writes its empty result as rows anyway.
+- `row_count`: an integer equal to the number of passages; `3` beside two passages, `"2"`, `2.0` and `true` beside one
+  passage are refused (`row-count-true-with-one-passage`: in Python `True == 1`, so a check of the value alone would
+  take it).
+- `truncated`: `true` or `false`, read as `more` (`a-connectors-cut-passages`); absent, `"false"` and `0` are refused.
+- `columns`, `rows`, `labels`, `rule_version`, `rules`, `sql_hash` and `obligations_hash`: each absent or `null`
+  (`marks-null`); any other value, `[]`, `{}`, `"1"` and `""` among them, refuses the whole result. So passages beside
+  rows or columns are unreadable here (`rows-beside-passages`, `columns-beside-passages`) as they are in
+  `lending/outside-rows.json` (`passages-beside-rows`), and no text is read in both forms.
+
+Other members are ignored, as a newer result's are (`members-it-does-not-know`). A member given twice, in any object at
+any depth, makes the result unreadable, in both readers (`passages-twice`, whose last copy is the base's passages, which
+a last-wins reader would take; `a-member-twice-in-a-nested-value`). The asking pod does not hold the connector to its
+20 passages and 32,000 characters: those are the connector's bounds, and the lending client's answer size limit stands.
+Neither reader logs the text nor raises: a parser's message quotes the text, and the text holds passages.
+
+The base text, the case `a-connectors-passages`, is `ConnectorResults`' own text for a tool server's two text blocks,
+"The board met on 3 March 2025." and "Travel was discussed and approved.", of `search_minutes` from the tool server
+`archive`, the text the lending entry answers in the borrowing case `a-connectors-passages`; every other case is the
+base with the change its id names. `OutsidePassagesTest` holds that the base is the connector's own text byte for byte,
+so the cases test what a connector sends, and that the asking side's `RowsHash.ofPassages` of what it reads is the
+`rows_hash` the connector's line holds for the call.
 
 ## openai/request.json
 

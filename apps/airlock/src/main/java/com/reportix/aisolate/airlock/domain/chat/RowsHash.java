@@ -44,4 +44,13 @@ public final class RowsHash {
       throw new IllegalStateException(e);
     }
   }
+
+  /**
+   * A tool's passages: {@link #of} the records {@code {"text": <passage>}}, in order. The
+   * connector's {@code tool_call} line and the asking airlock's exchange line both hash a call's
+   * passages with it, so the two lines of one call hold one hash and join on it.
+   */
+  public static String ofPassages(List<String> passages) {
+    return of(passages.stream().map(text -> Map.<String, Object>of("text", text)).toList());
+  }
 }
