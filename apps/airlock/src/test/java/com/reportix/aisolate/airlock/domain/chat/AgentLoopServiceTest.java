@@ -3033,7 +3033,7 @@ class AgentLoopServiceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("airlocksResultsWithPassages")
-  void givenAnAirlocksResultWithPassages_whenRun_thenItIsAnUnreadableResult(
+  void givenAnAirlocksResultWithPassages_whenRun_thenItIsUnreadableUnlessItsLastPassagesIsNull(
       String calledAs, String tool, Lender lender, String result, boolean refused) {
     // Arrange: both tools answer the result; passages come from a connector alone (design 6.1)
     AirlockDefinition airlock =
@@ -3317,6 +3317,38 @@ class AgentLoopServiceTest {
     assertThat(entry.path("rows_hash").asString()).isEqualTo(found.rowsHash());
     assertThat(entry.get("rows").isNull()).isTrue();
     assertThat(entry.path("passages").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenAConnectorsPassages_whenAnswered_thenTheLogCountsThemAndHoldsNoPassage(
+      CapturedOutput output) throws IOException {
+    // Arrange: archive answers two passages, of which the model quotes the second. A pod with an
+    // ingest, whose stdout line is sealed: a clear line holds the answer's quote, by design, so
+    // with it sealed the text on stdout is the log's
+    AirlockDefinition airlock =
+        borrowArchivesMinutes(minutes("The board met.", "Travel was approved."));
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer(quoting("The minutes say {q1}.", "ev-1", 2, "Travel was approved"));
+
+    // Act
+    sealingService()
+        .answerUserMessage(
+            airlock,
+            "Was travel approved?",
+            MANAGER,
+            CLIENT,
+            SealingKey.of(AuditBackendStub.KEY_ID, AuditBackendStub.publicKey()),
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: the call's log line holds the passages' number; neither passage, the quoted one
+    // included, is in anything the pod logged
+    assertThat(audit.events().getFirst().path("text").asString()).isEqualTo("sealed");
+    assertThat(output.getAll())
+        .contains("tool_called tool=archive/search_minutes passages=2 evidence=ev-1 ms=")
+        .doesNotContain("The board met", "Travel was approved");
   }
 
   @Test

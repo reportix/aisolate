@@ -458,6 +458,27 @@ def test_given_example_calls_when_their_events_are_audited_then_the_examples_too
     assert jsonw.dumps(line.get("unavailable")) == jsonw.dumps(expected.get("unavailable"))
 
 
+@pytest.mark.parametrize("example", ["exchange.json", "exchange-borrowed.json", "exchange-connector.json"])
+def test_given_evidence_whose_tool_passages_is_false_when_audited_then_its_entry_counts_rows_as_without_the_key(
+        example):
+    # Arrange: the example's calls, which answered rows, each evidence carrying _tool_passages False. Java's
+    # toolPassages is always present, false for rows, so an explicit False is what a change that always sends the key
+    # would send, where today the key is left off
+    expected = jsonw.loads((AUDIT / example).read_text(encoding="utf-8"))
+    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, "What is my gross salary?")
+    events = [{**event, "_tool_passages": False} if event["type"] == "evidence" else event
+              for event in _events_of(expected)]
+
+    # Act
+    for event in events:
+        exchange.accept(event)
+    line = exchange.to_line(datetime.now().astimezone(), 5, None)
+
+    # Assert: byte for byte the example's entries, as with the key absent: rows its row_count, and no passages key
+    assert jsonw.dumps(line["tools"]) == jsonw.dumps(expected["tools"])
+    assert all(entry["rows"] is not None and "passages" not in entry for entry in line["tools"])
+
+
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])
 def test_given_exchange_ending_so_when_its_line_is_built_then_outcome_reason_and_answer_as_java(case):
     # Arrange

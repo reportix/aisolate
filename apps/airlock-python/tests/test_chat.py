@@ -24,6 +24,7 @@ from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOK
 from aisolate_airlock import audit, conversations, jsonw, mcp_client, prompts
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
+from aisolate_airlock.evidence import outside_passages
 from aisolate_airlock.exchange import (COULD_NOT_COMPLETE, MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager,
                                        chat_answer)
 from aisolate_airlock.lenders import Listed, ListFailed, NotLent, Unreachable
@@ -1994,8 +1995,8 @@ ROWS_AND_PASSAGES = '{"entity":"x","row_count":1,"columns":[],"rows":[],"passage
                  '{"entity":"x","row_count":0,"rows":[],"passages":["Memo."],"passages":null}', False,
                  id="own, passages twice, the last null"),
 ])
-async def test_given_an_airlocks_result_with_passages_when_run_then_it_is_an_unreadable_result(called_as, tool, lender,
-                                                                                             result, refused):
+async def test_given_an_airlocks_result_with_passages_when_run_then_it_is_unreadable_unless_its_last_passages_is_null(
+        called_as, tool, lender, result, refused):
     # Arrange: both tools answer the result; passages come from a connector alone (design 6.1)
     airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
     lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
@@ -2149,16 +2150,19 @@ async def test_given_a_connectors_passages_when_called_then_the_tool_span_counts
     await client.post(WORKFORCE_COST_PATH, json={"message": MINUTES_CASE["question"]}, headers=GOOD)
 
     # Assert: the passages' number, as the connector's own span holds it, and no passage's text in any span, its name,
-    # an attribute or an event
+    # an attribute or an event. The passages are the case's own, each as json.dumps writes it inside a string, so no
+    # change of the case's wording leaves the check looking for text no answer holds
     spans = SPANS.get_finished_spans()
     call = next(s for s in spans if s.name == "tool archive/search_minutes")
     assert {key: call.attributes[key] for key in ("aisolate.lender", "aisolate.passages")} == {
         "aisolate.lender": "archive", "aisolate.passages": "2"}
     assert "aisolate.rows" not in call.attributes
+    passages = [json.dumps(passage, ensure_ascii=False)[1:-1]
+                for passage in outside_passages(MINUTES["text"]).passages]
     for span in spans:
         said = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
                            "events": [e.name for e in span.events]}, ensure_ascii=False)
-        assert not any(passage in said for passage in ("The board met", "Travel was discussed")), said
+        assert not any(passage in said for passage in passages), said
 
 
 async def test_given_an_own_tool_under_a_borrowed_tools_model_name_when_asked_then_the_exchange_fails_closed():

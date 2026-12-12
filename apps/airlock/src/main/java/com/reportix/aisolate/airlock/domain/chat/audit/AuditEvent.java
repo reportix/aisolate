@@ -124,7 +124,9 @@ public record AuditEvent(
    *     failed or the tool server sent none. Readable on a sealed line
    * @param sqlHash the shape of the statement it ran
    * @param rowsHash sha256 of the rows it returned, canonical: a re-run of the same query at the
-   *     same revision gives the same hash, unless the data changed
+   *     same revision gives the same hash, unless the data changed; on a connector's call that
+   *     answered passages, the hash of the passages as {@code [{"text": <passage>}, …]} ({@code
+   *     RowsHash.ofPassages})
    * @param error null when the call returned evidence; else {@code login_refused}, {@code
    *     unreachable} or {@code failed}, and for a borrowed call also {@code not_lent}, {@code
    *     lender_unreachable} or {@code limit}, which the borrowing pod alone writes
