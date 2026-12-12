@@ -51,6 +51,20 @@ def test_given_the_connectors_own_passages_when_read_then_its_texts_in_order_and
     assert audit.passages_hash(read.passages) == "127a8915ddef48328c6cd9b24e334e435eff232f199eef725a1300f2d29bdf8f"
 
 
+def test_given_the_borrowing_cases_passages_when_hashed_then_the_hash_their_line_pins():
+    # Arrange: archive's answer to search_minutes in the borrowing case, whose text the Java runner checks against what
+    # ConnectorResults writes
+    case = next(c for c in read_case("lending", "borrowing.json")["cases"] if c["id"] == "a-connectors-passages")
+    [block] = case["lenders"]["archive"]["calls"]["search_minutes"]["result"]["content"]
+    [entry] = case["expect"]["line"]["tools"]
+
+    # Act
+    hashed = audit.passages_hash(evidence.outside_passages(block["text"]).passages)
+
+    # Assert: the hash the Java runner took from ConnectorResults, which the case's line pins for the call
+    assert hashed == entry["rows_hash"]
+
+
 def test_given_each_form_of_the_connector_when_read_as_the_other_then_refused():
     # Arrange: each file's base, the connector's own text for its rows and for its passages
     rows_text = next(c["text"] for c in read_case("lending", "outside-rows.json")["cases"]

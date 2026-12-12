@@ -88,6 +88,14 @@ class ToolEvidence:
         )
 
 
+def holds_passages(text: str) -> bool:
+    """The text holds passages, which come from a connector alone (design 6.1): an airlock's result that holds them is
+    no evidence. A member given twice is read as its last, as Java's tree keeps it, so the two runtimes agree. Called
+    once :meth:`ToolEvidence.parse` took the text, so it never meets one that is no JSON."""
+    node = jsonw.read_text(text)
+    return isinstance(node, dict) and node.get("passages") is not None
+
+
 # A rows result of a connector holds none of these, or holds each as null
 _NONE_OF = ("labels", "rule_version", "rules", "sql_hash", "obligations_hash", "passages")
 
