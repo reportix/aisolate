@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  * AIsolate's own. The client's secret is write-only: typed once, Jackson never serialises it, so it
  * reaches neither a stored definition nor a response nor a log line. It becomes a Secret the
  * airlock owns, under the key {@code clientSecret}, and {@code secret_ref} its name ({@link
- * DataSourceSecrets}), kept until a typed secret replaces it or the client changes.
+ * DataSourceSecrets}), kept until a typed secret replaces it; another client asks for it again.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

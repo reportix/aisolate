@@ -587,6 +587,16 @@ class ClusterSyncIntegrationTest {
         .as("the secret in the answer")
         .isFalse();
     assertThat(saved.body()).doesNotContain("client_secret");
+    // Nor does the stored definition: the secret leaves the form for its Secret alone
+    String definition =
+        db.sql("SELECT definition::text FROM airlocks WHERE id = ?")
+            .param(id)
+            .query(String.class)
+            .single();
+    assertThat(definition).doesNotContain("client_secret");
+    assertThat(holdsTheSecret(definition, CLIENT_SECRET))
+        .as("the secret in the stored definition")
+        .isFalse();
     // The Secret the Airlock resource owns holds it under the key the pods read
     GenericKubernetesResource airlock = resource(AIRLOCKS, id);
     assertThat(toolServerRefOf(airlock)).isEqualTo(ref);
@@ -746,6 +756,8 @@ class ClusterSyncIntegrationTest {
         .as("the new Secret holds the new secret")
         .isTrue();
     assertThat(credentialsOf(id)).containsExactly(renewed);
+    // The resource names the renewed Secret: the change that restarts the connector
+    assertThat(toolServerRefOf(resource(AIRLOCKS, id))).isEqualTo(renewed);
   }
 
   static Stream<Arguments>
@@ -761,8 +773,7 @@ class ClusterSyncIntegrationTest {
   void givenATypedSecretAndASaveRefusedLate_whenSaved_thenNoSecretNoRowNoEvent(
       String method, String id) throws InterruptedException {
     // Arrange: the form passes; its lending names a version the airlock lacks, which the save's
-    // last
-    // check refuses after the row is written
+    // last check refuses after the row is written
     if (method.equals("PUT")) {
       createAirlock(id);
     }
