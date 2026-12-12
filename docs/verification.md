@@ -170,8 +170,12 @@ The chat does not leave the person to know this. The answer's evidence says `out
   not checked.`, `Part of its source is …` when mixed, and `Its sources are the outside tool servers a's and b's
   answers: …` for two servers.
 
-A figure's marker is named `Source <n>, from an outside tool server` to a screen reader, and its source row says
-`<n> rows · outside tool server <id>`. An outside row is never "Your …", since no outside row is the person's own. The
+A figure's marker is named `Source <n>, from an outside tool server` to a screen reader (`Sources 1 and 2, from an
+outside tool server` when every source is outside; `Sources 1 and 2, one from an outside tool server` when outside and
+governed sources mix, `…, some from an outside tool server` for more than two), and its source row says
+`<n> rows · outside tool server <id>`. Outside evidence that does not name its tool server is still outside: the note
+says `an outside tool server's` in place of `the outside tool server <id>'s`, and the source row
+`<n> rows · outside tool server`. An outside row is never "Your …", since no outside row is the person's own. The
 care line, "Every figure checked against its source", is unchanged: what was checked is true, and the note beside the
 figure says what was not. A conversation read back keeps the note, since the answer document carries `outside`.
 

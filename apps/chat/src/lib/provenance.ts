@@ -344,7 +344,7 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
     const server = outsideServer(ev);
     const outside =
       ev && server !== null
-        ? `${count(ev.row_count, holdsPassages(ev, m) ? "passage" : "row")} · outside tool server ${server}`
+        ? `${count(ev.row_count, holdsPassages(ev, m) ? "passage" : "row")} · outside tool server${server && ` ${server}`}`
         : null;
     if (!call && ev)
       return {
@@ -410,7 +410,10 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
 export type Context = {
   call: (evidence: string) => Call | undefined;
   number: (evidence: string) => number | undefined;
-  /** The tool server's id of an outside evidence, else null. */
+  /**
+   * The tool server's id of an outside evidence, `""` when the evidence names none; null for
+   * AIsolate's own.
+   */
   outside: (evidence: string) => string | null;
 };
 
@@ -424,9 +427,14 @@ export function contextOf(rows: SourceRow[]): Context {
   };
 }
 
-/** The tool server's id of an outside tool server's evidence, as the evidence names it; else null. */
+/**
+ * The tool server's id of an outside tool server's evidence, as the evidence names it, `""` when it
+ * names none; else null. An outside evidence without its id is still outside: saying less than
+ * that would claim for AIsolate what no rule of its checked.
+ */
 function outsideServer(ev?: Evidence): string | null {
-  return ev?.outside === true && typeof ev.data_source === "string" ? ev.data_source : null;
+  if (ev?.outside !== true) return null;
+  return typeof ev.data_source === "string" ? ev.data_source : "";
 }
 
 /**
@@ -446,16 +454,30 @@ function holdsPassages(ev: Evidence, { quotes = [] }: Partial<Grounding>): boole
 /** What was not checked of an outside tool server's values (design 6.2): its rows carry no labels. */
 const NOT_CHECKED = "whom, when and unit were not checked.";
 
-/** The outside tool servers the evidence comes from, each once, in order; none for AIsolate's own. */
+/**
+ * The outside tool servers the evidence comes from, each once, in order, `""` for those it does not
+ * name; none for AIsolate's own.
+ */
 const outsideOf = (evidence: string[], ctx: Context): string[] => [
   ...new Set(evidence.map(ctx.outside).filter((id): id is string => id !== null)),
 ];
 
-/** "the outside tool server archive's"; of two, "the outside tool servers archive's and records's". */
-const servers = (ids: string[]) =>
-  ids.length === 1
-    ? `the outside tool server ${ids[0]}'s`
-    : `the outside tool servers ${ids.map((id) => `${id}'s`).join(" and ")}`;
+/**
+ * "the outside tool server archive's"; of two, "the outside tool servers archive's and records's";
+ * "an outside tool server's" for one whose id the evidence does not name.
+ */
+const servers = (ids: string[]) => {
+  const named = ids.filter((id) => id !== "");
+  const said =
+    named.length === 0
+      ? []
+      : named.length === 1
+        ? [`the outside tool server ${named[0]}'s`]
+        : [`the outside tool servers ${named.map((id) => `${id}'s`).join(" and ")}`];
+  return [...said, ...(named.length < ids.length ? ["an outside tool server's"] : [])].join(
+    " and ",
+  );
+};
 
 /**
  * A card ended with the note of what was not checked, never claiming for the server what is
@@ -626,10 +648,11 @@ function cardWords(f: Omit<Figure, "id">, ctx: Context): string {
  * answer it is, or why its words are not there.
  */
 export function quoteCard(q: Quote, ctx: Context): string {
-  const [server] = outsideOf([q.evidence], ctx);
-  const passage = server
-    ? `the outside tool server ${server}'s answer`
-    : [q.title, q.section].filter(Boolean).join(" · ") || "its document";
+  const ids = outsideOf([q.evidence], ctx);
+  const passage =
+    ids.length > 0
+      ? `${servers(ids)} answer`
+      : [q.title, q.section].filter(Boolean).join(" · ") || "its document";
   if (q.status === "quoted") return `Quoted from ${passage}`;
   if (!q.reason || q.reason.startsWith("these words are not in"))
     return `These words aren't in ${passage}`;

@@ -12,7 +12,7 @@ import {
   unsourced,
 } from "@/lib/__tests__/answers.fixture";
 import { elena, quotes, topTwo } from "@/lib/__tests__/grounding.fixture";
-import type { Message } from "@/lib/types";
+import type { Evidence, Message } from "@/lib/types";
 import { AssistantMessage } from "../AssistantMessage";
 
 const answer = (
@@ -310,6 +310,84 @@ describe("AssistantMessage", () => {
       // Assert
       expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
       expect(text(html)).toContain(card);
+    },
+  );
+
+  it.each<[string, Partial<Evidence>[], string]>([
+    // Every source is a server's: the marker may say so of them all
+    [
+      "every_one_outside",
+      [{ data_source: "records", outside: true }],
+      "Sources 1 and 2, from an outside tool server",
+    ],
+    // A governed source is AIsolate's own, never the server's: the marker claims one alone
+    [
+      "one_of_two_outside",
+      [{ data_source: "hr", outside: false }],
+      "Sources 1 and 2, one from an outside tool server",
+    ],
+    [
+      "one_of_three_outside",
+      [
+        { data_source: "hr", outside: false },
+        { data_source: "finance", outside: false },
+      ],
+      "Sources 1 and 2 and 3, some from an outside tool server",
+    ],
+  ])(
+    "given_a_computed_figure_whose_sources_are_%s_when_shown_then_its_marker_claims_no_more_than_is_outside",
+    (_, others, label) => {
+      // Arrange: ev-1 is the outside tool server archive's rows, each other source one more operand
+      const [, message] = outsideHeadcount;
+      const ids = ["ev-1", ...others.map((_, i) => `ev-${i + 2}`)];
+      const evidence = [
+        message.evidence[0],
+        ...others.map((over, i) => ({ ...message.evidence[0], id: ids[i + 1], ...over })),
+      ];
+      const figure = {
+        id: "f1",
+        display: "42",
+        value: "42",
+        status: "computed" as const,
+        computed: {
+          op: "sum",
+          of: ids.map((id) => ({ evidence: id, column: "planned", value: "14" })),
+        },
+      };
+
+      // Act
+      const html = render({
+        ...message,
+        evidence,
+        figures: [figure],
+        provenance: { status: "all_sourced", sourced: 0, computed: 1, unsourced: 0, mismatch: 0 },
+      });
+
+      // Assert
+      expect(labels(html)).toEqual([label]);
+    },
+  );
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty", ""],
+  ])(
+    "given_outside_rows_whose_tool_server_id_is_%s_when_shown_then_its_marker_and_its_card_still_say_outside",
+    (_, dataSource) => {
+      // Arrange: no id to name, which is no reason to say less than that the rows are outside
+      const [, message] = outsideHeadcount;
+      const evidence = [{ ...message.evidence[0], data_source: dataSource }];
+
+      // Act
+      const html = render({ ...message, evidence });
+
+      // Assert
+      expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+      expect(text(html)).toContain(
+        "From headcount · planned. The value is an outside tool server's: whom, when and unit were not checked.",
+      );
+      expect(text(html)).toContain("1Headcount · 2 rows · outside tool server");
     },
   );
 

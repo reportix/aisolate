@@ -13,16 +13,22 @@ const TONE: Record<Tone, string> = {
   error: "bg-error-wash text-error ring-1 ring-inset ring-error-border",
 };
 
-/** `outside`: a source is an outside tool server's, which the marker's name says to a screen reader. */
-type MarkProps = { numbers: number[]; tone: Tone; card: string; outside?: boolean };
+/**
+ * `outside`: every source is an outside tool server's, or some are, which the marker's name says to
+ * a screen reader.
+ */
+type MarkProps = { numbers: number[]; tone: Tone; card: string; outside?: "every" | "some" };
 
 const nameOf = ({ numbers, tone, outside }: Omit<MarkProps, "card">) => {
   const sources =
     numbers.length === 0
       ? ""
       : `${numbers.length === 1 ? "Source" : "Sources"} ${numbers.join(" and ")}`;
+  // A governed source is AIsolate's own: when the sources mix, the name claims for the server only
+  // those that are its, as the card's note does ("Some of its values are …").
+  const from = outside === "some" ? (numbers.length > 2 ? "some from" : "one from") : "from";
   if (tone === "source")
-    return sources && outside ? `${sources}, from an outside tool server` : sources;
+    return sources && outside ? `${sources}, ${from} an outside tool server` : sources;
   const problem = tone === "warn" ? "not in the data" : "does not match";
   return sources ? `${sources}, ${problem}` : capital(problem);
 };
@@ -125,7 +131,7 @@ const TONE_TEXT: Record<Tone, string> = { source: "", warn: "text-warn", error: 
 
 /**
  * The marker of a figure, a quote or a table: its sources' numbers, amber or red for a problem, and
- * whether one of them is an outside tool server's.
+ * whether every one of them, or some, are an outside tool server's.
  */
 export function markOf(status: string, evidence: string[], ctx: Context): Omit<MarkProps, "card"> {
   const numbers = evidence
@@ -133,7 +139,10 @@ export function markOf(status: string, evidence: string[], ctx: Context): Omit<M
     .filter((n): n is number => n !== undefined)
     .sort((a, b) => a - b);
   const tone = status === "unsourced" ? "warn" : status === "mismatch" ? "error" : "source";
-  return { numbers, tone, outside: evidence.some((id) => ctx.outside(id) !== null) };
+  const outsideCount = evidence.filter((id) => ctx.outside(id) !== null).length;
+  const outside =
+    outsideCount === 0 ? undefined : outsideCount === evidence.length ? "every" : "some";
+  return { numbers, tone, outside };
 }
 
 /** One figure of an answer: bold, and after it the marker of where it came from. */

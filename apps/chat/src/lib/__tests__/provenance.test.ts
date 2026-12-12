@@ -438,6 +438,47 @@ describe("an outside tool server's evidence", () => {
     );
   });
 
+  it.each<[string, (id: string) => string | null, string]>([
+    // Both operands are the servers': each server named, its answer among theirs
+    [
+      "two_outside_tool_servers",
+      (id) => (id === "ev-8" ? "records" : ctx.outside(id)),
+      "Its sources are the outside tool servers archive's and records's answers",
+    ],
+    // ev-2 stays governed: part of the source is the two servers' answers, never all of it
+    [
+      "two_outside_tool_servers_and_a_governed_operand",
+      (id) => (id === "ev-8" ? "records" : ctx.outside(id)),
+      "Part of its source is the outside tool servers archive's and records's answers",
+    ],
+  ])(
+    "given_a_mismatched_computation_over_%s_when_carded_then_whose_answers_its_source_is",
+    (shape, outside, said) => {
+      // Arrange
+      const of = [
+        { evidence: "ev-9", column: "granted", value: "30" },
+        { evidence: "ev-8", column: "taken", value: "18" },
+        ...(shape.endsWith("governed_operand")
+          ? [{ evidence: "ev-2", column: "carried", value: "2" }]
+          : []),
+      ];
+      const figure = {
+        display: "12",
+        status: "mismatch" as const,
+        reason: "the row has no such concept",
+        computed: { op: "subtract", of },
+      };
+
+      // Act
+      const card = figureCard(figure, { ...ctx, outside });
+
+      // Assert
+      expect(card).toBe(
+        `This doesn't match its source: the row has no such concept. ${said}: whom, when and unit were not checked.`,
+      );
+    },
+  );
+
   it("given_a_table_of_outside_rows_when_carded_then_the_note", () => {
     // Arrange
     const table = { ...topTwo, evidence: "ev-9" };
@@ -539,6 +580,42 @@ describe("an outside tool server's evidence", () => {
     // Assert
     expect(said).toEqual(["archive", null, null]);
   });
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty", ""],
+  ])(
+    "given_outside_evidence_whose_tool_server_id_is_%s_when_carded_and_listed_then_an_outside_tool_server",
+    (_, dataSource) => {
+      // Arrange: no id to name, which is no reason to say less than that the evidence is outside
+      const [, message] = outsideHeadcount;
+      const read = { ...message, evidence: [{ ...message.evidence[0], data_source: dataSource }] };
+      const rows = sourceRows(read, ["ev-1"]);
+      const ctxOf = contextOf(rows);
+      const quote: Quote = { id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "42" };
+      const mismatch = { ...quote, status: "mismatch" as const, reason: undefined };
+      const [figure] = message.figures ?? [];
+
+      // Act
+      const said = [
+        figureCard(figure, ctxOf),
+        figureCard({ ...figure, status: "mismatch", reason: "no such row" }, ctxOf),
+        quoteCard(quote, ctxOf),
+        quoteCard(mismatch, ctxOf),
+        rows[0].detail,
+      ];
+
+      // Assert
+      expect(said).toEqual([
+        "From headcount · planned. The value is an outside tool server's: whom, when and unit were not checked.",
+        "This doesn't match its source: no such row. Its source is an outside tool server's answer: whom, when and unit were not checked.",
+        "Quoted from an outside tool server's answer",
+        "These words aren't in an outside tool server's answer",
+        "2 rows · outside tool server",
+      ]);
+    },
+  );
 });
 
 describe("ownTitle", () => {
