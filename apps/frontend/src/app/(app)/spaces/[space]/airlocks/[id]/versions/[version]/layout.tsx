@@ -21,7 +21,7 @@ import { clock } from "@/lib/time";
 import type { VersionForm } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
 import { VersionContext } from "@/lib/useVersion";
-import { endpointUrl, isConnector, isGateway } from "@/lib/version";
+import { afterSave, endpointUrl, headerActionsOf, isConnector, isGateway } from "@/lib/version";
 
 /**
  * One version: its header, then Graph | Details | Tools over one load of it. A gateway has no tabs:
@@ -66,9 +66,11 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
   const base = `/spaces/${spaceId}/airlocks/${id}/versions/${name}`;
   const gateway = isGateway(version);
   const connector = isConnector(version);
-  // A connector is never asked: nothing to copy, whatever the answer holds.
+  const actions = headerActionsOf(version);
   const endpoint =
-    connector || version.endpoint === null ? null : endpointUrl(version.endpoint, env.aisolateUrl);
+    actions.copyEndpoint && version.endpoint !== null
+      ? endpointUrl(version.endpoint, env.aisolateUrl)
+      : null;
   const closeEdit = () => {
     setEditing(false);
     setErrors([]);
@@ -80,7 +82,10 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
     void save(
       async (t) => {
         const saved = await api.versions.update(t, spaceId, id, form, version.updated_at);
-        return connector ? api.versions.get(t, spaceId, id, name).catch(() => saved) : saved;
+        const reread = connector
+          ? await api.versions.get(t, spaceId, id, name).catch(() => null)
+          : null;
+        return afterSave(saved, connector, reread);
       },
       (read) => {
         setData({ ...data, version: read });
@@ -109,7 +114,7 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
           !editing && (
             <>
               {/* A connector is never opened for building: the backend refuses it. */}
-              {!connector && (
+              {actions.openForBuilding && (
                 <OpenForBuilding
                   space={space}
                   version={version}

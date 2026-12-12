@@ -110,6 +110,11 @@ export function ConnectorForm({
       <Field {...problems.field("connector.toolServer")} label="Tool server">
         <select
           {...problems.control("connector.toolServer")}
+          // The sentence under the select is its description too, when it shows.
+          aria-describedby={cx(
+            "field-connector.toolServer-error field-connector.toolServer-help",
+            toolServers.length === 0 && "field-connector.toolServer-none",
+          )}
           className={fieldClass}
           value={draft.tool_server}
           onChange={(e) => setDraft({ ...draft, tool_server: e.target.value })}
@@ -132,7 +137,7 @@ export function ConnectorForm({
           )}
         </select>
         {toolServers.length === 0 && (
-          <p className="text-sm text-ink-tertiary">
+          <p id="field-connector.toolServer-none" className="text-sm text-ink-tertiary">
             {"This airlock has no tool server: add one on its Tool servers tab."}
           </p>
         )}
@@ -140,7 +145,7 @@ export function ConnectorForm({
       <Field
         {...problems.field("tools")}
         label="Tools"
-        help="The server's tools this version offers, by the names the server gives them. Only a tool the server marks read-only is ever offered."
+        help="The server's tools this version offers, one per line, by the names the server gives them. Only a tool the server marks read-only is ever offered."
       >
         <textarea
           {...problems.control("tools")}

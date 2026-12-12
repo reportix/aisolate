@@ -111,7 +111,7 @@ describe("ConnectorForm", () => {
     expect(html).toMatch(/<option value="" disabled="" selected="">Choose a tool server<\/option>/);
     expect(html).toMatch(/<textarea[^>]*id="field-tools"/);
     expect(html).toContain(
-      "The server's tools this version offers, by the names the server gives them. Only a tool the server marks read-only is ever offered.",
+      "The server's tools this version offers, one per line, by the names the server gives them. Only a tool the server marks read-only is ever offered.",
     );
   });
 
@@ -122,6 +122,9 @@ describe("ConnectorForm", () => {
     // Assert
     expect(options(html)).toEqual([]);
     expect(html).toContain("This airlock has no tool server: add one on its Tool servers tab.");
+    // The select is described by that sentence
+    expect(html).toMatch(/<select[^>]*aria-describedby="[^"]*field-connector\.toolServer-none"/);
+    expect(html).toMatch(/<p id="field-connector\.toolServer-none"/);
   });
 
   it("given_the_backends_refusals_when_shown_then_each_under_its_field", () => {

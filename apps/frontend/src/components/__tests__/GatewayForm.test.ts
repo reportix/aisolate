@@ -67,7 +67,7 @@ const checkbox = (html: string, id: string) =>
 
 describe("KindChoice", () => {
   it.each(["chat", "gateway", "connector"] as const)(
-    "givenTheKind_%s_whenRendered_thenEveryKindOfferedAndItPicked",
+    "given_the_kind_%s_when_rendered_then_every_kind_offered_and_it_picked",
     (kind) => {
       // Arrange / Act
       const html = renderToStaticMarkup(

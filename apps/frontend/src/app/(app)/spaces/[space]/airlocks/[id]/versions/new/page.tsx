@@ -52,7 +52,7 @@ export default function NewVersionPage() {
       ]);
       return { catalog, toolServers: airlock.tool_servers };
     },
-    "Could not load the models",
+    "Could not load the models and tool servers",
   );
   const { errors, setErrors, busy, save } = useSave(setBanner, toName);
   const problem = banner ?? loadBanner;

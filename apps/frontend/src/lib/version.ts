@@ -118,3 +118,25 @@ export const mainLlmOf = (v: AirlockVersion) =>
 /** Said in place of the LLM while the version's `llm` names none it sees, in the backend's words. */
 export const noLlm = (id: string) =>
   id ? `no model named ${id} in this airlock's space or globally` : "none";
+
+/**
+ * Which of a version's header actions show. A connector is never opened for building (the backend
+ * refuses it) and never asked, so it has nothing to copy whatever its answer holds; any other
+ * version copies its endpoint unless it has none.
+ */
+export const headerActionsOf = (v: AirlockVersion) => {
+  const connector = isConnector(v);
+  return { openForBuilding: !connector, copyEndpoint: !connector && v.endpoint !== null };
+};
+
+/**
+ * The version the page shows after a save. A connector's save answers without its state, which the
+ * controller reports after the save reaches the cluster, so the page reads the version again
+ * (`reread`, null when that read failed) and keeps the save's answer when it has none, since the
+ * save itself went through. Any other version's answer is whole.
+ */
+export const afterSave = (
+  saved: AirlockVersion,
+  connector: boolean,
+  reread: AirlockVersion | null,
+) => (connector && reread ? reread : saved);
