@@ -19,7 +19,9 @@ import com.reportix.aisolate.config.SpaceDocument;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -60,7 +62,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class ClusterSyncService {
+public class ClusterSyncService implements AutoCloseable {
 
   static final ResourceDefinitionContext GLOBALS = buildContext("Global", "globals");
   static final ResourceDefinitionContext SPACES = buildContext("Space", "spaces");
@@ -70,6 +72,12 @@ public class ClusterSyncService {
 
   /** Under ingress-nginx's default 60 s read timeout, so the answer still reaches the caller. */
   public static final Duration PODS_PATIENCE = Duration.ofSeconds(45);
+
+  /**
+   * How long {@link #statusOf} waits for the API server, to connect and for its answer. A page
+   * waits for that read, and its answer goes on without the state.
+   */
+  static final Duration GLANCE_PATIENCE = Duration.ofSeconds(2);
 
   /**
    * What a sync answers when the API server gave a draft back without {@code spec.draft}: it prunes
@@ -179,6 +187,12 @@ public class ClusterSyncService {
 
   /** Every apply of the Global reads it under this lock, so the last one holds the latest. */
   private final Object globalLock = new Object();
+
+  /**
+   * The client {@link #statusOf} reads with, the shared one's configuration but for its patience
+   * ({@link #glance()}); null until the first read, closed with this service.
+   */
+  private KubernetesClient glance;
 
   /** Syncs share it, a reset holds it alone: no sync applies rows it read before the reset. */
   private final ReadWriteLock resetLock = new ReentrantReadWriteLock();
@@ -609,10 +623,11 @@ public class ClusterSyncService {
 
   /**
    * The state the controller reports on the AirlockVersion of that name: its {@code status.phase}
-   * and {@code status.problems}, read with one {@code GET}, which the backend's Role allows. Empty
-   * without a cluster, when the cluster holds no such resource or the controller has written no
-   * status on it yet, and when the read fails: the state is an addition to an answer, which goes on
-   * without it. A failure is logged naming the resource and the answer's code, never its body.
+   * and {@code status.problems}, read with one {@code GET}, which the backend's Role allows, not
+   * tried again and given up after {@link #GLANCE_PATIENCE}. Empty without a cluster, when the
+   * cluster holds no such resource or the controller has written no status on it yet, and when the
+   * read fails: the state is an addition to an answer, which goes on without it. A failure is
+   * logged naming the resource and the answer's code, never its body.
    *
    * @param name the AirlockVersion's {@code metadata.name}, {@code <airlock>-<version>}
    */
@@ -623,8 +638,7 @@ public class ClusterSyncService {
     GenericKubernetesResource resource;
     try {
       resource =
-          client
-              .getObject()
+          glance()
               .genericKubernetesResources(AIRLOCK_VERSIONS)
               .inNamespace(properties.namespace())
               .withName(name)
@@ -649,6 +663,37 @@ public class ClusterSyncService {
             ? listed.stream().filter(String.class::isInstance).map(String.class::cast).toList()
             : List.of();
     return Optional.of(new AirlockVersion.ClusterStatus(phase, problems));
+  }
+
+  /**
+   * The shared client's configuration with no try again and {@link #GLANCE_PATIENCE}: the shared
+   * client tries a 5xx again ten times, about 19 seconds, and waits 10 seconds for an answer, which
+   * suit a sync and not a page. Built on the first read, from the shared client, which a cluster
+   * configures.
+   */
+  private synchronized KubernetesClient glance() {
+    if (glance == null) {
+      int patience = (int) GLANCE_PATIENCE.toMillis();
+      glance =
+          new KubernetesClientBuilder()
+              .withConfig(
+                  new ConfigBuilder(client.getObject().getConfiguration())
+                      .withRequestRetryBackoffLimit(0)
+                      .withConnectionTimeout(patience)
+                      .withRequestTimeout(patience)
+                      .build())
+              .build();
+    }
+    return glance;
+  }
+
+  /** The client of {@link #statusOf}, when one was built; the shared one is the context's. */
+  @Override
+  public synchronized void close() {
+    if (glance != null) {
+      glance.close();
+      glance = null;
+    }
   }
 
   /**

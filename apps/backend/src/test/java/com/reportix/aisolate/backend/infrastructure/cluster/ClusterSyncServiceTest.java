@@ -30,10 +30,13 @@ import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.http.RecordedRequest;
 import io.fabric8.mockwebserver.utils.BodyProvider;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -76,6 +79,12 @@ class ClusterSyncServiceTest {
       "the cluster's AirlockVersion definition is older than this backend and drops spec.draft:"
           + " apply this release's CRDs, then save again";
 
+  /** Why the controller held archive-v1 back, as its status says it. */
+  private static final String PROBLEM =
+      "AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is"
+          + " not allowed: the admin maps it in platform.egress.hosts or proxies it in"
+          + " platform.egress.proxy.domains";
+
   /** The AirlockVersion of the version summer, which guest built from v1 of hr-contracts. */
   private static final String BUILT = "hr-contracts-summer";
 
@@ -101,6 +110,9 @@ class ClusterSyncServiceTest {
   /** The client the sync under test asks this test's cluster with. */
   private KubernetesClient impatient;
 
+  /** The syncs this test made, each closed after it with the client its reads built. */
+  private final List<ClusterSyncService> syncs = new ArrayList<>();
+
   // The backend's client tries a 5xx again ten times, after 100 ms and then twice as long each
   // time up to 3.2 s: about 19 seconds for every request of a test whose API server keeps
   // failing. This one gives up at once, and fails the same way.
@@ -117,6 +129,7 @@ class ClusterSyncServiceTest {
 
   @AfterEach
   void closeTheImpatientClient() {
+    syncs.forEach(ClusterSyncService::close);
     impatient.close();
   }
 
@@ -750,11 +763,7 @@ class ClusterSyncServiceTest {
   void givenAVersionHeldBack_whenItsStatusIsRead_thenInvalidWithItsProblems()
       throws InterruptedException {
     // Arrange: the controller held archive-v1 back for its tool server's host
-    String problem =
-        "AirlockVersion archive-v1: toolServers[archive].url: the host archive.internal.example is"
-            + " not allowed: the admin maps it in platform.egress.hosts or proxies it in"
-            + " platform.egress.proxy.domains";
-    createWithStatus("archive-v1", Map.of("phase", "Invalid", "problems", List.of(problem)));
+    createWithStatus("archive-v1", reported(1L, "Invalid"));
     ClusterSyncService sync = syncOf();
     received();
 
@@ -762,7 +771,7 @@ class ClusterSyncServiceTest {
     Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
 
     // Assert: one GET of that resource, the Role's verb
-    assertThat(status).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(problem)));
+    assertThat(status).contains(new AirlockVersion.ClusterStatus("Invalid", List.of(PROBLEM)));
     assertThat(received().stream().map(ClusterSyncServiceTest::line))
         .containsExactly("GET " + VERSIONS + "/archive-v1");
   }
@@ -811,8 +820,56 @@ class ClusterSyncServiceTest {
     // Assert
     assertThat(status).isEmpty();
     assertThat(output)
-        .contains("the state of AirlockVersion archive-v1 could not be read")
+        .contains("the state of AirlockVersion archive-v1 could not be read: HTTP 500")
         .doesNotContain("the-answers-own-body");
+  }
+
+  // A page waits for this read: a failure is not tried again, as the shared client tries a 5xx
+  // again for about 19 seconds, and an API server slow to answer is given up after a while.
+  @Test
+  void givenTheSharedClientRetries_whenTheServerFails_thenTheStateIsAskedOnce()
+      throws InterruptedException {
+    // Arrange: the sync over a client as patient as the backend's
+    server
+        .expect()
+        .get()
+        .withPath(VERSIONS + "/archive-v1")
+        .andReturn(500, "{\"message\":\"failed\"}")
+        .always();
+    ClusterSyncService sync = syncOver(client);
+    received();
+
+    // Act
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+
+    // Assert
+    assertThat(status).isEmpty();
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .containsExactly("GET " + VERSIONS + "/archive-v1");
+  }
+
+  @Test
+  void givenAnApiServerSlowToAnswer_whenTheStateIsRead_thenGivenUpWithinItsPatience() {
+    // Arrange: an answer that comes after the client's own request timeout
+    createWithStatus("archive-v1", reported(1L, "Ready"));
+    server
+        .expect()
+        .get()
+        .delay(5, TimeUnit.SECONDS)
+        .withPath(VERSIONS + "/archive-v1")
+        .andReturn(200, inCluster("archive-v1"))
+        .always();
+    ClusterSyncService sync = syncOver(client);
+
+    // Act
+    long started = System.nanoTime();
+    Optional<AirlockVersion.ClusterStatus> status = sync.statusOf("archive-v1");
+    Duration waited = Duration.ofNanos(System.nanoTime() - started);
+
+    // Assert: before the answer comes, which the shared client, patient for 10 seconds, would wait
+    // for
+    assertThat(status).isEmpty();
+    assertThat(waited).isLessThan(Duration.ofSeconds(4));
   }
 
   /**
@@ -911,20 +968,28 @@ class ClusterSyncServiceTest {
 
   /** The sync of hr-acme over this test's cluster, its airlock hr-contracts holding these rows. */
   private ClusterSyncService syncOf(Row... rows) {
+    return syncOver(impatient, rows);
+  }
+
+  /** {@link #syncOf} with this client as the backend's shared one. */
+  private ClusterSyncService syncOver(KubernetesClient shared, Row... rows) {
     when(spaces.list()).thenReturn(List.of(SPACE));
     when(spaces.require("hr-acme")).thenReturn(SPACE);
     when(airlocks.list("hr-acme")).thenReturn(List.of(CONTRACTS));
     when(versions.listInSpace("hr-acme")).thenReturn(List.of(rows));
     when(globals.document()).thenReturn(GlobalDocument.empty());
-    return new ClusterSyncService(
-        new ClusterProperties("aisolate"),
-        new StaticListableBeanFactory(Map.of("client", impatient))
-            .getBeanProvider(KubernetesClient.class),
-        spaces,
-        airlocks,
-        versions,
-        globals,
-        event -> {});
+    ClusterSyncService sync =
+        new ClusterSyncService(
+            new ClusterProperties("aisolate"),
+            new StaticListableBeanFactory(Map.of("client", shared))
+                .getBeanProvider(KubernetesClient.class),
+            spaces,
+            airlocks,
+            versions,
+            globals,
+            event -> {});
+    syncs.add(sync);
+    return sync;
   }
 
   /** The database holds legal-acme beside hr-acme, its airlock legal-briefs holding these rows. */
@@ -1028,6 +1093,18 @@ class ClusterSyncServiceTest {
         .inNamespace("aisolate")
         .resource(resource)
         .create();
+  }
+
+  /**
+   * A status as the controller writes it for the spec of that generation, held back for {@link
+   * #PROBLEM} or not as the phase says; without observedGeneration for null.
+   */
+  private static Map<String, Object> reported(Long observedGeneration, String phase) {
+    Map<String, Object> status = new LinkedHashMap<>();
+    status.put("phase", phase);
+    status.put("problems", phase.equals("Invalid") ? List.of(PROBLEM) : List.of());
+    if (observedGeneration != null) status.put("observedGeneration", observedGeneration);
+    return status;
   }
 
   /** The AirlockVersion the cluster holds under that name; null for none. */
