@@ -320,11 +320,82 @@ describe("an outside tool server's evidence", () => {
     expect(card).toBe(`From headcount · planned. ${VALUE}`);
   });
 
-  it("given_a_computed_figure_with_an_outside_operand_when_carded_then_the_note", () => {
-    // Arrange: one operand from the governed rows of ev-2, the other from the outside rows
+  it.each<[string, string, string]>([
+    // Every operand is the server's: Decision 11's words
+    ["all_outside", "ev-9", VALUES],
+    // The governed operand of ev-2 is AIsolate's own, never the server's: the note claims some alone
+    [
+      "mixed_with_a_governed_one",
+      "ev-2",
+      "Some of its values are the outside tool server archive's: whom, when and unit were not checked.",
+    ],
+  ])(
+    "given_a_computed_figure_with_an_outside_operand_%s_when_carded_then_the_note",
+    (_, other, note) => {
+      // Arrange: the first operand from `other`, the second from the outside rows
+      const figure = {
+        display: "12",
+        status: "computed" as const,
+        computed: {
+          op: "subtract",
+          of: [
+            { evidence: other, column: "granted", value: "30" },
+            { evidence: "ev-9", column: "taken", value: "18" },
+          ],
+        },
+      };
+
+      // Act
+      const card = figureCard(figure, ctx);
+
+      // Assert
+      expect(card).toBe(`Difference: granted 30 − taken 18. ${note}`);
+    },
+  );
+
+  it.each<[string, () => string, string]>([
+    [
+      "figure",
+      () =>
+        figureCard(
+          {
+            display: "42",
+            status: "mismatch",
+            reason: "the row has no such concept",
+            source: { evidence: "ev-9", entity: "planning.headcount", column: "planned" },
+          },
+          ctx,
+        ),
+      "This doesn't match its source: the row has no such concept.",
+    ],
+    [
+      "table",
+      () =>
+        tableCard(
+          { ...topTwo, evidence: "ev-9", status: "mismatch", reason: "the rows are out of order" },
+          ctx,
+        ),
+      "This table doesn't match its source: the rows are out of order.",
+    ],
+  ])(
+    "given_a_mismatched_%s_over_outside_evidence_when_carded_then_its_source_is_the_servers_answer",
+    (_, card, said) => {
+      // Arrange / Act: "The value is the server's" would read as vouching for the mismatched value
+      const shown = card();
+
+      // Assert
+      expect(shown).toBe(
+        `${said} Its source is the outside tool server archive's answer: whom, when and unit were not checked.`,
+      );
+    },
+  );
+
+  it("given_a_mismatched_computation_over_outside_and_governed_evidence_when_carded_then_part_of_its_source", () => {
+    // Arrange: the governed operand of ev-2 is AIsolate's own, never the server's answer
     const figure = {
       display: "12",
-      status: "computed" as const,
+      status: "mismatch" as const,
+      reason: "the row has no such concept",
       computed: {
         op: "subtract",
         of: [
@@ -338,7 +409,9 @@ describe("an outside tool server's evidence", () => {
     const card = figureCard(figure, ctx);
 
     // Assert
-    expect(card).toBe(`Difference: granted 30 − taken 18. ${VALUES}`);
+    expect(card).toBe(
+      "This doesn't match its source: the row has no such concept. Part of its source is the outside tool server archive's answer: whom, when and unit were not checked.",
+    );
   });
 
   it("given_a_computed_figure_over_two_outside_tool_servers_when_carded_then_both_are_named", () => {

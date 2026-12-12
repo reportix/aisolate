@@ -458,16 +458,30 @@ const servers = (ids: string[]) =>
     : `the outside tool servers ${ids.map((id) => `${id}'s`).join(" and ")}`;
 
 /**
- * A card ended with the note of what was not checked: "The value is …" for one cell's figure, "Its
- * values are …" for a computation over cells and for a table; the card unchanged when none of its
- * evidence is an outside tool server's. The answer's line that every figure was checked stays: it
- * remains true, and this says what was not.
+ * A card ended with the note of what was not checked, never claiming for the server what is
+ * AIsolate's own: "The value is …" for one cell's figure; "Its values are …" for a computation over
+ * cells and for a table, "Some of its values are …" when a governed operand is among them; "Its
+ * source is …'s answer" for a mismatch, so the note does not read as vouching for the value. The
+ * card is unchanged when none of its evidence is an outside tool server's. The answer's line that
+ * every figure was checked stays: it remains true, and this says what was not.
  */
-function withNote(card: string, evidence: string[], ctx: Context, one: boolean): string {
+function withNote(
+  card: string,
+  evidence: string[],
+  ctx: Context,
+  stands: "value" | "values" | "source",
+): string {
   const ids = outsideOf(evidence, ctx);
   if (ids.length === 0) return card;
-  const note = `${one ? "The value is" : "Its values are"} ${servers(ids)}: ${NOT_CHECKED}`;
-  return `${card.endsWith(".") ? card : `${card}.`} ${note}`;
+  const whose = servers(ids);
+  const some = evidence.some((id) => ctx.outside(id) === null);
+  const many = ids.length > 1;
+  const said = {
+    value: `The value is ${whose}`,
+    values: `${some ? "Some of its values are" : "Its values are"} ${whose}`,
+    source: `${some ? "Part of its source is" : many ? "Its sources are" : "Its source is"} ${whose} answer${many ? "s" : ""}`,
+  }[stands];
+  return `${card.endsWith(".") ? card : `${card}.`} ${said}: ${NOT_CHECKED}`;
 }
 
 /** A sourced cell in words: "From compensation · Elena Varga · gross salary". */
@@ -583,7 +597,9 @@ export function plainReason(reason: string, ctx: Context): string {
 export function figureCard(f: Omit<Figure, "id">, ctx: Context): string {
   const card = cardWords(f, ctx);
   // A figure the model typed stands on no evidence: its card says so, and nothing else.
-  return f.status === "unsourced" ? card : withNote(card, evidenceOfFigure(f), ctx, !f.computed);
+  if (f.status === "unsourced") return card;
+  const stands = f.status === "mismatch" ? "source" : f.computed ? "values" : "value";
+  return withNote(card, evidenceOfFigure(f), ctx, stands);
 }
 
 function cardWords(f: Omit<Figure, "id">, ctx: Context): string {
@@ -630,7 +646,12 @@ export function tableCard(t: Table, ctx: Context): string {
     t.status !== "mismatch"
       ? `Rows of ${lower(read)}`
       : `This table doesn't match its source: ${t.reason ? plainReason(t.reason, ctx) : "the check failed"}`;
-  return withNote(card, t.evidence ? [t.evidence] : [], ctx, false);
+  return withNote(
+    card,
+    t.evidence ? [t.evidence] : [],
+    ctx,
+    t.status === "mismatch" ? "source" : "values",
+  );
 }
 
 /**

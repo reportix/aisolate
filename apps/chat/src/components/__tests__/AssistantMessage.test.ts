@@ -258,6 +258,61 @@ describe("AssistantMessage", () => {
     expect(text(html)).toContain("1Headcount · 2 rows · outside tool server archive");
   });
 
+  it.each<[string, Partial<Message>, string]>([
+    [
+      "table",
+      {
+        segments: [{ table: "t1" }],
+        figures: [],
+        tables: [
+          {
+            id: "t1",
+            status: "sourced",
+            evidence: "ev-1",
+            entity: "planning.headcount",
+            columns: ["planned"],
+            rows: [
+              [
+                {
+                  display: "42",
+                  value: "42",
+                  status: "sourced",
+                  source: { evidence: "ev-1", entity: "planning.headcount", column: "planned" },
+                },
+              ],
+            ],
+          },
+        ],
+      },
+      "Its values are the outside tool server archive's",
+    ],
+    [
+      "quote",
+      {
+        segments: [{ text: "The minutes say " }, { quote: "q1" }, { text: "." }],
+        figures: [],
+        quotes: [
+          { id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "the plan holds 42" },
+        ],
+        provenance: { status: "no_figures", sourced: 0, computed: 0, unsourced: 0, mismatch: 0 },
+      },
+      "Quoted from the outside tool server archive's answer",
+    ],
+  ])(
+    "given_a_%s_of_an_outside_tool_server_when_shown_then_its_marker_names_it",
+    (_, grounding, card) => {
+      // Arrange
+      const [, message] = outsideHeadcount;
+
+      // Act
+      const html = render({ ...message, ...grounding });
+
+      // Assert
+      expect(labels(html)).toEqual(["Source 1, from an outside tool server"]);
+      expect(text(html)).toContain(card);
+    },
+  );
+
   it("given_an_answer_of_governed_figures_when_shown_then_its_marker_names_no_outside_tool_server", () => {
     // Arrange
     const [, message] = elenaSalary;

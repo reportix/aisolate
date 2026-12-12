@@ -189,6 +189,46 @@ describe("messagesFrom", () => {
     );
   });
 
+  it.each<[string, Partial<AnswerDocument>, string]>([
+    // A kept answer's evidence names no call and no columns: rows, the form most outside results take
+    ["no_quote_cites_it", {}, "2 rows · outside tool server archive"],
+    [
+      "a_quote_cites_it",
+      {
+        segments: [{ quote: "q1" }],
+        figures: [],
+        quotes: [{ id: "q1", status: "quoted", evidence: "ev-1", index: 1, text: "42 people" }],
+      },
+      "2 passages · outside tool server archive",
+    ],
+  ])(
+    "given_a_kept_answer_of_outside_evidence_%s_when_read_then_its_source_row",
+    (_, grounding, detail) => {
+      // Arrange
+      const kept: AnswerDocument = {
+        ...salary,
+        ...grounding,
+        evidence: [
+          {
+            id: "ev-1",
+            source: "archive/read_headcount",
+            name: "planning.headcount",
+            rows: 2,
+            data_source: "archive",
+            outside: true,
+          },
+        ],
+      };
+      const [, answer] = messagesFrom([{ ...READ.exchanges[0], answer: kept }], ID);
+
+      // Act
+      const [row] = sourceRows(answer, ["ev-1"]);
+
+      // Assert
+      expect(row.detail).toBe(detail);
+    },
+  );
+
   it("givenAnAnswerThatGatheredNoEvidence_whenRead_thenItIsUngroundedAsTheDoneEventSaysIt", () => {
     // Arrange
     const plain: AnswerDocument = {
