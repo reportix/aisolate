@@ -69,25 +69,14 @@ def test_given_each_form_of_the_connector_when_read_as_the_other_then_refused():
 
 
 def test_given_no_text_when_read_then_it_is_not_passages():
-    # Act
-    read = evidence.outside_passages(None)
-
-    # Assert
-    assert read is None
-
-
-@pytest.mark.parametrize("written", ["1e9999999999999999999", "-1e-9999999999999999999"])
-def test_given_a_decimal_no_decimal_holds_in_a_member_it_does_not_know_when_read_then_read_as_java_reads_it(written):
-    # Arrange: the base with a member note that Jackson reads and a Decimal refuses (measured on the Java airlock:
-    # OutsidePassages.read takes both)
-    text = _case_text("a-connectors-passages")[:-1] + ',"note":' + written + "}"
+    # Arrange: no text
+    text = None
 
     # Act
     read = evidence.outside_passages(text)
 
-    # Assert: read, never raised, though a Decimal of it would raise
-    assert read is not None
-    assert len(read.passages) == 2
+    # Assert
+    assert read is None
 
 
 def test_given_passages_read_when_printed_then_their_counts_alone_and_no_text():

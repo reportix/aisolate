@@ -2082,7 +2082,10 @@ The form, member by member:
   not know too: `nested-past-the-readers-depth` nests a member `note` 600 arrays deep, which Jackson's default limit
   refuses in Java and the Python reader's own limit refuses past 500 levels, and
   `a-number-of-1001-digits-in-a-member-it-does-not-know` gives `note` an integer of 1,001 digits, which Jackson's own
-  limit and the Python reader's refuse. Each refuses the whole result, though the member is never read.
+  limit and the Python reader's refuse. Each refuses the whole result, though the member is never read. A number in a
+  member it does not know is never read as a value, whatever its exponent
+  (`an-exponent-past-every-decimal-in-a-member-it-does-not-know`, `1e1000000000000000000`, which a Python `Decimal`
+  refuses), so the Python reader keeps each decimal as its source text.
 - `entity` and `data_source`: strings (`entity-absent`, `entity-not-text`, `data-source-not-text`).
 - `passages`: an array of strings. A passage is text whatever it looks like: one holding JSON, even
   `{"self":true,"row":"r1"}`, is read as its text, never as a row or a mark (`a-passage-holding-json`). An object,
