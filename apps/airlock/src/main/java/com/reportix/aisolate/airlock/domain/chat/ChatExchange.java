@@ -160,8 +160,8 @@ final class ChatExchange implements Exchange {
   private final Map<String, String> toolResultsForModel = new LinkedHashMap<>();
 
   /**
-   * What each call that returned rows returned, by tool and arguments: a repeat is answered from
-   * it.
+   * What each call that returned evidence returned, by tool and arguments: a repeat is answered
+   * from it.
    */
   private final Map<String, String> answeredCalls = new HashMap<>();
 
@@ -721,9 +721,9 @@ final class ChatExchange implements Exchange {
    * caption, the audit line and the pod's log, its events carrying its lender for the line. The
    * lending entry is asked for the tool by the lending version's name for it, as the current user,
    * within the smaller of {@link #CALL_TIMEOUT} and the time left, and never asked again: its
-   * failure is the call's, as an own tool's is. A connector's result is read by {@link
-   * OutsideRows}, by the lender's kind as {@code borrowed.json} names it, never by what the result
-   * holds.
+   * failure is the call's, as an own tool's is. A connector's result is read by {@link OutsideRows}
+   * or {@link OutsidePassages}, by the lender's kind as {@code borrowed.json} names it, never by
+   * what the result holds.
    *
    * @param lending the entry of borrowed.json the exchange read as it opened
    * @throws ExchangeDeadlineExceededException the exchange's budget was spent before the call,
@@ -785,7 +785,7 @@ final class ChatExchange implements Exchange {
     return toolName + ARGUMENTS_KEY.writeValueAsString(toolArguments);
   }
 
-  /** The tool call itself, under its span: the rows it returned, or the failure. */
+  /** The tool call itself, under its span: the rows or passages it returned, or the failure. */
   private String callTool(
       String callId,
       String toolName,
@@ -801,18 +801,23 @@ final class ChatExchange implements Exchange {
       ToolEvidence returned;
       boolean more = false;
       if (outside) {
-        // A connector's result in its one form, or none: nothing in it may set one of AIsolate's
-        // marks
-        OutsideRows read = OutsideRows.read(evidenceJson);
-        if (read == null) {
-          return unreadableResult(callId, toolName, lender);
+        // A connector's result in one of its two forms, rows or passages, or none: nothing in it
+        // may set one of AIsolate's marks
+        OutsideRows rows = OutsideRows.read(evidenceJson);
+        if (rows == null) {
+          OutsidePassages passages = OutsidePassages.read(evidenceJson);
+          return passages == null
+              ? unreadableResult(callId, toolName, lender)
+              : passagesResult(
+                  callId, toolName, lender, toolArguments, evidenceJson, passages, span, started);
         }
-        returned = read.evidence();
-        more = read.more();
+        returned = rows.evidence();
+        more = rows.more();
       } else {
         returned = ToolEvidence.read(evidenceJson);
-        if (returned == null) {
-          // The text null reads as no evidence at all: no more readable than text that is no JSON
+        // The text null reads as no evidence at all, no more readable than text that is no JSON;
+        // passages come from a connector alone (design 6.1)
+        if (returned == null || ToolEvidence.holdsPassages(evidenceJson)) {
           return unreadableResult(callId, toolName, lender);
         }
       }
@@ -906,6 +911,89 @@ final class ChatExchange implements Exchange {
       // Never rethrown: the parser quotes the text it choked on, and that text holds rows.
       return unreadableResult(callId, toolName, lender);
     }
+  }
+
+  /**
+   * A connector's passages as the call's evidence: the second way passages enter an exchange, a
+   * tool's result's alone. Never through {@link #addEvidence}, which is the handlers' and closes
+   * with the context stage: nothing reaches this but the call's own path, so no handler can add
+   * evidence once the model was told the context. Their text reaches the model, the verifiers (the
+   * result as the connector wrote it) and the answer's quotes, and no event, line, log line or
+   * span: those hold their number, and the line their hash.
+   *
+   * @param read the result as {@link OutsidePassages} read it, by the lender's kind in
+   *     borrowed.json
+   * @return what the model is shown: the evidence id, {@code more} when the connector cut the
+   *     result, then each passage with its index
+   * @throws ExchangeDeadlineExceededException the exchange's budget went while the call was running
+   */
+  private String passagesResult(
+      String callId,
+      String toolName,
+      Lender lender,
+      Map<String, Object> toolArguments,
+      String evidenceJson,
+      OutsidePassages read,
+      Observation span,
+      long started) {
+    String evidenceId = "ev-" + (browserEvidence.size() + 1);
+    int count = read.passages().size();
+    // The browser learns how many passages and from which tool server, never their text
+    ChatEvent.Evidence forBrowser =
+        new ChatEvent.Evidence(
+            evidenceId,
+            callId,
+            toolName,
+            read.entity(),
+            count,
+            List.of(),
+            null,
+            null,
+            null,
+            read.dataSource(),
+            true,
+            null,
+            RowsHash.ofPassages(read.passages()),
+            true); // passages, which the line counts as passages
+    browserEvidence.add(forBrowser);
+    eventSink.accept(forBrowser);
+    retained.put(evidenceId, new Evidence(evidenceId, toolName, evidenceJson, lender.airlock()));
+    // A tool's passage has no title and no section: a quote of it is checked as a document's
+    List<Passage> passages = new ArrayList<>(count);
+    read.passages().forEach(text -> passages.add(new Passage(null, null, text)));
+    citablePassages.put(
+        evidenceId, new Grounding.Passages(evidenceId, List.copyOf(passages), true));
+    ExchangeTracing.tag(span, ExchangeTracing.PASSAGES, count);
+    log.info(
+        "tool_called tool={} passages={} evidence={} ms={}",
+        toolName,
+        count,
+        evidenceId,
+        millisSince(started));
+    // As for rows: the evidence is recorded first, then the exchange ends on a spent budget
+    if (outOfTime()) {
+      throw new ExchangeDeadlineExceededException();
+    }
+    Map<String, Object> forModel = new LinkedHashMap<>();
+    forModel.put("evidence_id", evidenceId);
+    if (read.more()) {
+      // Before the passages, so the model reads it before the list: a cut list is not the whole
+      // (design 6.1)
+      forModel.put("more", true);
+    }
+    List<Map<String, Object>> shownPassages = new ArrayList<>(count);
+    int index = 0;
+    for (String text : read.passages()) {
+      Map<String, Object> shownPassage = new LinkedHashMap<>();
+      shownPassage.put("index", ++index);
+      shownPassage.put("text", text);
+      shownPassages.add(shownPassage);
+    }
+    forModel.put("passages", shownPassages);
+    String shown = jsonMapper.writeValueAsString(forModel);
+    toolResultsForModel.put(evidenceId, shown);
+    answeredCalls.put(callKey(toolName, toolArguments), shown);
+    return shown;
   }
 
   /** A call whose result is no evidence: failed, and the model told so in a fixed sentence. */

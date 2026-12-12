@@ -2001,14 +2001,14 @@ What is pinned:
   needed lists or, `borrowed.json` lending none of them, not. A borrowed call the model asks for once the time is spent
   is neither told nor sent, so no entry on the line blames a lending airlock that was never asked.
 - **A connector's rows** (`a-connectors-rows`, `a-connectors-cut-rows`, `the-same-claim-on-an-airlocks-rows`,
-  `the-kind-is-the-files`, `a-connectors-passages`, `a-connectors-row-with-self`, `a-connectors-result-with-labels`,
-  `a-connectors-empty-result`, `a-connectors-failed-call`, `outside-is-false-for-the-rest`): a lender is a connector by
-  its `kind` in `borrowed.json`, never by its result, so an airlock's result holding `truncated`, `outside` and `kind`
-  is read and judged as any airlock's (`the-kind-is-the-files`). A connector is listed and called as any lending
-  airlock is, at its address with its secret. Its result is read in the one form a connector writes rows
-  (`lending/outside-rows.json`); anything else from it, its passages, a row holding `self` and labels among them, is
-  `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of it, which is in no
-  event and no line, nor, in the Java runner, anything printed (`a-connectors-passages`, `a-connectors-row-with-self`,
+  `the-kind-is-the-files`, `a-connectors-row-with-self`, `a-connectors-result-with-labels`, `a-connectors-empty-result`,
+  `a-connectors-failed-call`, `outside-is-false-for-the-rest`): a lender is a connector by its `kind` in
+  `borrowed.json`, never by its result, so an airlock's result holding `truncated`, `outside` and `kind` is read and
+  judged as any airlock's (`the-kind-is-the-files`). A connector is listed and called as any lending airlock is, at its
+  address with its secret. Its result is read in the one form a connector writes rows (`lending/outside-rows.json`) or
+  the one it writes passages (`lending/outside-passages.json`, below); anything else from it, a row holding `self` and
+  labels among them, is `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of
+  it, which is in no event and no line, nor, in the Java runner, anything printed (`a-connectors-row-with-self`,
   `a-connectors-result-with-labels`). The model is told its rows as an airlock's, `{"evidence_id","row_count","rows"}`,
   with `"more": true` after `row_count`, before the rows, when the connector cut them (`a-connectors-cut-rows`), and
   never otherwise. Its evidence event says `outside` `true`, names the tool server as its `data_source` and holds no
@@ -2021,14 +2021,45 @@ What is pinned:
   `obligations_hash` and `sql_hash` `null`, and its rows by their `rows_hash`; a failed call keeps its connector lender
   and names no data source (`a-connectors-failed-call`: the connector's fixed sentence with `isError`, which the model
   is told). Its empty result is an evidence of 0 rows, and the answer `I don't know` (`a-connectors-empty-result`).
+- **A connector's passages** (`a-connectors-passages`, `a-quote-not-in-the-passage`, `a-connectors-cut-passages`,
+  `a-connectors-passages-escaped`, `a-document-and-a-tools-passages`, `an-answer-from-passages-in-prose`,
+  `an-airlocks-passages`, `a-governed-figure-an-outside-figure-and-an-outside-quote`): a connector's passages, by its
+  `kind` in `borrowed.json`, are read as the call's evidence under its `ev-n`, the second way passages enter an exchange
+  beside a context-preparation handler's. Its evidence event counts the passages in `row_count`, holds `columns` `[]`
+  and no rule version, rules or query hash, names the tool server as its `data_source` and says `outside` `true`. The
+  model is told `{"evidence_id","passages":[{"index","text"}]}`, with no `row_count`; a quote of a passage is checked as
+  a document's, its words in that one passage, and is `quoted` with no `title` and no `section`, which a tool's passage
+  has not. The line's entry has `rows` `null` and `passages`, their number, right after it, and the passages by their
+  `rows_hash`, the connector's own (`RowsHash.ofPassages`, the hash its `tool_call` line holds for the call). A passage
+  nobody quoted is in no event and no line, nor, in the Java runner, anything printed (`a-connectors-passages`). A quote
+  whose words the passage does not hold is a `mismatch`, `these words are not in ev-1, passage 2`, and the line's
+  `figures` count none, since a quote is no figure (`a-quote-not-in-the-passage`). The model is told `"more": true`
+  right after `evidence_id`, before the passages, when the connector cut them (`a-connectors-cut-passages`), and never
+  otherwise. A passage is told as JSON writes it, letters past ASCII as they are and a control character escaped, and
+  hashed as text alike (`a-connectors-passages-escaped`). A document's passages and a tool's sit in one exchange, each
+  quoted under its own evidence: the handler's first, `call_id` `null` and `outside` `false`, quoted with its title and
+  section, then the tool's; the line holds the tool's call alone (`a-document-and-a-tools-passages`). An answer from
+  passages in prose, with no digit, stands as written, with no figure, no quote and `provenance` `no_figures`, and the
+  model is not asked for the format (`an-answer-from-passages-in-prose`). From an airlock, passages are no evidence:
+  `budget`'s result in the passages form is `failed`, the model told `Error: the tool server returned an unreadable
+  result` and nothing of it, the answer `I don't know`, and its entry keeps its `lender` of `kind` `airlock` and its
+  error, every other field `null` (`an-airlocks-passages`). One answer holds a governed figure, an outside figure and an
+  outside quote within the three calls an exchange may make
+  (`a-governed-figure-an-outside-figure-and-an-outside-quote`): the own tool's cell sourced under its rule, a
+  connector's cell sourced and a connector's passage quoted, the digits inside the quote not unsourced; `outside`
+  `false` on the own tool's evidence and `true` on the connector's two; the line's three entries, the own call with its
+  rule, the connector's rows (`rows` 3) and the connector's passage (`rows` `null`, `passages` 1).
 
-What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach
-of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
+What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach of
+`Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
 `aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
-`aisolate.lender` (Java `AgentLoopServiceTest`); a connector's cut result repeated, `more` included, its connector
-asked once, and nothing of a connector's refused result in the log (Java `AgentLoopServiceTest`); the secret and the
-token in no log line and no exception's message, and a refused connection or a name that does not resolve read as no
-answer (Java `HttpLendersTest`).
+`aisolate.lender` (Java `AgentLoopServiceTest`); a connector's cut result repeated, `more` included, its connector asked
+once, and nothing of a connector's refused result in the log; a connector's cut passages repeated, `more` included, its
+connector asked once; a call's span counting a connector's passages in `aisolate.passages`, with no `aisolate.rows`; a
+verifier's `addEvidence` refused beside a tool's passages, which stand; and an own tool's result holding passages
+refused too, a `passages` given twice read as its last (Java `AgentLoopServiceTest`); the secret and the token in no log
+line and no exception's message, and a refused connection or a name that does not resolve read as no answer (Java
+`HttpLendersTest`).
 
 ## lending/outside-rows.json
 
@@ -2076,8 +2107,8 @@ the result is never read as a kind or a mark, since the lender's kind comes from
 twice, in any object, makes the result unreadable, in both readers (`rows-twice-self-in-the-first`,
 `rows-twice-self-in-the-last`, `a-member-twice-in-a-row`, `a-member-twice-in-a-nested-value`, `row-count-twice`).
 Anything else is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for
-two passages, unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's
-message quotes the text, and the text holds rows.
+two passages, which `OutsidePassages` reads, `lending/outside-passages.json`) and passages beside rows. Neither reader
+logs the text nor raises: a parser's message quotes the text, and the text holds rows.
 
 The base text, the case `a-connectors-rows`, is `ConnectorResults`' own text for two records of `search_minutes` from
 the tool server `archive`, `78000.00` as written; every other case is the base, or for

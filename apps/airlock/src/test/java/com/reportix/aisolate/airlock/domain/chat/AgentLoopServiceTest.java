@@ -2371,6 +2371,42 @@ class AgentLoopServiceTest {
         .text();
   }
 
+  /**
+   * What archive's connector answers when its tool server returned these text blocks, as {@link
+   * ConnectorResults} writes it.
+   */
+  private static ConnectorResults.Passages minutes(String... texts) {
+    List<Map<String, Object>> blocks =
+        Arrays.stream(texts)
+            .map(text -> Map.<String, Object>of("type", "text", "text", text))
+            .toList();
+    JsonNode server = JsonMapper.shared().valueToTree(Map.of("content", blocks));
+    return (ConnectorResults.Passages)
+        ConnectorResults.convert("search_minutes", "archive", server);
+  }
+
+  /** A final answer in the answer format, its {@code {q1}} these words of the passage named. */
+  private static String quoting(String text, String evidence, int index, String words) {
+    return "{\"text\":\""
+        + text
+        + "\",\"figures\":[],\"quotes\":[{\"id\":\"q1\",\"passage\":{\"evidence\":\""
+        + evidence
+        + "\",\"index\":"
+        + index
+        + "},\"text\":\""
+        + words
+        + "\"}],\"dont_know\":false}";
+  }
+
+  /** archive, a connector by borrowed.json, lent to the version and answering these passages. */
+  private AirlockDefinition borrowArchivesMinutes(ConnectorResults.Passages found) {
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    lenders
+        .lending(FakeLenders.ARCHIVE)
+        .tool("archive", "search_minutes", QUERY_SCHEMA, args -> found.text());
+    return TestAirlocks.workforceCost("estimate_cost", "archive/search_minutes");
+  }
+
   /** The tool results a prompt holds, in the order the model was given them. */
   private static List<String> toolResults(Prompt prompt) {
     List<String> results = new ArrayList<>();
@@ -2968,6 +3004,72 @@ class AgentLoopServiceTest {
     assertThat(entry.path("error").asString()).isEqualTo("failed");
   }
 
+  static Stream<Arguments> airlocksResultsWithPassages() {
+    String rowsAndPassages =
+        "{\"entity\":\"x\",\"row_count\":1,\"columns\":[],\"rows\":[],\"passages\":[\"Memo.\"]}";
+    return Stream.of(
+        arguments(named("own", "estimate_cost"), "estimate_cost", null, rowsAndPassages, true),
+        arguments(
+            named("borrowed from an airlock", "hr-contracts__read_headcount"),
+            "hr-contracts/read_headcount",
+            HR_CONTRACTS_V2,
+            rowsAndPassages,
+            true),
+        // A member given twice is read as its last, as a last-wins reader (the Python airlock's
+        // dict) reads it, so the two runtimes agree
+        arguments(
+            named("own, passages twice, the last not null", "estimate_cost"),
+            "estimate_cost",
+            null,
+            "{\"entity\":\"x\",\"row_count\":0,\"passages\":null,\"passages\":[\"Memo.\"]}",
+            true),
+        arguments(
+            named("own, passages twice, the last null", "estimate_cost"),
+            "estimate_cost",
+            null,
+            "{\"entity\":\"x\",\"row_count\":0,\"rows\":[],\"passages\":[\"Memo.\"],\"passages\":null}",
+            false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("airlocksResultsWithPassages")
+  void givenAnAirlocksResultWithPassages_whenRun_thenItIsAnUnreadableResult(
+      String calledAs, String tool, Lender lender, String result, boolean refused) {
+    // Arrange: both tools answer the result; passages come from a connector alone (design 6.1)
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "hr-contracts/read_headcount");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> result);
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> result);
+    model.toolCall(calledAs, "{}").answer("Payroll has 40 people.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: refused, a failed call told the fixed sentence; else an empty evidence, as today.
+    // Either way I don't know, and the passage in no event and no line
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactlyElementsOf(
+            refused
+                ? List.of(
+                    new ChatEvent.ToolError(
+                        "call-1", tool, ToolCallFailedException.FAILED, null, lender))
+                : List.of());
+    assertThat(toolResults(model.prompts().get(1)))
+        .containsExactly(
+            refused
+                ? "Error: the tool server returned an unreadable result"
+                : "{\"evidence_id\":\"ev-1\",\"row_count\":0,\"rows\":[]}");
+    assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).hasSize(refused ? 0 : 1);
+    assertThat(answerText()).isEqualTo(ChatExchange.I_DONT_KNOW);
+    assertThat(events.toString()).doesNotContain("Memo.");
+    assertThat(audit.lines()).singleElement().asString().doesNotContain("Memo.");
+  }
+
   @Test
   void
       givenACutConnectorResult_whenTheModelRepeatsTheCall_thenTheRepeatSaysMoreAndTheConnectorIsAskedOnce() {
@@ -3107,6 +3209,117 @@ class AgentLoopServiceTest {
   }
 
   @Test
+  void
+      givenAConnectorsPassages_whenAVerifierAddsEvidence_thenTheAdditionIsRefusedAndTheToolsPassagesStand() {
+    // Arrange: a context handler keeps the exchange, and a verifier uses it to add evidence once
+    // the tool's passages came in by the call's own path
+    AirlockDefinition airlock =
+        borrowArchivesMinutes(minutes("The board met.", "Travel was approved."));
+    AtomicReference<Exchange> stashed = new AtomicReference<>();
+    handlers
+        .contextPreparation("Stasher", 1, (exchange, aisolate) -> stashed.set(exchange))
+        .verifier(
+            "Late",
+            1,
+            (answer, evidence, aisolate) -> {
+              stashed.get().addEvidence("late", List.of(new Passage("t", "s", "b")));
+              return Verdict.pass("added late");
+            });
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer(quoting("The minutes say {q1}.", "ev-1", 2, "Travel was approved"));
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock, "Was travel approved?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the handlers' door stays shut after the context stage, whatever a tool brought in
+    assertThat(events)
+        .filteredOn(ChatEvent.Verification.class::isInstance)
+        .flatExtracting(event -> ((ChatEvent.Verification) event).verdicts())
+        .singleElement()
+        .satisfies(verdict -> {
+          assertThat(verdict.status()).isEqualTo(Verdict.Status.WARN);
+          assertThat(verdict.note()).contains("IllegalStateException");
+        });
+    assertThat(events)
+        .filteredOn(ChatEvent.Evidence.class::isInstance)
+        .map(ChatEvent.Evidence.class::cast)
+        .singleElement()
+        .satisfies(evidence -> {
+          assertThat(evidence.id()).isEqualTo("ev-1");
+          assertThat(evidence.callId()).isEqualTo("call-1");
+        });
+    ChatEvent.Done done = (ChatEvent.Done) events.getLast();
+    assertThat(done.evidenceIds()).containsExactly("ev-1");
+    assertThat(done.quotes()).extracting(GroundedAnswer.Quote::status).containsExactly("quoted");
+  }
+
+  @Test
+  void
+      givenAConnectorsPassages_whenTheModelRepeatsTheCall_thenTheRepeatIsAnsweredFromTheFirstAndTheConnectorIsAskedOnce() {
+    // Arrange: 21 text blocks, which the connector cuts to its 20; the model calls it twice with
+    // the same arguments
+    String[] blocks = new String[21];
+    Arrays.setAll(blocks, at -> "Minute " + (at + 1) + ".");
+    AirlockDefinition airlock = borrowArchivesMinutes(minutes(blocks));
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer(quoting("The last minute read is {q1}", "ev-1", 20, "Minute 20."));
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "Which minutes mention travel?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: the first text says more before its passages; the repeat is REPEATED_CALL's
+    // sentence, then that text whole; the connector received one tools/call
+    List<String> told = toolResults(model.prompts().get(2));
+    assertThat(told).hasSize(2);
+    assertThat(told.getFirst())
+        .startsWith("{\"evidence_id\":\"ev-1\",\"more\":true,\"passages\":[{\"index\":1,");
+    assertThat(told.getLast())
+        .isEqualTo(
+            ChatExchange.REPEATED_CALL.formatted("archive__search_minutes")
+                + "\n\n"
+                + told.getFirst());
+    assertThat(lenders.calls())
+        .singleElement()
+        .extracting(FakeLenders.Call::tool)
+        .isEqualTo("search_minutes");
+  }
+
+  @Test
+  void givenAConnectorsPassages_whenTheLineIsWritten_thenItsRowsHashIsTheConnectorsOwn() {
+    // Arrange
+    ConnectorResults.Passages found = minutes("The board met.", "Travel was approved.");
+    AirlockDefinition airlock = borrowArchivesMinutes(found);
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer(quoting("The minutes say {q1}.", "ev-1", 2, "Travel was approved"));
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock, "Was travel approved?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the hash the connector's own line holds for the call, so the two lines join on it;
+    // the passages counted as passages, never as rows
+    JsonNode entry = audit.events().getFirst().path("tools").get(0);
+    assertThat(entry.path("rows_hash").asString()).isEqualTo(found.rowsHash());
+    assertThat(entry.get("rows").isNull()).isTrue();
+    assertThat(entry.path("passages").asInt()).isEqualTo(2);
+  }
+
+  @Test
   void givenAVersionThatBorrowsNothing_whenAnswered_thenNoLenderIsAsked() {
     // Arrange: borrowed.json lends this airlock tools its version does not list
     lendEveryTool();
@@ -3179,5 +3392,53 @@ class AgentLoopServiceTest {
         .noneMatch(said ->
             said.contains(FakeLenders.HR_CONTRACTS.secret())
                 || said.contains(FakeLenders.BUDGET.secret()));
+  }
+
+  @Test
+  void givenAConnectorsPassages_whenCalled_thenTheToolSpanCountsPassagesAndNoRows() {
+    // Arrange: a tracer that keeps its spans
+    SimpleTracer tracer = new SimpleTracer();
+    ObservationRegistry registry = ObservationRegistry.create();
+    registry.observationConfig().observationHandler(new DefaultTracingObservationHandler(tracer));
+    tracing = new ExchangeTracing(registry);
+    AirlockDefinition airlock =
+        borrowArchivesMinutes(minutes("The board met.", "Travel was approved."));
+    model
+        .toolCall("archive__search_minutes", "{\"query\":\"travel\"}")
+        .answer(quoting("The minutes say {q1}.", "ev-1", 2, "Travel was approved"));
+
+    // Act
+    tracing.exchange(
+        "planning",
+        "workforce-cost",
+        "v1",
+        () -> {
+          service()
+              .answerUserMessage(
+                  airlock,
+                  "Was travel approved?",
+                  MANAGER,
+                  CLIENT,
+                  null,
+                  NO_CONVERSATION,
+                  events::add);
+          return null;
+        });
+
+    // Assert: the passages' number, as the connector's own span holds it, and no passage's text in
+    // any span, its name, a tag or an event
+    List<SimpleSpan> spans = List.copyOf(tracer.getSpans());
+    assertThat(spanNamed(spans, "tool archive/search_minutes").getTags())
+        .containsEntry("aisolate.lender", "archive")
+        .containsEntry("aisolate.passages", "2")
+        .doesNotContainKey("aisolate.rows");
+    assertThat(spans)
+        .flatExtracting(span -> {
+          List<String> said = new ArrayList<>(List.of(span.getName()));
+          span.getTags().forEach((key, value) -> said.add(key + "=" + value));
+          span.getEvents().forEach(event -> said.add(event.getValue()));
+          return said;
+        })
+        .noneMatch(said -> said.contains("The board met") || said.contains("Travel was approved"));
   }
 }
