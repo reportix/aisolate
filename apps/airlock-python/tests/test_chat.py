@@ -13,6 +13,7 @@ import pytest
 from aisolate import AirlockRef, Conversation, Evidence, Stage, Status, Verdict
 from aisolate import Principal as SdkPrincipal
 from aisolate.build import Handler
+from aisolate_runtime import borrowed
 from opentelemetry import trace
 from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOKEN, IVY, KEEPER, LEO, OBLIGATIONS_HASH,
                      OPENED, PATH, RECALL, SALARY, WORKFORCE_COST_PATH, AuditBackend, ConversationRecall, FakeLenders,
@@ -23,11 +24,12 @@ from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOK
 from aisolate_airlock import audit, conversations, jsonw, mcp_client, prompts
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
+from aisolate_airlock.evidence import outside_passages
 from aisolate_airlock.exchange import (COULD_NOT_COMPLETE, MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager,
                                        chat_answer)
 from aisolate_airlock.lenders import Listed, ListFailed, NotLent, Unreachable
 from aisolate_airlock.mcp_client import ToolSpec
-from conftest import SPANS, conformance_dir
+from conftest import SPANS, conformance_dir, read_case
 
 pytestmark = pytest.mark.anyio
 SCHEMA = json.loads((conformance_dir() / "audit" / "audit-event.schema.json").read_text(encoding="utf-8"))
@@ -1578,6 +1580,13 @@ HEADCOUNT = jsonw.dumps({"entity": "hr.headcount", "row_count": 1, "columns": ["
                          "labels": {"row_key": None, "subject": "team", "period": None, "units": {},
                                     "unit_columns": {}, "decimals": {}, "masked": [], "function": None, "facts": []},
                          "obligations_hash": ""})
+QUERY_SCHEMA = '{"type":"object","properties":{"query":{"type":"string"}}}'
+# archive of records, a connector by its kind in the borrowing cases' borrowed.json, and its answer to search_minutes in
+# the case where its tool server's two text blocks became two passages
+CONNECTOR_CASES = read_case("lending", "borrowing.json")
+ARCHIVE = borrowed.parse(CONNECTOR_CASES["borrowed"]).lending("archive")
+MINUTES_CASE = next(case for case in CONNECTOR_CASES["cases"] if case["id"] == "a-connectors-passages")
+[MINUTES] = MINUTES_CASE["lenders"]["archive"]["calls"]["search_minutes"]["result"]["content"]
 
 
 def citing(text: str, evidence: str, row: str, column: str) -> str:
@@ -1971,6 +1980,46 @@ async def test_given_a_call_whose_result_text_is_null_when_run_then_it_is_an_unr
     assert (entry["name"], entry["error"]) == (tool, "failed")
 
 
+ROWS_AND_PASSAGES = '{"entity":"x","row_count":1,"columns":[],"rows":[],"passages":["Memo."]}'
+
+
+@pytest.mark.parametrize(("called_as", "tool", "lender", "result", "refused"), [
+    pytest.param("estimate_cost", "estimate_cost", None, ROWS_AND_PASSAGES, True, id="own"),
+    pytest.param("hr-contracts__read_headcount", "hr-contracts/read_headcount", HR_CONTRACTS_V2, ROWS_AND_PASSAGES,
+                 True, id="borrowed from an airlock"),
+    # A member given twice is read as its last, as Java's tree reads it, so the two runtimes agree
+    pytest.param("estimate_cost", "estimate_cost", None,
+                 '{"entity":"x","row_count":0,"passages":null,"passages":["Memo."]}', True,
+                 id="own, passages twice, the last not null"),
+    pytest.param("estimate_cost", "estimate_cost", None,
+                 '{"entity":"x","row_count":0,"rows":[],"passages":["Memo."],"passages":null}', False,
+                 id="own, passages twice, the last null"),
+])
+async def test_given_an_airlocks_result_with_passages_when_run_then_it_is_unreadable_unless_its_last_passages_is_null(
+        called_as, tool, lender, result, refused):
+    # Arrange: both tools answer the result; passages come from a connector alone (design 6.1)
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: result))
+    model = Model(Reply("", [tool_call(called_as, "{}")]), "Payroll has 40 people.")
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools(result, listed=ESTIMATE_COST), lenders, airlock=airlock)
+
+    # Assert: refused, a failed call told the fixed sentence; else an empty evidence, as today. Either way I don't
+    # know, and the passage in no event, with what only the line reads, and not on the line
+    assert [e for e in events if e["type"] == "tool_error"] == ([
+        {"call_id": "call-1", "tool": tool, "error": "failed", "type": "tool_error", "_data_source": None,
+         **({} if lender is None else {"_lender": lender})}] if refused else [])
+    assert [m["content"] for m in model.calls[1]["messages"] if m["role"] == "tool"] == [
+        "Error: the tool server returned an unreadable result" if refused
+        else '{"evidence_id":"ev-1","row_count":0,"rows":[]}']
+    assert len([e for e in events if e["type"] == "evidence"]) == (0 if refused else 1)
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == [prompts.I_DONT_KNOW]
+    assert "Memo." not in json.dumps(events)
+    assert "Memo." not in json.dumps(line)
+
+
 def nested_headcount(depth: int) -> str:
     """read_headcount's result nested ``depth`` levels deep, the outermost object counted as Jackson counts it: the
     result, its rows and its one row, whose headcount is lists within lists."""
@@ -2086,6 +2135,34 @@ async def test_given_a_borrowed_call_when_traced_then_the_lists_run_in_their_spa
         said = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
                            "events": [e.name for e in span.events]})
         assert not any(secret in said for secret in secrets), said
+
+
+async def test_given_a_connectors_passages_when_called_then_the_tool_span_counts_passages_and_no_rows():
+    # Arrange: archive, a connector by borrowed.json, answers two passages, of which the model quotes the second
+    lenders = FakeLenders().lending(ARCHIVE).tool("archive", "search_minutes", QUERY_SCHEMA,
+                                                  lambda args: MINUTES["text"])
+    model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
+                  MINUTES_CASE["model"][1]["answer"])
+    client, _ = harness(model, Tools(listed=()), airlock=workforce_cost("archive/search_minutes"), lenders=lenders)
+    SPANS.clear()
+
+    # Act
+    await client.post(WORKFORCE_COST_PATH, json={"message": MINUTES_CASE["question"]}, headers=GOOD)
+
+    # Assert: the passages' number, as the connector's own span holds it, and no passage's text in any span, its name,
+    # an attribute or an event. The passages are the case's own, each as json.dumps writes it inside a string, so no
+    # change of the case's wording leaves the check looking for text no answer holds
+    spans = SPANS.get_finished_spans()
+    call = next(s for s in spans if s.name == "tool archive/search_minutes")
+    assert {key: call.attributes[key] for key in ("aisolate.lender", "aisolate.passages")} == {
+        "aisolate.lender": "archive", "aisolate.passages": "2"}
+    assert "aisolate.rows" not in call.attributes
+    passages = [json.dumps(passage, ensure_ascii=False)[1:-1]
+                for passage in outside_passages(MINUTES["text"]).passages]
+    for span in spans:
+        said = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
+                           "events": [e.name for e in span.events]}, ensure_ascii=False)
+        assert not any(passage in said for passage in passages), said
 
 
 async def test_given_an_own_tool_under_a_borrowed_tools_model_name_when_asked_then_the_exchange_fails_closed():

@@ -16,7 +16,7 @@ SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-
 # One line of each kind and shape: a pod without an ingest writes them, as each shows.
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
             "tool-error.json", "tool-call.json", "tool-call-error.json", "tool-call-lent.json", "refusal-lent.json",
-            "openai.json", "exchange-borrowed.json", "exchange-connector.json"]
+            "openai.json", "exchange-borrowed.json", "exchange-connector.json", "exchange-connector-passages.json"]
 # A connector's lines, which the Java airlock alone writes: the Python pod serves no connector, so this runner holds them
 # to the schema and its key order, and writes none.
 CONNECTOR_EXAMPLES = ["tool-call-connector.json", "tool-call-connector-error.json", "refusal-connector.json"]
@@ -103,12 +103,13 @@ def _without(names, *left: str) -> list[str]:
 
 def _held(line: dict, at: tuple[str, ...] = (), node: dict | None = None) -> set[str]:
     """The keys the line (``at`` empty, ``node`` the line) or one of its tool entries (:data:`TOOL`, ``node`` the
-    entry) holds: those the schema requires of it, and each key no part of the schema ever requires of it (a line's
-    borrower, format, caller_system_text and unavailable, an entry's lender) where it has it, since it has those only
-    when they are set."""
+    entry) holds: those the schema requires of it, and each key no part of the schema ever requires of a line of its
+    event (a line's borrower, format, caller_system_text and unavailable, an entry's lender, and an exchange's entry's
+    passages) where it has it, since it has those only when they are set. A rule whose ``if`` pins another event
+    requires nothing of this line: a connector's call's entry requires passages on its tool_call line alone."""
     node = line if node is None else node
     ever_required = set(_at(SCHEMA, at).get("required", [])).union(
-        *(_at(rule["then"], at).get("required", []) for rule in SCHEMA["allOf"]))
+        *(_at(rule["then"], at).get("required", []) for rule in SCHEMA["allOf"] if _of_its_event(line, rule["if"])))
     return _required(line, at) | {name for name in _at(SCHEMA, at)["properties"]
                                   if name in node and name not in ever_required}
 
@@ -128,18 +129,22 @@ def _meets(line: dict, condition: dict) -> bool:
     ``const`` or ``enum`` is, where the line has it."""
     if any(name not in line for name in condition.get("required", [])):
         return False
-    for name, pinned in condition.get("properties", {}).items():
-        if name not in line:
-            continue
-        if "const" in pinned:
-            if line[name] != pinned["const"]:
-                return False
-        elif "enum" in pinned:
-            if line[name] not in pinned["enum"]:
-                return False
-        else:
-            raise AssertionError("this runner reads an if's const and enum alone")
-    return True
+    return all(_takes(pinned, line[name]) for name, pinned in condition.get("properties", {}).items() if name in line)
+
+
+def _of_its_event(line: dict, condition: dict) -> bool:
+    """Whether an ``if`` may hold of a line of this one's event: it pins no event, or this one."""
+    event = condition.get("properties", {}).get("event")
+    return event is None or _takes(event, line["event"])
+
+
+def _takes(pinned: dict, value) -> bool:
+    """Whether the value is one a property's ``const`` or ``enum`` pins it to."""
+    if "const" in pinned:
+        return value == pinned["const"]
+    if "enum" in pinned:
+        return value in pinned["enum"]
+    raise AssertionError("this runner reads an if's const and enum alone")
 
 
 def _in_order(order, names: set[str]) -> list[str]:
@@ -328,6 +333,22 @@ LENDING_FIELDS_THE_SCHEMA_FORBIDS = {
                                                        lambda line: line["tools"][0].update(error="server_error")),
     "an exchange's borrowed call with a connector's word": (
         "exchange-borrowed.json", lambda line: line["tools"][1].update(error="server_error")),
+    # A call a connector lent that answered passages counts them in passages, which no other entry of an exchange's line
+    # holds, not even as null: so its rows are null, its hash is the connector's of them, and it failed in nothing
+    "passages on a call an airlock lent": ("exchange-connector-passages.json",
+                                           lambda line: line["tools"][0]["lender"].update(kind="airlock")),
+    "a call lent by a connector with both rows and passages": ("exchange-connector-passages.json",
+                                                               lambda line: line["tools"][0].update(rows=2)),
+    "a call lent by a connector with passages and no hash of them": (
+        "exchange-connector-passages.json", lambda line: line["tools"][0].update(rows_hash=None)),
+    "a call lent by a connector with passages written as null": (
+        "exchange-connector-passages.json", lambda line: line["tools"][0].update(passages=None)),
+    "a call lent by a connector with passages and an error": (
+        "exchange-connector-passages.json", lambda line: line["tools"][0].update(error="failed")),
+    "a call lent by a connector that answered rows, with passages written as null": (
+        "exchange-connector.json", lambda line: line["tools"][0].update(passages=None)),
+    "an exchange's own call with passages": ("exchange.json",
+                                             lambda line: line["tools"][0].update(rows=None, passages=1)),
 }
 
 
@@ -344,11 +365,23 @@ def test_given_a_line_whose_lending_fields_the_schema_forbids_when_validated_the
         jsonschema.validate(line, SCHEMA)
 
 
-def test_given_an_airlocks_borrowed_call_with_every_rule_field_null_when_validated_then_valid():
-    # Arrange: an airlock's call that failed holds no rule either, so the schema's rule is on the connector's kind,
-    # never on the rule fields being null
-    line = json.loads((AUDIT / "exchange-connector.json").read_text(encoding="utf-8"))
-    line["tools"][0]["lender"]["kind"] = "airlock"
+# Each from an example the schema takes as it is, and what changes it.
+LENDING_FIELDS_THE_SCHEMA_TAKES = {
+    # An airlock's call that failed holds no rule either, so the schema's rule is on the connector's kind, never on the
+    # rule fields being null
+    "an airlock's borrowed call with every rule field null": (
+        "exchange-connector.json", lambda line: line["tools"][0]["lender"].update(kind="airlock")),
+    # As the asking pod writes it: the passages' number beside null rows, and their hash
+    "a call lent by a connector that answered passages": ("exchange-connector-passages.json", lambda line: None),
+}
+
+
+@pytest.mark.parametrize("case", LENDING_FIELDS_THE_SCHEMA_TAKES)
+def test_given_a_line_whose_lending_fields_the_schema_takes_when_validated_then_valid(case):
+    # Arrange
+    example, change = LENDING_FIELDS_THE_SCHEMA_TAKES[case]
+    line = json.loads((AUDIT / example).read_text(encoding="utf-8"))
+    change(line)
 
     # Act
     refusals = list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(line))
@@ -379,8 +412,8 @@ def test_given_a_connector_example_line_when_validated_then_the_schema_takes_it_
 def _events_of(line: dict) -> list[dict]:
     """The events an exchange emits for an example's line: a tool error without a call for each tool it reports
     unavailable, told before the model is asked; then each call, then its evidence or, for a failed one, its error.
-    What the line alone keeps of a call, a borrowed one's lender among it, travels under a key the browser never
-    gets."""
+    What the line alone keeps of a call, a borrowed one's lender among it and whether its result was a tool's passages,
+    travels under a key the browser never gets; the evidence of passages counts them in its row_count."""
     events = [{"call_id": None, "tool": tool["name"], "error": tool["error"], "type": "tool_error"}
               for tool in line.get("unavailable", [])]
     for n, tool in enumerate(line["tools"], 1):
@@ -388,13 +421,15 @@ def _events_of(line: dict) -> list[dict]:
         events.append({"id": call, "tool": tool["name"], "args": tool["args"] or {"entity": "hr.compensation"},
                        "type": "tool_call", **({"_lender": tool["lender"]} if "lender" in tool else {})})
         if tool["error"] is None:
+            passages = "passages" in tool
             events.append({"id": f"ev-{n}", "call_id": call, "tool": tool["name"], "entity": "hr.compensation",
-                           "row_count": tool["rows"], "columns": [], "rule_version": tool["rule_version"],
-                           "rules": tool["rules"], "sql_hash": tool["sql_hash"], "data_source": tool["data_source"],
-                           # A connector's rows are outside, by its lender's kind
+                           "row_count": tool["passages"] if passages else tool["rows"], "columns": [],
+                           "rule_version": tool["rule_version"], "rules": tool["rules"], "sql_hash": tool["sql_hash"],
+                           "data_source": tool["data_source"],
+                           # A connector's rows and passages are outside, by its lender's kind
                            "outside": tool.get("lender", {}).get("kind") == "connector",
                            "type": "evidence", "_obligations_hash": tool["obligations_hash"],
-                           "_rows_hash": tool["rows_hash"]})
+                           "_rows_hash": tool["rows_hash"], **({"_tool_passages": True} if passages else {})})
         else:
             events.append({"call_id": call, "tool": tool["name"], "error": tool["error"], "type": "tool_error",
                            "_data_source": tool["data_source"]})
@@ -402,7 +437,7 @@ def _events_of(line: dict) -> list[dict]:
 
 
 @pytest.mark.parametrize("example", ["exchange.json", "tool-error.json", "exchange-borrowed.json",
-                                     "exchange-connector.json"])
+                                     "exchange-connector.json", "exchange-connector-passages.json"])
 def test_given_example_calls_when_their_events_are_audited_then_the_examples_tool_entries_and_unavailable_byte_for_byte(
         example):
     # Arrange: the entries are the exchange audit's own, built from the events as the pod builds them, where the
@@ -415,12 +450,33 @@ def test_given_example_calls_when_their_events_are_audited_then_the_examples_too
         exchange.accept(event)
     line = exchange.to_line(datetime.now().astimezone(), 5, None)
 
-    # Assert: byte for byte, so the keys in the schema's order, rules and obligations_hash among them, and a borrowed
-    # call's lender right after its name; a failed call's arguments are not recorded; unavailable only where the example
-    # has it
+    # Assert: byte for byte, so the keys in the schema's order, rules and obligations_hash among them, a borrowed call's
+    # lender right after its name and a connector's passages right after its rows; a failed call's arguments are not
+    # recorded; unavailable only where the example has it
     assert jsonw.dumps(line["tools"]) == jsonw.dumps(expected["tools"])
     assert ("unavailable" in line) == ("unavailable" in expected)
     assert jsonw.dumps(line.get("unavailable")) == jsonw.dumps(expected.get("unavailable"))
+
+
+@pytest.mark.parametrize("example", ["exchange.json", "exchange-borrowed.json", "exchange-connector.json"])
+def test_given_evidence_whose_tool_passages_is_false_when_audited_then_its_entry_counts_rows_as_without_the_key(
+        example):
+    # Arrange: the example's calls, which answered rows, each evidence carrying _tool_passages False. Java's
+    # toolPassages is always present, false for rows, so an explicit False is what a change that always sends the key
+    # would send, where today the key is left off
+    expected = jsonw.loads((AUDIT / example).read_text(encoding="utf-8"))
+    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, "What is my gross salary?")
+    events = [{**event, "_tool_passages": False} if event["type"] == "evidence" else event
+              for event in _events_of(expected)]
+
+    # Act
+    for event in events:
+        exchange.accept(event)
+    line = exchange.to_line(datetime.now().astimezone(), 5, None)
+
+    # Assert: byte for byte the example's entries, as with the key absent: rows its row_count, and no passages key
+    assert jsonw.dumps(line["tools"]) == jsonw.dumps(expected["tools"])
+    assert all(entry["rows"] is not None and "passages" not in entry for entry in line["tools"])
 
 
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])

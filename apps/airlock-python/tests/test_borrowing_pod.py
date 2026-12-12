@@ -14,6 +14,8 @@ import json
 import logging
 
 import pytest
+from aisolate import Passage, Stage, Verdict
+from aisolate.build import Handler
 from aisolate_runtime import borrowed, lent
 from conftest import read_case
 from support import (
@@ -74,6 +76,12 @@ def _connectors_answer(case: dict) -> dict:
 
 # The connector's 100 first of its tool server's 101 minutes, cut ("truncated": true)
 CUT = _connectors_answer(_connectors_case("a-connectors-cut-rows"))
+# The connector's two passages of search_minutes, which the case's model quotes the second of
+PASSAGES_CASE = _connectors_case("a-connectors-passages")
+PASSAGES = _connectors_answer(PASSAGES_CASE)
+# The connector's 20 first passages, cut ("truncated": true), which the case's model quotes the last of
+CUT_PASSAGES_CASE = _connectors_case("a-connectors-cut-passages")
+CUT_PASSAGES = _connectors_answer(CUT_PASSAGES_CASE)
 # The connector's rows with self in the first, its meeting the marker, which no connector writes
 WITH_SELF_CASE = _connectors_case("a-connectors-row-with-self")
 WITH_SELF = _connectors_answer(WITH_SELF_CASE)
@@ -91,17 +99,38 @@ def directories(tmp_path):
     return lending, borrowing
 
 
-def _connector_pod(directory, model, answer: dict):
-    """A pod of :data:`SEARCHING` whose borrowed.json, in ``directory``, lends it archive's search_minutes, and the
-    stub of archive's lending entry its own ``Lenders`` reach, which lists the tool as the borrowing cases' archive does
-    and answers its every call with ``answer``, a JSON-RPC result."""
+def _connector_pod(directory, model, answer: dict, handlers=(), airlock=SEARCHING):
+    """A pod of ``airlock``, :data:`SEARCHING` or one that lists ``handlers``, whose borrowed.json, in ``directory``,
+    lends it archive's search_minutes, and the stub of archive's lending entry its own ``Lenders`` reach, which lists
+    the tool as the borrowing cases' archive does and answers its every call with ``answer``, a JSON-RPC result."""
     (directory / borrowed.FILE).write_text(jsonw.dumps({"from": [ARCHIVE]}), encoding="utf-8")
     entries = (LendingEntryStub().lender(ARCHIVE["space"], ARCHIVE["airlock"], ARCHIVE["version"])
                .answer_list("archive", Answer.result(jsonw.dumps(CONNECTOR["lenders"]["archive"]["list"]["result"])))
                .answer_call("archive", "search_minutes", Answer.result(jsonw.dumps(answer))))
-    client, out = harness(model, Tools(listed=()), verifier=People(), airlock=SEARCHING,
+    client, out = harness(model, Tools(listed=()), verifier=People(), handlers=handlers, airlock=airlock,
                           lenders=Lenders(str(directory), transport=entries.transport))
     return client, out, entries
+
+
+class _Stasher:
+    """A context preparator that keeps the exchange it is handed, which a handler's own code may do."""
+
+    def __init__(self):
+        self.exchange = None
+
+    def prepare(self, exchange, aisolate):
+        self.exchange = exchange
+
+
+class _AddsLate:
+    """A verifier that adds evidence through the exchange the preparator kept, after the context stage."""
+
+    def __init__(self, stasher: _Stasher):
+        self.stasher = stasher
+
+    def verify(self, answer, evidence, aisolate):
+        self.stasher.exchange.add_evidence("late", [Passage("t", "s", "b")])
+        return Verdict.pass_("added late")
 
 
 def _citing(text: str, column: str) -> str:
@@ -247,3 +276,71 @@ async def test_given_a_connector_result_in_another_form_when_called_then_nothing
     assert "exchange_start" in logged
     assert [where for where, text in (("events", response.text), ("line", line), ("log", logged))
             if MARKER in text] == []
+
+
+async def test_given_a_connectors_passages_when_a_verifier_adds_evidence_then_the_addition_is_refused_and_the_tools_passages_stand(
+        tmp_path):
+    # Arrange: a context preparator keeps the exchange, and a verifier uses it to add evidence once the tool's passages
+    # came in by the call's own path
+    stasher = _Stasher()
+    airlock = dataclasses.replace(SEARCHING, context_preparators=("Stasher",), verifiers=("AddsLate",))
+    handlers = [Handler("Stasher", Stage.CONTEXT_PREPARATOR, 1, None, stasher),
+                Handler("AddsLate", Stage.ANSWER_VERIFIER, 1, None, _AddsLate(stasher))]
+    model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
+                  PASSAGES_CASE["model"][1]["answer"])
+    client, _, _ = _connector_pod(tmp_path, model, PASSAGES, handlers=handlers, airlock=airlock)
+
+    # Act
+    response = await client.post(WORKFORCE_COST_PATH, json={"message": PASSAGES_CASE["question"]},
+                                 headers={"Authorization": f"Bearer {PAT}"})
+
+    # Assert: the handlers' door stays shut after the context stage, whatever a tool brought in
+    events = frames(response.text)
+    [verification] = [event for kind, event in events if kind == "verification"]
+    assert verification["verdicts"] == [{"handler": "AddsLate", "status": "WARN",
+                                         "note": "verifier failed: IllegalStateException"}]
+    assert [(event["id"], event["call_id"]) for kind, event in events if kind == "evidence"] == [("ev-1", "call-1")]
+    kind, done = events[-1]
+    assert kind == "done"
+    assert done["evidence_ids"] == ["ev-1"]
+    assert [quote["status"] for quote in done["quotes"]] == ["quoted"]
+
+
+async def test_given_a_connectors_passages_when_the_model_repeats_the_call_then_the_repeat_is_answered_from_the_first_and_one_call(
+        tmp_path):
+    # Arrange: archive answers its cut passages; the model calls it twice with the same arguments
+    model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"minutes"}')]),
+                  Reply("", [tool_call("archive__search_minutes", '{"query":"minutes"}')]),
+                  CUT_PASSAGES_CASE["model"][1]["answer"])
+    client, _, entries = _connector_pod(tmp_path, model, CUT_PASSAGES)
+
+    # Act
+    await client.post(WORKFORCE_COST_PATH, json={"message": CUT_PASSAGES_CASE["question"]},
+                      headers={"Authorization": f"Bearer {PAT}"})
+
+    # Assert: the first text, more before its passages, as the case pins it; the repeat is REPEATED_CALL's sentence,
+    # then that text whole; the connector received one tools/call
+    first, repeat = _told(model, 2)
+    assert [first] == CUT_PASSAGES_CASE["expect"]["told"]
+    assert repeat == prompts.REPEATED_CALL % "archive__search_minutes" + "\n\n" + first
+    assert [request.method for request in entries.received("archive")] == ["tools/list", "tools/call"]
+
+
+async def test_given_a_connectors_passages_when_answered_then_the_log_counts_them_and_holds_no_passage(tmp_path,
+                                                                                                      caplog):
+    # Arrange: archive answers two passages, of which the model quotes the second; every record the pod logs is kept
+    caplog.set_level(logging.DEBUG)
+    model = Model(Reply("", [tool_call("archive__search_minutes", '{"query":"travel"}')]),
+                  PASSAGES_CASE["model"][1]["answer"])
+    client, _, _ = _connector_pod(tmp_path, model, PASSAGES)
+
+    # Act
+    await client.post(WORKFORCE_COST_PATH, json={"message": PASSAGES_CASE["question"]},
+                      headers={"Authorization": f"Bearer {PAT}"})
+
+    # Assert: the call's log line holds the passages' number; the passage nobody quoted, which the case finds in no
+    # event and no line, is in nothing the pod logged either
+    logged = pod_log(caplog)
+    assert "tool_called tool=archive/search_minutes passages=2 evidence=ev-1 ms=" in logged
+    [unquoted] = PASSAGES_CASE["expect"]["absent"]
+    assert unquoted not in logged

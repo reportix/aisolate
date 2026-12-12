@@ -37,7 +37,7 @@ A placeholder refers to one of:
 | `computed` with `op` `top_n` or `bottom_n`, `by` (`evidence`, `column`) and `rows` | The highest or lowest rows of one tool result, in rank order | The rows' names, in order |
 | `computed` with `op` `max` or `min` and `by` | The highest or lowest value of a column of one tool result, and the row holding it (`rows` names it) | The value |
 | `table` with `evidence`, `rows`, `columns` and an optional `rank` (`op` `top_n` or `bottom_n`, `by` a column) | Rows of one tool result | A markdown table of their cells |
-| a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a document passage | The words, in quotation marks |
+| a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a passage, of a document or of a connector's tool result | The words, in quotation marks |
 
 `about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for
 the asking user's own row; for a value computed over cells, also what every row it is computed from names, such as
@@ -141,7 +141,7 @@ the server sent. A figure cites a cell and AIsolate writes the value in, as alwa
   grounding, since the pod refuses it first.
 - **No outside row is the person's own.** `self` is a mark of an airlock's tool server, which knows who asked; an
   outside server's row cannot carry it. A record holding a member `self` or `row` makes the connector's whole result
-  passages, which the pod reads as a failed call until a later release; and the pod refuses such a row in any result
+  passages, which the pod reads as passages; and the pod refuses such a row in any result
   a connector returns.
 - **Still checked, as for any rows:** the reference (the evidence, the row and the column exist), `concept` against
   the column's name, the words beside the figure (no scale, sign or percentage), a ranking, a table and a
@@ -150,10 +150,27 @@ the server sent. A figure cites a cell and AIsolate writes the value in, as alwa
   cell nobody labelled passes, where the same word beside an airlock's row with another unit is a mismatch.
 - **A computation cannot tell mixed units.** A sum over amounts in EUR and in USD is computed.
 - **A value sent as text that looks like a number is text.** It is cited as written and refused in a computation.
-- **A quote of a connector's rows is refused,** as a quote of any tool result is. A later release makes a connector's
-  passages quotable, not its rows.
+- **A quote of a connector's rows is refused,** as a quote of any tool result is. A connector's passages are quotable,
+  its rows are not ([Passages from an outside tool server](#passages-from-an-outside-tool-server)).
 - **An airlock's rows are judged as always,** with their labels or without. Only a connector's rows are exempt, and a
   figure over both kinds judges the airlock's rows as before.
+
+## Passages from an outside tool server
+
+A connector's result may hold passages instead of rows: text the tool server found, such as the minutes of a meeting.
+They are evidence under the call's evidence id, as rows are, and the model is shown them by index,
+`{"evidence_id":"ev-2","passages":[{"index":1,"text":"…"}]}`, with `"more": true` right after `evidence_id` when the
+connector cut them, so that it does not take a cut list for the whole. What is checked and what is not:
+
+- **A quote is checked as a document's is.** It cites `passage` (`evidence` and `index`), and its words, spaces
+  collapsed, must be in that one passage. A tool's passage has no title and no section, so the quote's `title` and
+  `section` are absent from the answer.
+- **A figure, a table or a computation cannot cite them.** A passage has no cell: such a claim is a mismatch, "ev-2
+  holds passages, not rows: quote it".
+- **Digits typed from a passage are unsourced,** as from a document. Digits inside a quote that holds are not.
+- **Only a connector's passages are read,** by the `kind` `borrowed.json` gives, never by what the result says of
+  itself. An airlock's result, or an own tool's, that holds passages is a failed call: the model is told "the tool
+  server returned an unreadable result", and nothing of it is shown, kept or logged.
 
 ## What is proven, and what is not
 
@@ -172,6 +189,9 @@ Proven, for every figure marked `sourced` or `computed`:
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
   ([Security, Sealed text](security.md#sealed-text)).
+
+For a quote of an outside passage marked `quoted`: its words are in what the tool server answered for the person;
+nothing proves that the server's text is right.
 
 Not proven:
 
@@ -296,6 +316,10 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ```
 ./gradlew :apps:airlock:test --tests '*GoldenSetTest*'
 ```
+
+`connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
+in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
+passage, and a document's passage and rows beside them.
 
 `connector-rows.json` is the set for a connector's rows (24 cases): the claims not judged, `self` included, the checks
 that stand, mixed currencies computed, a number sent as text, a quote refused, and an airlock's rows judged beside them.

@@ -106,11 +106,12 @@ lending airlocks, which are sent all at once: each list carries that span's `tra
 is one, never `baggage`), so each lending pod's spans of the list are under it. The version of an airlock that borrows
 nothing, or whose `borrowed.json` lends none of its borrowed tools, has no such span. Then each borrowed call the model
 makes is one `tool <airlock>/<tool>` span (`tool hr-contracts/read_headcount`), under Spring AI's `execute_tool`, as an
-own tool's is, with `aisolate.tool` the same name, `aisolate.rows` and `aisolate.lender`, the lending airlock's id
-(`hr-contracts`); an own tool's span has no `aisolate.lender`. The call sends that span's `traceparent`, so the lending
-pod's `lending` span, its `admission`, its `tool` span and the tool server's spans under them, join the exchange's
-trace, and the `trace_id` of the borrowing exchange's line and of the lending airlock's line for that call are one.
-The span holds no secret, no token, no argument and no row: the lending's secret is in no span.
+own tool's is, with `aisolate.tool` the same name, `aisolate.rows` (`aisolate.passages` instead when the result was a
+connector's passages) and `aisolate.lender`, the lending airlock's id (`hr-contracts`); an own tool's span has no
+`aisolate.lender`. The call sends that span's `traceparent`, so the lending pod's `lending` span, its `admission`, its
+`tool` span and the tool server's spans under them, join the exchange's trace, and the `trace_id` of the borrowing
+exchange's line and of the lending airlock's line for that call are one. The span holds no secret, no token, no argument
+and no row: the lending's secret is in no span.
 
 The trace page of such an exchange, in the AIsolate UI, reads the joined trace for the caller
 ([API, Traces](api.md#get-v1tracestrace_id)). The trace holds the spans of both airlocks' pods, in one space or two, and

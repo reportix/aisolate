@@ -70,8 +70,52 @@ class ExchangeAuditTest {
           assertThat(tool.lender()).isEqualTo(LENDER);
           assertThat(tool.error()).isEqualTo(error);
           assertThat(tool.rows()).isEqualTo(rows);
+          // Rows, or nothing: never the passages a connector's call alone counts
+          assertThat(tool.passages()).isNull();
         });
     assertThat(line.unavailable()).isNull();
+  }
+
+  @Test
+  void
+      givenAConnectorsCallThatAnsweredPassages_whenTheLineIsBuilt_thenItsEntryCountsPassagesNotRows() {
+    // Arrange
+    Lender archive = new Lender("records", "archive", "v1", Borrowed.CONNECTOR);
+    String hash = RowsHash.ofPassages(List.of("The board met.", "Travel was approved."));
+    ExchangeAudit exchange = exchange();
+    exchange.accept(
+        new ChatEvent.ToolCall(
+            "call-1", "archive/search_minutes", Map.of("query", "travel"), archive));
+    exchange.accept(
+        new ChatEvent.Evidence(
+            "ev-1",
+            "call-1",
+            "archive/search_minutes",
+            "search_minutes",
+            2,
+            List.of(),
+            null,
+            null,
+            null,
+            "archive",
+            true,
+            null,
+            hash,
+            true));
+    exchange.accept(new ChatEvent.AnswerChunk("The minutes say so."));
+
+    // Act
+    AuditEvent line = exchange.toEvent(Instant.now(), 0, null);
+
+    // Assert
+    assertThat(line.tools())
+        .singleElement()
+        .satisfies(tool -> {
+          assertThat(tool.rows()).isNull();
+          assertThat(tool.passages()).isEqualTo(2);
+          assertThat(tool.rowsHash()).isEqualTo(hash);
+          assertThat(tool.lender()).isEqualTo(archive);
+        });
   }
 
   @Test
@@ -127,7 +171,8 @@ class ExchangeAuditTest {
         "hr",
         false,
         "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
-        "7effd156f3720746a60878afaadbf97bdb58f80d0805f3a7948faaa3a3611f19");
+        "7effd156f3720746a60878afaadbf97bdb58f80d0805f3a7948faaa3a3611f19",
+        false);
   }
 
   private static ExchangeAudit exchange() {

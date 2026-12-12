@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -54,6 +55,17 @@ public record ToolEvidence(
    */
   public static ToolEvidence read(String json) {
     return EVIDENCE.readValue(json, ToolEvidence.class);
+  }
+
+  /**
+   * The text holds passages, which come from a connector alone (design 6.1): an airlock's result
+   * that holds them is no evidence. Read as a last-wins reader reads a member given twice, as the
+   * Python airlock's dict does. Called once {@link #read} took the text, so it never meets one that
+   * is no JSON.
+   */
+  static boolean holdsPassages(String json) {
+    JsonNode passages = EVIDENCE.readTree(json).get("passages");
+    return passages != null && !passages.isNull();
   }
 
   public record Labels(

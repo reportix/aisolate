@@ -51,6 +51,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable`, and a connector's rows, read by its lender's kind | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `OutsideRows`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
 | `cases/lending/outside-rows.json` | A connector's result as the asking pod reads it: the one form a connector writes rows (design section 5.6), `more` its `truncated`, anything else unreadable | `OutsideRows.read` | `apps/airlock` `OutsideRowsConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_rows.py` (`evidence.outside_rows`) |
+| `cases/lending/outside-passages.json` | A connector's passages as the asking pod reads them: the one form a connector writes passages (design sections 5.6 and 6.1), each passage text whatever it looks like, `more` its `truncated`, anything else unreadable | `OutsidePassages.read` | `apps/airlock` `OutsidePassagesConformanceTest` | `apps/airlock-python/tests/conformance/test_outside_passages.py` (`evidence.outside_passages`) |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -444,11 +445,12 @@ arguments' refusal: answered to the model, not logged.
   conversation, text, tool_server, question, answer, outcome, reason, tools, evidence, verifiers, figures, grounding,
   model, duration_ms`, its entry any refused call's. `tool_server` is what lets the schema take `client` at a
   connector's entry and keep refusing it at an airlock's. A line with `tool_server` has `borrower` (`dependentRequired`)
-  and is a `tool_call` or a `refusal`; no other line has it, not even as `null`, and no other entry has `passages`,
-  `truncated` or `description_hash`, so every other line keeps its bytes. It is readable on a sealed line as on a clear
-  one, as `borrower` is: in no part, and named by no part's additional authenticated data. The Java airlock alone writes
-  these lines: the Python pod serves no connector, so its runner validates the examples against the schema and its key
-  order, as the gateway's lines are a runtime's alone.
+  and is a `tool_call` or a `refusal`; no other line has it, not even as `null`, and no other entry has `truncated` or
+  `description_hash`, nor `passages` but an exchange's entry of a call a connector lent that answered passages (below),
+  so every other line keeps its bytes. It is readable on a sealed line as on a clear one, as `borrower` is: in no part,
+  and named by no part's additional authenticated data. The Java airlock alone writes these lines: the Python pod serves
+  no connector, so its runner validates the examples against the schema and its key order, as the gateway's lines are a
+  runtime's alone.
 - An exchange's line names the lending version of each borrowed call in that call's entry, `lender`, right after
   `name`: an object of exactly `space`, `airlock`, `version` and `kind`, in this order, as `borrowed.json` names the
   lending version, whether the call answered or failed (it was made); `kind` is `airlock` or `connector`, the
@@ -459,28 +461,39 @@ arguments' refusal: answered to the model, not logged.
   applied to an outside server's answer: the schema's rule in `properties.tools.items` (an `if` on the `lender`'s
   `kind` `connector`) pins them, and binds the kind alone, as an airlock's call that failed has `null` there too; that
   `if` requires no key, so the keys a runner reads from the schema do not change. Its `rows` and `rows_hash` are any
-  call's, and a failed one names no data source, as any failed borrowed call. The line's `unavailable`, right after
-  `tools`, lists the borrowed tools the exchange did not offer the model, in the order of the version's `spec.tools`:
-  each an object of exactly `name` (the documents' name, one `/`) and `error` (`not_lent`, `lender_unreachable` or
-  `failed`), in this order. None is a call: none is in `tools`, none counts among an exchange's three calls. It is there
-  only when it holds one, never `[]` or `null`, so every other line keeps its bytes. A refusal's and a `tool_call`'s
-  lines have neither, on the line or on a tool entry. A tool entry's `error` takes three more words on an exchange's
-  line, which the borrowing pod alone writes, for a borrowed call: `not_lent`, `lender_unreachable` and `limit`. Both
-  `lender` and `unavailable` are readable on a sealed line as on a clear one, as `borrower` is: in no part, and named by
-  no part's additional authenticated data; a borrowed call's `args` are sealed as any call's.
-- A tool entry's keys are its properties, without `args` on a sealed line, without `lender` on an own tool's call, and
-  without `passages`, `truncated` and `description_hash` on any call but a connector's. A runner reads the keys a line
-  must have from the schema: its `required`, and the `required` of every rule of `allOf` whose `if` the line meets (each
-  such `if` pins fields by `const` or `enum`, and names any it needs present in `required`; a condition of another kind
-  sits inside a rule's `then`, where no `required` is); a tool entry's likewise, from `properties.tools.items` and each
-  such rule's `tools.items`, a connector's call's `passages`, `truncated` and `description_hash` among them. To a line's
-  it adds each key no `required` of the schema names, `borrower`, `tool_server`, `format`, `caller_system_text` and
-  `unavailable`, where the line has it, and to a tool entry's `lender`, where the entry has it, so their place is
-  checked too. So that `borrower` stays such a key, `tool_server` requires it through `dependentRequired`, as
-  `caller_system_text` requires `format`. A `lender`'s own keys are all four its schema requires, in the order of its
-  `properties`: `space, airlock, version, kind`. A runner checks the order of the lines its runtime writes, clear and
-  sealed, a `lender`'s keys among them, and of the examples, not only the schema. `ts` has no fraction when its
-  millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+  call's, and a failed one names no data source, as any failed borrowed call. A connector's call whose result was
+  passages has `rows` `null` and `passages` their number, right after `rows`, and its `rows_hash` is the SHA-256 of
+  `[{"text": <passage>}, …]` in order, the hash the connector's own `tool_call` line holds for the call, so the two
+  lines join on it as on the trace id; no `truncated`, which is the connector's line's alone. No passage's text is on
+  either line. `passages` is on that entry alone, never `null`, as `lender` is on a borrowed call's entry alone, so no
+  other entry changes: the `else` of the schema's rule on `tool_server` takes it, an integer, only on an entry whose
+  `lender`'s `kind` is `connector`, and a rule in `properties.tools.items` (an `if` on `passages` being an integer, on
+  a connector's `tool_call` line too, where it says what its `oneOf` implies) pins `rows` `null`, `rows_hash` a hash
+  and `error` `null` beside it. The line's `unavailable`, right after `tools`, lists the borrowed tools the exchange did
+  not offer the model, in the order of the version's `spec.tools`: each an object of exactly `name` (the documents'
+  name, one `/`) and `error` (`not_lent`, `lender_unreachable` or `failed`), in this order. None is a call: none is in
+  `tools`, none counts among an exchange's three calls. It is there only when it holds one, never `[]` or `null`, so
+  every other line keeps its bytes. A refusal's and a `tool_call`'s lines have neither, on the line or on a tool entry.
+  A tool entry's `error` takes three more words on an exchange's line, which the borrowing pod alone writes, for a
+  borrowed call: `not_lent`, `lender_unreachable` and `limit`. Both `lender` and `unavailable` are readable on a sealed
+  line as on a clear one, as `borrower` is: in no part, and named by no part's additional authenticated data; a borrowed
+  call's `args` are sealed as any call's.
+- A tool entry's keys are its properties, without `args` on a sealed line, without `lender` on an own tool's call,
+  without `truncated` and `description_hash` on any call but a connector's on its own line, and without `passages` on
+  any but a connector's on its own line and, on an exchange's line, a call a connector lent that answered passages. A
+  runner reads the keys a line must have from the schema: its `required`, and the `required` of every rule of `allOf`
+  whose `if` the line meets (each such `if` pins fields by `const` or `enum`, and names any it needs present in
+  `required`; a condition of another kind sits inside a rule's `then` or `else`, or in `properties.tools.items`, where
+  no `required` is); a tool entry's likewise, from `properties.tools.items` and each such rule's `tools.items`, a
+  connector's call's `passages`, `truncated` and `description_hash` among them. To a line's it adds each key that no
+  `required` names, of the schema's own or of a rule whose `if` pins no `event` or the line's, `borrower`,
+  `tool_server`, `format`, `caller_system_text` and `unavailable`, where the line has it, and to a tool entry's
+  `lender`, and on an exchange's line `passages`, which a connector's `tool_call` line alone requires, where the entry
+  has it, so their place is checked too. So that `borrower` stays such a key, `tool_server` requires it through
+  `dependentRequired`, as `caller_system_text` requires `format`. A `lender`'s own keys are all four its schema
+  requires, in the order of its `properties`: `space, airlock, version, kind`. A runner checks the order of the lines
+  its runtime writes, clear and sealed, a `lender`'s keys among them, and of the examples, not only the schema. `ts` has
+  no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
   the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
   tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
@@ -516,16 +529,20 @@ arguments' refusal: answered to the model, not logged.
   `exchange-connector.json` (an exchange of the same version with one call, `archive/search_minutes`, lent by the
   connector `records/archive/v1`, its `lender`'s `kind` `connector`: `data_source` `archive`, three rows, the rule
   fields `null`, its `rows_hash` that of the archive's three minutes, `ev-1` of `grounding/connector-rows.json` without
-  `amount_text`; one figure sourced from them, nothing unavailable), `tool-call-connector.json` (a call the connector
-  `records/archive/v1` served to `planning/workforce-cost/v1` from its tool server `archive`: three rows, `passages`
-  `null`, not truncated, with its `description_hash`), `tool-call-connector-error.json` (a call of the same connector
-  its server answered with an error: `server_error`, its `args` held, as the call was sent, and its `description_hash`),
-  `refusal-connector.json` (a call to the same connector by a machine client's token: `reason` `client`, the call with
-  its `args`), `openai.json` (in its own section below): one line each, valid against the schema and in wire order. They
-  are clear lines, `"text": "clear"`, as a pod without an ingest writes them. `exchange.json`'s call, `openai.json`'s
-  and `tool-call.json`'s have `rules` and the same fingerprint, the same restrictions applied whichever way the call
-  came; `tool-error.json`'s and `tool-call-error.json`'s failed calls, the refused ones of `refusal-door.json` and
-  `refusal-lent.json`, and `exchange-connector.json`'s, which a connector lent, have `null` for both.
+  `amount_text`; one figure sourced from them, nothing unavailable), `exchange-connector-passages.json` (an exchange of
+  the same version with one call lent by the connector `records/archive/v1` that answered two passages: `rows` `null`,
+  `passages` 2, the rule fields `null`, its `rows_hash` that of the passages as `[{"text": …}]`, the connector's own
+  line's for the call; one quote, `q1` of `ev-1`, passage 2, with no `title` or `section`, which a tool's passage has
+  not, and no figure), `tool-call-connector.json` (a call the connector `records/archive/v1` served to
+  `planning/workforce-cost/v1` from its tool server `archive`: three rows, `passages` `null`, not truncated, with its
+  `description_hash`), `tool-call-connector-error.json` (a call of the same connector its server answered with an error:
+  `server_error`, its `args` held, as the call was sent, and its `description_hash`), `refusal-connector.json` (a call
+  to the same connector by a machine client's token: `reason` `client`, the call with its `args`), `openai.json` (in its
+  own section below): one line each, valid against the schema and in wire order. They are clear lines, `"text":
+  "clear"`, as a pod without an ingest writes them. `exchange.json`'s call, `openai.json`'s and `tool-call.json`'s have
+  `rules` and the same fingerprint, the same restrictions applied whichever way the call came; `tool-error.json`'s and
+  `tool-call-error.json`'s failed calls, the refused ones of `refusal-door.json` and `refusal-lent.json`, and
+  `exchange-connector.json`'s and `exchange-connector-passages.json`'s, which a connector lent, have `null` for both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -563,11 +580,15 @@ its `tool_server` (a `client` refusal at the lending entry, refused as before) o
 `passages`, `truncated` and `description_hash`; `tool-call-error.json` made a lent call's (given `borrower`) that failed
 with a connector's word (`server_error`); `exchange.json`'s own call and `exchange-borrowed.json`'s borrowed one failed
 with `server_error`, as the asking airlock's line is its exchange line as always; and `tool-call-connector-error.json`
-failed with an airlock's (`failed`), or with `exchange_refused` and its `args` held, are each refused. The Python
+failed with an airlock's (`failed`), or with `exchange_refused` and its `args` held, are each refused. It holds it to
+its rules on `passages` likewise: `exchange-connector-passages.json` with its `lender`'s `kind` `airlock`, with `rows`
+`2` beside its `passages`, with `rows_hash` `null`, with `passages` `null`, or failed with `failed`;
+`exchange-connector.json`'s call given `"passages": null`; and `exchange.json`'s own call given `"rows": null,
+"passages": 1`, are each refused, while `exchange-connector-passages.json` as it is is valid. The Python
 runner, whose airlock writes no connector line, validates the connector's three examples (`tool-call-connector.json`,
 `tool-call-connector-error.json`, `refusal-connector.json`) against the schema and checks their keys and their tool
-entries' as above, instead of writing them; `exchange-connector.json` is an asking airlock's exchange line, which each
-runner writes as it writes `exchange-borrowed.json`.
+entries' as above, instead of writing them; `exchange-connector.json` and `exchange-connector-passages.json` are an
+asking airlock's exchange lines, which each runner writes as it writes `exchange-borrowed.json`.
 
 The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
 and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
@@ -1980,14 +2001,14 @@ What is pinned:
   needed lists or, `borrowed.json` lending none of them, not. A borrowed call the model asks for once the time is spent
   is neither told nor sent, so no entry on the line blames a lending airlock that was never asked.
 - **A connector's rows** (`a-connectors-rows`, `a-connectors-cut-rows`, `the-same-claim-on-an-airlocks-rows`,
-  `the-kind-is-the-files`, `a-connectors-passages`, `a-connectors-row-with-self`, `a-connectors-result-with-labels`,
-  `a-connectors-empty-result`, `a-connectors-failed-call`, `outside-is-false-for-the-rest`): a lender is a connector by
-  its `kind` in `borrowed.json`, never by its result, so an airlock's result holding `truncated`, `outside` and `kind`
-  is read and judged as any airlock's (`the-kind-is-the-files`). A connector is listed and called as any lending
-  airlock is, at its address with its secret. Its result is read in the one form a connector writes rows
-  (`lending/outside-rows.json`); anything else from it, its passages, a row holding `self` and labels among them, is
-  `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of it, which is in no
-  event and no line, nor, in the Java runner, anything printed (`a-connectors-passages`, `a-connectors-row-with-self`,
+  `the-kind-is-the-files`, `a-connectors-row-with-self`, `a-connectors-result-with-labels`, `a-connectors-empty-result`,
+  `a-connectors-failed-call`, `outside-is-false-for-the-rest`): a lender is a connector by its `kind` in
+  `borrowed.json`, never by its result, so an airlock's result holding `truncated`, `outside` and `kind` is read and
+  judged as any airlock's (`the-kind-is-the-files`). A connector is listed and called as any lending airlock is, at its
+  address with its secret. Its result is read in the one form a connector writes rows (`lending/outside-rows.json`) or
+  the one it writes passages (`lending/outside-passages.json`, below); anything else from it, a row holding `self` and
+  labels among them, is `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of
+  it, which is in no event and no line, nor, in the Java runner, anything printed (`a-connectors-row-with-self`,
   `a-connectors-result-with-labels`). The model is told its rows as an airlock's, `{"evidence_id","row_count","rows"}`,
   with `"more": true` after `row_count`, before the rows, when the connector cut them (`a-connectors-cut-rows`), and
   never otherwise. Its evidence event says `outside` `true`, names the tool server as its `data_source` and holds no
@@ -2000,14 +2021,45 @@ What is pinned:
   `obligations_hash` and `sql_hash` `null`, and its rows by their `rows_hash`; a failed call keeps its connector lender
   and names no data source (`a-connectors-failed-call`: the connector's fixed sentence with `isError`, which the model
   is told). Its empty result is an evidence of 0 rows, and the answer `I don't know` (`a-connectors-empty-result`).
+- **A connector's passages** (`a-connectors-passages`, `a-quote-not-in-the-passage`, `a-connectors-cut-passages`,
+  `a-connectors-passages-escaped`, `a-document-and-a-tools-passages`, `an-answer-from-passages-in-prose`,
+  `an-airlocks-passages`, `a-governed-figure-an-outside-figure-and-an-outside-quote`): a connector's passages, by its
+  `kind` in `borrowed.json`, are read as the call's evidence under its `ev-n`, the second way passages enter an exchange
+  beside a context-preparation handler's. Its evidence event counts the passages in `row_count`, holds `columns` `[]`
+  and no rule version, rules or query hash, names the tool server as its `data_source` and says `outside` `true`. The
+  model is told `{"evidence_id","passages":[{"index","text"}]}`, with no `row_count`; a quote of a passage is checked as
+  a document's, its words in that one passage, and is `quoted` with no `title` and no `section`, which a tool's passage
+  has not. The line's entry has `rows` `null` and `passages`, their number, right after it, and the passages by their
+  `rows_hash`, the connector's own (`RowsHash.ofPassages`, the hash its `tool_call` line holds for the call). A passage
+  nobody quoted is in no event and no line, nor, in the Java runner, anything printed (`a-connectors-passages`). A quote
+  whose words the passage does not hold is a `mismatch`, `these words are not in ev-1, passage 2`, and the line's
+  `figures` count none, since a quote is no figure (`a-quote-not-in-the-passage`). The model is told `"more": true`
+  right after `evidence_id`, before the passages, when the connector cut them (`a-connectors-cut-passages`), and never
+  otherwise. A passage is told as Jackson writes it, letters past ASCII and a line separator (U+2028), which JSON
+  writers treat differently, as they are and a control character (U+0007) escaped, and hashed as text alike
+  (`a-connectors-passages-escaped`). A document's passages and a tool's sit in one exchange, each quoted under its own
+  evidence: the handler's first, `call_id` `null` and `outside` `false`, quoted with its title and section, then the
+  tool's; the line holds the tool's call alone (`a-document-and-a-tools-passages`). An answer from passages in prose,
+  with no digit, stands as written, with no figure, no quote and `provenance` `no_figures`, and the model is not asked
+  for the format (`an-answer-from-passages-in-prose`). From an airlock, passages are no evidence: `budget`'s result in
+  the passages form is `failed`, the model told `Error: the tool server returned an unreadable result` and nothing of
+  it, the answer `I don't know`, and its entry keeps its `lender` of `kind` `airlock` and its error, every other field
+  `null` (`an-airlocks-passages`). One answer holds a governed figure, an outside figure and an outside quote within the
+  three calls an exchange may make (`a-governed-figure-an-outside-figure-and-an-outside-quote`): the own tool's cell
+  sourced under its rule, a connector's cell sourced and a connector's passage quoted, the digits inside the quote not
+  unsourced; `outside` `false` on the own tool's evidence and `true` on the connector's two; the line's three entries,
+  the own call with its rule, the connector's rows (`rows` 3) and the connector's passage (`rows` `null`, `passages` 1).
 
-What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach
-of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
+What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach of
+`Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
 `aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
-`aisolate.lender` (Java `AgentLoopServiceTest`); a connector's cut result repeated, `more` included, its connector
-asked once, and nothing of a connector's refused result in the log (Java `AgentLoopServiceTest`); the secret and the
-token in no log line and no exception's message, and a refused connection or a name that does not resolve read as no
-answer (Java `HttpLendersTest`).
+`aisolate.lender` (Java `AgentLoopServiceTest`); a connector's cut result repeated, `more` included, its connector asked
+once, and nothing of a connector's refused result in the log; a connector's cut passages repeated, `more` included, its
+connector asked once; a call's span counting a connector's passages in `aisolate.passages`, with no `aisolate.rows`; a
+verifier's `addEvidence` refused beside a tool's passages, which stand; and an own tool's result holding passages
+refused too, a `passages` given twice read as its last (Java `AgentLoopServiceTest`); the secret and the token in no log
+line and no exception's message, and a refused connection or a name that does not resolve read as no answer (Java
+`HttpLendersTest`).
 
 ## lending/outside-rows.json
 
@@ -2055,14 +2107,64 @@ the result is never read as a kind or a mark, since the lender's kind comes from
 twice, in any object, makes the result unreadable, in both readers (`rows-twice-self-in-the-first`,
 `rows-twice-self-in-the-last`, `a-member-twice-in-a-row`, `a-member-twice-in-a-nested-value`, `row-count-twice`).
 Anything else is an unreadable result: a connector's passages among them (`passages`, `ConnectorResults`' own text for
-two passages, unreadable until plan T) and passages beside rows. Neither reader logs the text nor raises: a parser's
-message quotes the text, and the text holds rows.
+two passages, which `OutsidePassages` reads, `lending/outside-passages.json`) and passages beside rows. Neither reader
+logs the text nor raises: a parser's message quotes the text, and the text holds rows.
 
 The base text, the case `a-connectors-rows`, is `ConnectorResults`' own text for two records of `search_minutes` from
 the tool server `archive`, `78000.00` as written; every other case is the base, or for
 `row-count-false-on-the-empty-result` the empty result, with the change its id names.
 `OutsideRowsTest` holds that the base, `a-connectors-empty-result` (`ConnectorResults.empty`) and `passages` are the
 connector's own texts byte for byte, so the cases test what a connector sends.
+
+## lending/outside-passages.json
+
+A connector's passages as the asking pod reads them, from a lender whose `borrowed.json` entry says `kind` `connector`
+(Java `OutsidePassages.read`, Python `evidence.outside_passages`): in the one form a connector writes passages
+(`ConnectorResults`, design sections 5.6 and 6.1), or not at all. A case: `id`, `text`, the result text as the lending
+entry answers it, and `expect`: `{"readable": false}`, or `{"readable": true}` with, when given, `more`, the result's
+`truncated`, and `passages`, the number of passages read. The runner reads the text, compares, and checks that every
+passage read is text.
+
+The form, member by member:
+
+- The text is one JSON object (not the array alone, `an-array`; not the text `null`; not a text that is no JSON,
+  `not-json`, `NaN` in a member it does not know among them, `nan-in-a-member-it-does-not-know`), nested no deeper
+  than the readers' 500 levels and holding no number of more than 1,000 digits, wherever they are, in a member it does
+  not know too: `nested-past-the-readers-depth` nests a member `note` 600 arrays deep, which Jackson's default limit
+  refuses in Java and the Python reader's own limit refuses past 500 levels, and
+  `a-number-of-1001-digits-in-a-member-it-does-not-know` gives `note` an integer of 1,001 digits, which Jackson's own
+  limit and the Python reader's refuse. Each refuses the whole result, though the member is never read. A number in a
+  member it does not know is never read as a value, whatever its exponent
+  (`an-exponent-past-every-decimal-in-a-member-it-does-not-know`, `1e1000000000000000000`, which a Python `Decimal`
+  refuses), so the Python reader keeps each decimal as its source text.
+- `entity` and `data_source`: strings (`entity-absent`, `entity-not-text`, `data-source-not-text`).
+- `passages`: an array of strings. A passage is text whatever it looks like: one holding JSON, even
+  `{"self":true,"row":"r1"}`, is read as its text, never as a row or a mark (`a-passage-holding-json`). An object,
+  `null` or a number in a passage's place refuses the whole result (`a-passage-an-object`, `a-passage-null`,
+  `a-passage-a-number`), and so does a `passages` that is text or `null` (`passages-not-an-array`, `passages-null`). An
+  empty array is an empty result, which the exchange answers `I don't know` as any empty result
+  (`an-empty-list-of-passages`); a connector writes its empty result as rows anyway.
+- `row_count`: an integer equal to the number of passages; `3` beside two passages, `"2"`, `2.0` and `true` beside one
+  passage are refused (`row-count-true-with-one-passage`: in Python `True == 1`, so a check of the value alone would
+  take it).
+- `truncated`: `true` or `false`, read as `more` (`a-connectors-cut-passages`); absent, `"false"` and `0` are refused.
+- `columns`, `rows`, `labels`, `rule_version`, `rules`, `sql_hash` and `obligations_hash`: each absent or `null`
+  (`marks-null`); any other value, `[]`, `{}`, `"1"` and `""` among them, refuses the whole result. So passages beside
+  rows or columns are unreadable here (`rows-beside-passages`, `columns-beside-passages`) as they are in
+  `lending/outside-rows.json` (`passages-beside-rows`), and no text is read in both forms.
+
+Other members are ignored, as a newer result's are (`members-it-does-not-know`). A member given twice, in any object at
+any depth, makes the result unreadable, in both readers (`passages-twice`, whose last copy is the base's passages, which
+a last-wins reader would take; `a-member-twice-in-a-nested-value`). The asking pod does not hold the connector to its
+20 passages and 32,000 characters: those are the connector's bounds, and the lending client's answer size limit stands.
+Neither reader logs the text nor raises: a parser's message quotes the text, and the text holds passages.
+
+The base text, the case `a-connectors-passages`, is `ConnectorResults`' own text for a tool server's two text blocks,
+"The board met on 3 March 2025." and "Travel was discussed and approved.", of `search_minutes` from the tool server
+`archive`, the text the lending entry answers in the borrowing case `a-connectors-passages`; every other case is the
+base with the change its id names. `OutsidePassagesTest` holds that the base is the connector's own text byte for byte,
+so the cases test what a connector sends, and that the asking side's `RowsHash.ofPassages` of what it reads is the
+`rows_hash` the connector's line holds for the call.
 
 ## openai/request.json
 
@@ -2236,6 +2338,11 @@ evidence says `"outside": true`, its `labels` `null` as a connector writes them;
 read. On such a row whom, when and in what unit a figure is are not judged, `self` included, and the row's `self`
 member is never read; the same claims on an airlock's rows without labels are judged as before; the reference, the
 concept, the words beside a figure, a ranking, a table and a computation are checked as for any rows.
+`connector-passages.json`, beside it, holds passages of an outside tool server, read through a connector, under the
+call's evidence id (`ev-2`), beside a document (`ev-1`), a connector's rows (`ev-3`) and an own tool's labelled rows
+(`ev-4`): such evidence says `"outside": true` and names its `tool`, each passage a string. A quote of them is checked
+as a document's; a figure, a table or a computation citing them is a mismatch, `holds passages, not rows: quote it`;
+digits typed from them are unsourced, as from a document; the reasons of a document and of rows are unchanged.
 
 - `evidence[]`, what the exchange gathered before the final turn, in `ev-n` order:
   - a tool result: `id` (`ev-n`), `tool`, `args`, `entity`, `columns[]`, `labels` (`row_key`, `subject`, `period`,
@@ -2243,17 +2350,20 @@ concept, the words beside a figure, a ranking, a table and a computation are che
     absent: no labels), `outside` (`true` for an outside tool server's rows; absent for an airlock's), `rows` as an
     object of row handles (`{"r1": {col: value}}`,
     handles numbered `r1…rn` across the file);
-  - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`).
+  - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`);
+  - a tool's passages, a connector's: `id`, `tool`, `args`, `entity`, `outside` (`true`), `passages[]`, each a string.
 - `cases[]`: `name`, `error` (the error class the case exercises, `correct` for none;
   `typed_text_fact` only in `hospital.json`, the one template that marks fact columns), `question`, `answer` (the
   structured final turn: `text`, `figures[]`, `quotes[]`, `dont_know`), and what grounding must give:
   - `expect`: figure or table id → status (`sourced`, `computed`, `unsourced`, `mismatch`);
-  - `reason` (optional): a substring some figure's reason contains;
+  - `reason` (optional): a substring some figure's, table's or quote's reason contains;
   - `rendered` (optional): the exact answer text the user gets;
   - `quotes` (optional): quote id → `quoted` | `mismatch`.
 
 A runner reads a `null` or absent `labels` as no labels, as the exchange reads a tool result without them, and passes
-`outside` to its rows. Every runner also checks, on every case: `****` never appears in the rendered answer or in any
-figure's `display`, and grounding the same input twice gives the same output. Numbers are exact decimals (Java
-`USE_BIG_DECIMAL_FOR_FLOATS`, Python `parse_float=Decimal`). `GoldenSetTest` additionally checks that every
-template covers every error class but `typed_text_fact`.
+`outside` to its rows. It reads an evidence with both `tool` and `passages` as a tool's passages, each a passage with
+no title and no section, and passes `outside`; an evidence with `passages` and no `tool` is a document. Every runner
+also checks, on every case: `****` never appears in the rendered answer or in any figure's `display`, and grounding
+the same input twice gives the same output. Numbers are exact decimals (Java `USE_BIG_DECIMAL_FOR_FLOATS`, Python
+`parse_float=Decimal`). `GoldenSetTest` additionally checks that every template covers every error class but
+`typed_text_fact`.

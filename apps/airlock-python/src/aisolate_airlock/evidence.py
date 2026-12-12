@@ -88,6 +88,14 @@ class ToolEvidence:
         )
 
 
+def holds_passages(text: str) -> bool:
+    """The text holds passages, which come from a connector alone (design 6.1): an airlock's result that holds them is
+    no evidence. A member given twice is read as its last, as Java's tree keeps it, so the two runtimes agree. Called
+    once :meth:`ToolEvidence.parse` took the text, so it never meets one that is no JSON."""
+    node = jsonw.read_text(text)
+    return isinstance(node, dict) and node.get("passages") is not None
+
+
 # A rows result of a connector holds none of these, or holds each as null
 _NONE_OF = ("labels", "rule_version", "rules", "sql_hash", "obligations_hash", "passages")
 
@@ -182,3 +190,62 @@ def _of_a_connector(node: Any) -> bool:
         return False
     # A bool is an int in Python, but no integer in JSON: false is no count of an empty result
     return isinstance(row_count, int) and not isinstance(row_count, bool) and row_count == len(rows)
+
+
+# A passages result of a connector holds none of these, or holds each as null
+_PASSAGES_NONE_OF = ("columns", "rows", "labels", "rule_version", "rules", "sql_hash", "obligations_hash")
+
+
+@dataclass(frozen=True)
+class OutsidePassages:
+    """A connector's passages, as the asking pod reads a lender of kind connector (design 5.6, 6.1; Java:
+    ``OutsidePassages``): only in the one form a connector writes passages, or not at all. In that form nothing in it
+    is one of AIsolate's marks: no row, no column, no labels, no rule, no query; each passage is text, whatever it looks
+    like. Whose result it is comes from ``borrowed.json`` (``Lender``), never from here. A member given twice, in any
+    object at any depth, makes it unreadable.
+
+    ``entity``: the tool's name, as the connector writes it; ``data_source``: the tool server's id; ``passages``: the
+    texts, in order, index 1 the first; ``more``: the connector cut the result to its bounds (``truncated``), which the
+    model is told."""
+
+    entity: str
+    data_source: str
+    passages: list[str]
+    more: bool
+
+    def __repr__(self) -> str:
+        # Printed by its counts alone: the rest is the lender's text
+        return f"OutsidePassages(passages={len(self.passages)}, more={self.more})"
+
+
+def outside_passages(text: str | None) -> OutsidePassages | None:
+    """The passages of the text when it is a connector's; None for any other text, one that is no JSON, nests past the
+    reader's depth or gives a member twice in any object included. Logs nothing and raises nothing: everything it reads
+    is a lender's text, and a parser's message quotes it."""
+    if not isinstance(text, str):
+        return None
+    try:
+        # Decimals as written: none is read here, and Java never converts a member it skips. A name given twice
+        # refused at any depth, as Java's tree reader refuses it: a last-wins reader would take the last copy
+        node = jsonw.read_text_keeping_decimals(text, names_once=True)
+    except ValueError:
+        # Its depth and a name given twice included; its message quotes the text, which holds passages: dropped here
+        return None
+    if not _passages_of_a_connector(node):
+        return None
+    return OutsidePassages(node["entity"], node["data_source"], node["passages"], node["truncated"])
+
+
+def _passages_of_a_connector(node: Any) -> bool:
+    if not isinstance(node, dict) or any(node.get(mark) is not None for mark in _PASSAGES_NONE_OF):
+        return False
+    passages, row_count = node.get("passages"), node.get("row_count")
+    # truncated a bool exactly: 0 is no false here, as Jackson's isBoolean refuses it
+    if (not isinstance(node.get("entity"), str) or not isinstance(node.get("data_source"), str)
+            or not isinstance(node.get("truncated"), bool) or not isinstance(passages, list)):
+        return False
+    # Text alone: a passage is what the model quotes, never a record whose members it could cite
+    if not all(isinstance(passage, str) for passage in passages):
+        return False
+    # A bool is an int in Python, but no integer in JSON, and a decimal is a jsonw.Number: true and 2.0 are no count
+    return isinstance(row_count, int) and not isinstance(row_count, bool) and row_count == len(passages)

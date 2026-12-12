@@ -927,6 +927,7 @@ class AuditSealTest {
         args,
         "hr",
         1,
+        null,
         "v1.7b2280eab4b5",
         List.of("own-record"),
         "faadcc93a2bd8092ca115b85c4bb74f868ea4f0bdfad2505431d364c6199d856",
@@ -937,7 +938,18 @@ class AuditSealTest {
 
   private static AuditEvent.Tool failed() {
     return new AuditEvent.Tool(
-        "read_my_records", null, null, "hr", null, null, null, null, null, null, "login_refused");
+        "read_my_records",
+        null,
+        null,
+        "hr",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "login_refused");
   }
 
   private static List<String> names(JsonNode object) {

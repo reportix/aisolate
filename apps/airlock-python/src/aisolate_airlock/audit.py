@@ -57,6 +57,13 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(canonical_rows(rows).encode("utf-8")).hexdigest()
 
 
+def passages_hash(passages: list[str]) -> str:
+    """``RowsHash.ofPassages``: :func:`rows_hash` of the records ``{"text": <passage>}``, in order. The connector's
+    ``tool_call`` line holds this hash for a call whose result was passages, which the Java connector hashes alike, so
+    the asking airlock's exchange line and the connector's line of one call hold one hash and join on it."""
+    return rows_hash([{"text": passage} for passage in passages])
+
+
 @dataclass(frozen=True)
 class RequestFormat:
     """How a request reached the airlock, as its audit line names it (``RequestFormat``): on the chat endpoint, or in
@@ -315,9 +322,11 @@ _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERRO
 
 class ExchangeAudit:
     """What one exchange's line is made of, gathered from its events and its model calls. A borrowed call's
-    ``tool_call`` carries its lender under ``_lender``, as :func:`lender` makes it, which the browser never gets; a
-    ``tool_error`` whose ``call_id`` is None is a borrowed tool the exchange did not offer, which goes into
-    ``unavailable`` and never into ``tools``."""
+    ``tool_call`` carries its lender under ``_lender``, as :func:`lender` makes it, which the browser never gets; the
+    ``evidence`` of a tool's result of passages carries ``_tool_passages`` True, its ``row_count`` their number, which
+    the browser never gets either, and its entry then holds ``passages`` and a null ``rows``; a ``tool_error`` whose
+    ``call_id`` is None is a borrowed tool the exchange did not offer, which goes into ``unavailable`` and never into
+    ``tools``."""
 
     def __init__(self, airlock, user: str | None, client: str | None, conversation: str | None, question: str, *,
                  request_format: RequestFormat = CHAT):
@@ -363,10 +372,15 @@ class ExchangeAudit:
             self.evidence.append(event["id"])
             tool = self.tools.get(event["call_id"])
             if tool is not None:
+                # A tool's passages are counted as passages, never as rows: the line says which it got
+                passages = event.get("_tool_passages") is True
                 tool.update(args=self.arguments.get(event["call_id"]), data_source=event["data_source"],
-                            rows=event["row_count"], rule_version=event["rule_version"], rules=event["rules"],
-                            obligations_hash=event.get("_obligations_hash"), sql_hash=event["sql_hash"],
-                            rows_hash=event.get("_rows_hash"))
+                            rows=None if passages else event["row_count"], rule_version=event["rule_version"],
+                            rules=event["rules"], obligations_hash=event.get("_obligations_hash"),
+                            sql_hash=event["sql_hash"], rows_hash=event.get("_rows_hash"))
+                if passages:
+                    # On this entry alone, right after rows as Java writes it, so no other entry's bytes change
+                    self.tools[event["call_id"]] = _after(tool, "rows", "passages", event["row_count"])
         elif kind == "tool_error" and event["call_id"] is None:
             # A borrowed tool the exchange did not offer was never called: it has no call id, and no entry of the
             # calls, which count what the model ran
@@ -422,6 +436,16 @@ class ExchangeAudit:
         named = set(_CITATION.findall(said)) if said is not None else set()
         named |= self.referenced
         return [e for e in self.evidence if e in named]
+
+
+def _after(entry: dict, key: str, new: str, value) -> dict:
+    """The entry with ``new`` set to ``value`` right after ``key``, every other key in its place."""
+    placed = {}
+    for name, held in entry.items():
+        placed[name] = held
+        if name == key:
+            placed[new] = value
+    return placed
 
 
 def _referenced_by(done: dict) -> set[str]:

@@ -25,7 +25,8 @@ from opentelemetry import trace
 from aisolate_airlock import answer_format, audit, jsonw, mcp_client, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
 from aisolate_airlock.conversations import OpenConversation
-from aisolate_airlock.evidence import Labels, ToolEvidence, outside_rows
+from aisolate_airlock.evidence import (Labels, OutsidePassages, ToolEvidence, holds_passages, outside_passages,
+                                       outside_rows)
 from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages, Rows
 from aisolate_airlock.grounding import number as grounding_number
 from aisolate_airlock.lenders import Listed, NotLent, Unreachable
@@ -245,7 +246,7 @@ class ChatExchange:
         # Failed calls whose data source refused the login or could not be reached.
         self.data_failures = 0
         self.tool_calls_attempted = 0
-        # What each call that returned rows returned, by tool and arguments: a repeat is answered from it.
+        # What each call that returned evidence returned, by tool and arguments: a repeat is answered from it.
         self.answered_calls: dict[str, str] = {}
         self.passages_added = 0
         self.sealed = False
@@ -507,8 +508,9 @@ class ChatExchange:
 
         ``lending`` is the entry of borrowed.json the exchange read as it opened. :class:`DeadlineExceeded` when the
         exchange's budget was spent before the call, which is then neither told nor made, or went while it ran. A
-        connector's result is read by :func:`~aisolate_airlock.evidence.outside_rows`, by the lender's kind as
-        borrowed.json names it, never by what the result holds."""
+        connector's result is read by :func:`~aisolate_airlock.evidence.outside_rows` or
+        :func:`~aisolate_airlock.evidence.outside_passages`, by the lender's kind as borrowed.json names it, never by
+        what the result holds."""
         # Taken before the call is told: with no time left the client would send nothing and answer lender_unreachable,
         # and the line would blame a lending airlock that was never asked
         timeout = self._time_left_up_to(CALL_TIMEOUT)
@@ -522,10 +524,10 @@ class ChatExchange:
 
     async def _run(self, name: str, called_as: str, lender: dict | None, arguments, call) -> str:
         """One call: its arguments read, a repeat answered from the first, else numbered, told the browser and made
-        under its span; the text the model gets to see. ``name`` is the tool as the events, the evidence and the line
-        name it, ``called_as`` as the model named it, which a repeat is told of; ``lender`` the lending version of a
-        borrowed tool, None for an own one; ``call`` the call itself, awaited with the arguments, which returns the
-        evidence text or raises :class:`ToolCallFailedException`."""
+        under its span, its rows or passages taken; the text the model gets to see. ``name`` is the tool as the events,
+        the evidence and the line name it, ``called_as`` as the model named it, which a repeat is told of; ``lender``
+        the lending version of a borrowed tool, None for an own one; ``call`` the call itself, awaited with the
+        arguments, which returns the evidence text or raises :class:`ToolCallFailedException`."""
         try:
             args = _arguments(arguments)
         except ValueError:
@@ -558,15 +560,22 @@ class ChatExchange:
             outside = lender is not None and lender["kind"] == borrowed_file.CONNECTOR
             more = False
             if outside:
-                # A connector's result in its one form, or none: nothing in it may set one of AIsolate's marks
+                # A connector's result in one of its two forms, rows or passages, or none: nothing in it may set one of
+                # AIsolate's marks
                 read = outside_rows(text)
                 if read is None:
-                    return self._unreadable(call_id, name, lent)
+                    passages = outside_passages(text)
+                    if passages is None:
+                        return self._unreadable(call_id, name, lent)
+                    return self._passages_result(call_id, name, lender, key, text, passages, span, started)
                 returned, more = read.evidence, read.more
             else:
                 try:
                     returned = ToolEvidence.parse(text)
                 except ValueError:
+                    return self._unreadable(call_id, name, lent)
+                # Passages come from a connector alone (design 6.1)
+                if holds_passages(text):
                     return self._unreadable(call_id, name, lent)
             evidence_id = f"ev-{len(self.browser_evidence) + 1}"
             for_browser = {"id": evidence_id, "call_id": call_id, "tool": name, "entity": returned.entity,
@@ -602,8 +611,50 @@ class ChatExchange:
             self.answered_calls[key] = shown
             return shown
 
+    def _passages_result(self, call_id: str, name: str, lender: dict, key: str, text: str, read: OutsidePassages, span,
+                         started: float) -> str:
+        """A connector's passages as the call's evidence: the second way passages enter an exchange, a tool's result's
+        alone. Never through :meth:`add_evidence`, which is the handlers' and closes with the context stage: nothing
+        reaches this but the call's own path, so no handler can add evidence once the model was told the context. Their
+        text reaches the model, the verifiers (the result as the connector wrote it) and the answer's quotes, and no
+        event, line, log line or span: those hold their number, and the line their hash.
+
+        ``read`` is the result as :func:`~aisolate_airlock.evidence.outside_passages` read it, by the lender's kind in
+        borrowed.json. Returns what the model is shown: the evidence id, ``more`` when the connector cut the result,
+        then each passage with its index. :class:`DeadlineExceeded` when the exchange's budget went while the call was
+        running."""
+        evidence_id = f"ev-{len(self.browser_evidence) + 1}"
+        count = len(read.passages)
+        # The browser learns how many passages and from which tool server, never their text
+        for_browser = {"id": evidence_id, "call_id": call_id, "tool": name, "entity": read.entity, "row_count": count,
+                       "columns": [], "rule_version": None, "rules": None, "sql_hash": None,
+                       "data_source": read.data_source, "outside": True, "type": "evidence",
+                       # The audit line's alone: the connector's hash of the passages, which the line counts as passages
+                       "_obligations_hash": None, "_rows_hash": audit.passages_hash(read.passages),
+                       "_tool_passages": True}
+        self.browser_evidence.append(for_browser)
+        self.emit(for_browser)
+        self.retained[evidence_id] = Evidence(evidence_id, name, text, lender["airlock"])
+        # A tool's passage has no title and no section: a quote of it is checked as a document's
+        self.citable_passages[evidence_id] = Passages(evidence_id, [Passage(None, None, t) for t in read.passages],
+                                                      outside=True)
+        tracing.tag(span, "aisolate.passages", count)
+        log.info("tool_called tool=%s passages=%d evidence=%s ms=%d", name, count, evidence_id, _ms(started))
+        # As for rows: the evidence is recorded first, then the exchange ends on a spent budget
+        if self._out_of_time():
+            raise DeadlineExceeded()
+        shown = jsonw.dumps({"evidence_id": evidence_id,
+                             # Before the passages, so the model reads it before the list: a cut list is not the whole
+                             # (design 6.1)
+                             **({"more": True} if read.more else {}),
+                             "passages": [{"index": i, "text": t} for i, t in enumerate(read.passages, 1)]})
+        self.tool_results_for_model[evidence_id] = shown
+        self.answered_calls[key] = shown
+        return shown
+
     def _unreadable(self, call_id: str, name: str, lent: dict) -> str:
-        """A result that is no evidence, or a connector's in another form than its rows: the call failed.
+        """A result that is no evidence: an airlock's that is no JSON object or holds passages, or a connector's in
+        neither of its forms. The call failed.
 
         Never quoted: the parser's message holds the text it choked on, and that holds rows. The text null reads as no
         evidence at all, no more readable than text that is no JSON or nested past the reader's depth, which a lending

@@ -128,8 +128,7 @@ public final class ConnectorResults {
    * @param text the result's JSON as the borrower gets it
    * @param structured its parse
    * @param passages the passages kept
-   * @param rowsHash {@link RowsHash#of} the passages kept as {@code {"text": <passage>}}, in order
-   *     (Decision 17)
+   * @param rowsHash {@link RowsHash#ofPassages} the passages kept (Decision 17)
    * @param truncated a passage or part of one was left out
    */
   public record Passages(
@@ -390,7 +389,7 @@ public final class ConnectorResults {
         text,
         Collections.unmodifiableMap(JSON.readValue(text, OBJECT)),
         kept.size(),
-        RowsHash.of(kept.stream().map(passage -> Map.<String, Object>of(TEXT, passage)).toList()),
+        RowsHash.ofPassages(kept),
         truncated);
   }
 

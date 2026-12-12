@@ -1,0 +1,445 @@
+{
+  "about": "Passages of an outside tool server, read through a connector, under the call's evidence id: a quote of them is checked as a document's, its words, spaces collapsed, in the one passage it names; a figure, a table or a computation citing them is a mismatch; digits typed from them are unsourced, as from a document, and the digits of a quote that holds are not; the reasons of a document and of rows are unchanged.",
+  "evidence": [
+    {
+      "id": "ev-1",
+      "source": "board-documents",
+      "passages": [
+        {
+          "title": "Board rules",
+          "section": "Travel",
+          "body": "Travel above 5,000 EUR needs the board's approval."
+        }
+      ]
+    },
+    {
+      "id": "ev-2",
+      "tool": "archive/read_minute",
+      "args": {
+        "meeting": "Board 2025-03"
+      },
+      "entity": "read_minute",
+      "outside": true,
+      "passages": [
+        "The board met on 3 March 2025 and approved travel of 78,000 EUR.",
+        "Travel to the spring fair was postponed to 2026."
+      ]
+    },
+    {
+      "id": "ev-3",
+      "tool": "archive/search_minutes",
+      "args": {
+        "query": "travel"
+      },
+      "entity": "search_minutes",
+      "outside": true,
+      "columns": [
+        "meeting",
+        "amount"
+      ],
+      "labels": null,
+      "rows": {
+        "r1": {
+          "meeting": "Board 2025-03",
+          "amount": 78000.00
+        }
+      }
+    },
+    {
+      "id": "ev-4",
+      "tool": "read_budget",
+      "args": {},
+      "entity": "finance.budgets",
+      "columns": [
+        "budget_id",
+        "department",
+        "year",
+        "category",
+        "budget_eur"
+      ],
+      "labels": {
+        "row_key": "budget_id",
+        "subject": "department",
+        "period": "year",
+        "units": {
+          "budget_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r2": {
+          "budget_id": "B-7",
+          "department": "Finance",
+          "year": 2025,
+          "category": "travel",
+          "budget_eur": 90000.00
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "error": "correct",
+      "name": "a-quote-of-a-tools-passage",
+      "question": "What do the minutes say about travel?",
+      "answer": {
+        "text": "The minutes say {q1}.",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 1
+            },
+            "text": "approved travel of 78,000 EUR"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "quoted"
+      },
+      "rendered": "The minutes say \"approved travel of 78,000 EUR\"."
+    },
+    {
+      "error": "correct",
+      "name": "a-quote-with-other-spaces",
+      "question": "What do the minutes say about travel?",
+      "answer": {
+        "text": "The minutes say {q1}.",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 1
+            },
+            "text": "approved  travel\nof 78,000 EUR"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "quoted"
+      }
+    },
+    {
+      "error": "quote_not_in_passage",
+      "name": "a-quote-not-in-the-tools-passage",
+      "question": "What do the minutes say about travel?",
+      "answer": {
+        "text": "The minutes say {q1}.",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 1
+            },
+            "text": "approved travel of 80,000 EUR"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {
+        "u1": "unsourced"
+      },
+      "quotes": {
+        "q1": "mismatch"
+      },
+      "reason": "these words are not in ev-2, passage 1"
+    },
+    {
+      "error": "quote_not_in_passage",
+      "name": "a-quote-across-two-passages",
+      "question": "What do the minutes say about travel?",
+      "answer": {
+        "text": "The minutes say {q1}.",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 1
+            },
+            "text": "78,000 EUR. Travel to the spring fair"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {
+        "u1": "unsourced"
+      },
+      "quotes": {
+        "q1": "mismatch"
+      },
+      "reason": "these words are not in ev-2, passage 1"
+    },
+    {
+      "error": "quote_wrong_index",
+      "name": "a-quote-past-the-last-passage",
+      "question": "What do the minutes say about travel?",
+      "answer": {
+        "text": "The minutes say {q1}.",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 3
+            },
+            "text": "Travel"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "mismatch"
+      },
+      "reason": "ev-2 has no passage 3"
+    },
+    {
+      "error": "figure_of_passages",
+      "name": "a-figure-citing-a-tools-passage",
+      "question": "How much travel did the board approve?",
+      "answer": {
+        "text": "It came to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r1",
+              "column": "text"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "ev-2 holds passages, not rows: quote it"
+    },
+    {
+      "error": "figure_of_passages",
+      "name": "a-computation-over-a-tools-passage",
+      "question": "How much travel did the board approve in all?",
+      "answer": {
+        "text": "Together they come to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "add",
+              "of": [
+                {
+                  "evidence": "ev-3",
+                  "row": "r1",
+                  "column": "amount"
+                },
+                {
+                  "evidence": "ev-2",
+                  "row": "r1",
+                  "column": "text"
+                }
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "ev-2 holds passages, not rows: quote it"
+    },
+    {
+      "error": "figure_of_passages",
+      "name": "a-table-of-a-tools-passage",
+      "question": "What do the minutes say?",
+      "answer": {
+        "text": "{t1}",
+        "figures": [
+          {
+            "id": "t1",
+            "table": {
+              "evidence": "ev-2",
+              "rows": [
+                "r1"
+              ],
+              "columns": [
+                "text"
+              ]
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "t1": "mismatch"
+      },
+      "reason": "ev-2 holds passages, not rows: quote it"
+    },
+    {
+      "error": "fabricated",
+      "name": "digits-typed-from-a-tools-passage",
+      "question": "What did the board approve?",
+      "answer": {
+        "text": "The board approved 78,000 EUR on 3 March 2025.",
+        "figures": [],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "u1": "unsourced",
+        "u2": "unsourced",
+        "u3": "unsourced"
+      }
+    },
+    {
+      "error": "correct",
+      "name": "a-document-and-a-tools-passage",
+      "question": "Does travel need the board's approval, and when is the spring fair?",
+      "answer": {
+        "text": "{q1} {q2}",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-1",
+              "index": 1
+            },
+            "text": "needs the board's approval"
+          },
+          {
+            "id": "q2",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 2
+            },
+            "text": "postponed to 2026"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "quoted",
+        "q2": "quoted"
+      }
+    },
+    {
+      "error": "figure_of_passages",
+      "name": "a-figure-citing-a-document",
+      "question": "Which travel needs the board's approval?",
+      "answer": {
+        "text": "Travel above {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "body"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "ev-1 is a document, not a tool result: quote it"
+    },
+    {
+      "error": "quote_of_rows",
+      "name": "a-quote-of-outside-rows",
+      "question": "What do the minutes say?",
+      "answer": {
+        "text": "{q1}",
+        "figures": [],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-3",
+              "index": 1
+            },
+            "text": "Board"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {},
+      "quotes": {
+        "q1": "mismatch"
+      },
+      "reason": "ev-3 is a tool result, not a document"
+    },
+    {
+      "error": "correct",
+      "name": "a-governed-figure-an-outside-figure-and-an-outside-quote",
+      "question": "What is the travel budget, and what did the board approve?",
+      "answer": {
+        "text": "Travel's budget is {f1}; the minutes record {f2} and say {q1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-4",
+              "row": "r2",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Finance",
+              "period": "2025"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-3",
+              "row": "r1",
+              "column": "amount"
+            }
+          }
+        ],
+        "quotes": [
+          {
+            "id": "q1",
+            "passage": {
+              "evidence": "ev-2",
+              "index": 1
+            },
+            "text": "approved travel"
+          }
+        ],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced",
+        "f2": "sourced"
+      },
+      "quotes": {
+        "q1": "quoted"
+      },
+      "rendered": "Travel's budget is 90,000 EUR; the minutes record 78,000 and say \"approved travel\"."
+    }
+  ]
+}

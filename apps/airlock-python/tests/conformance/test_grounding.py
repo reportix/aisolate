@@ -11,7 +11,14 @@ from conftest import read_case
 
 TEMPLATES = ["company-hr", "company-sales", "auditor", "hospital"]
 # Beyond the templates' sets: one rule's cases over their own evidence.
-EXTRA = ["concept-wording", "company-planning", "company-planning-budget", "group-subject", "connector-rows"]
+EXTRA = [
+    "concept-wording",
+    "company-planning",
+    "company-planning-budget",
+    "group-subject",
+    "connector-rows",
+    "connector-passages",
+]
 
 ERRORS = {
     "correct",
@@ -40,6 +47,11 @@ def grounding(fixture, question):
     """The exchange's evidence as the airlock keeps it for grounding."""
     rows, documents = [], []
     for evidence in fixture["evidence"]:
+        if "passages" in evidence and "tool" in evidence:
+            # A tool's passages, a connector's: each a string, with no title and no section
+            passages = [Passage(None, None, text) for text in evidence["passages"]]
+            documents.append(Passages(evidence["id"], passages, outside=True))
+            continue
         if "passages" in evidence:
             documents.append(Passages(evidence["id"], [Passage(**p) for p in evidence["passages"]]))
             continue
@@ -82,7 +94,11 @@ def test_given_model_answer_over_the_templates_evidence_when_grounded_then_every
     if "rendered" in golden:
         assert grounded.answer == golden["rendered"]
     if "reason" in golden:
-        reasons = [str(f.reason) for f in grounded.figures] + [str(t.reason) for t in grounded.tables]
+        reasons = (
+            [str(f.reason) for f in grounded.figures]
+            + [str(t.reason) for t in grounded.tables]
+            + [str(q.reason) for q in grounded.quotes]
+        )
         assert any(golden["reason"] in reason for reason in reasons), reasons
     assert "****" not in grounded.answer
     assert not any("****" in f.display for f in grounded.figures)

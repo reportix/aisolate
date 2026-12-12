@@ -84,7 +84,7 @@ class OutsideRowsTest {
     // Act
     OutsideRows read = OutsideRows.read(passages.text());
 
-    // Assert: until plan T, an unreadable result
+    // Assert: no rows; a connector's passages are OutsidePassages' to read
     assertThat(read).isNull();
   }
 
