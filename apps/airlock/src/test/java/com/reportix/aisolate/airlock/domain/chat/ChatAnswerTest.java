@@ -19,7 +19,8 @@ class ChatAnswerTest {
 
   private static ChatEvent.Evidence evidence(String id, String tool, String entity, int rows) {
     return new ChatEvent.Evidence(
-        id, null, tool, entity, rows, List.of(), "1", List.of(), "", null, false, null, null);
+        id, null, tool, entity, rows, List.of(), "1", List.of(), "", null, false, null, null,
+        false);
   }
 
   @ParameterizedTest
@@ -67,7 +68,8 @@ class ChatAnswerTest {
                 "acme_hr",
                 false,
                 "",
-                "9f86d0"),
+                "9f86d0",
+                false),
             new ChatEvent.AnswerChunk("78,000"),
             ChatEvent.Done.of(List.of("ev-1", "ev-2"), true, GroundedAnswer.plain("78,000")));
 

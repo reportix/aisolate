@@ -61,7 +61,8 @@ public sealed interface ChatEvent {
   /**
    * Provenance of one tool result. Rows never travel here.
    *
-   * @param dataSource the data source the tool read; null for passages and tools that read none
+   * @param dataSource the data source the tool read; null for a handler's passages and tools that
+   *     read none
    * @param outside the result is an outside tool server's, through a connector, as {@code
    *     borrowed.json} names its lender (design 6.3); false for every other evidence: an own
    *     tool's, an airlock lender's and a handler's passages. Every evidence event holds it, so a
@@ -69,8 +70,12 @@ public sealed interface ChatEvent {
    * @param obligationsHash the fingerprint of the restrictions the tool server applied, for the
    *     audit line alone: the browser learns the rules that matched, not what they bound; null for
    *     passages and from a tool server that does not send one
-   * @param rowsHash the hash of the rows, for the audit line alone ({@link RowsHash#of}): the
-   *     browser never gets it; null for passages
+   * @param rowsHash the hash of the rows ({@link RowsHash#of}) or of a tool's passages ({@link
+   *     RowsHash#ofPassages}), for the audit line alone: the browser never gets it; null for a
+   *     handler's passages
+   * @param toolPassages true for a tool's result of passages, whose {@code rowCount} is their
+   *     number; false for rows and for a handler's passages, which are no call of the line. For the
+   *     audit line alone, as {@code rowsHash} is: the browser never gets it
    */
   record Evidence(
       String id,
@@ -85,7 +90,8 @@ public sealed interface ChatEvent {
       @JsonProperty("data_source") String dataSource,
       boolean outside,
       @JsonIgnore String obligationsHash,
-      @JsonIgnore String rowsHash)
+      @JsonIgnore String rowsHash,
+      @JsonIgnore boolean toolPassages)
       implements ChatEvent {}
 
   record AnswerChunk(String content) implements ChatEvent {}

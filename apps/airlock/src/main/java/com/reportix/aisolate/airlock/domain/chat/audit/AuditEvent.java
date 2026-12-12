@@ -109,6 +109,12 @@ public record AuditEvent(
    * @param args the arguments the tool server ran the call with, so it can be re-run at the same
    *     revision; null when the call failed, since an argument it refused (a filter on a hidden or
    *     masked column among them) is never recorded
+   * @param passages on the entry of a connector's call whose result was passages, their number, and
+   *     {@code rows} is then null; null, and then not written at all, on every other entry, as
+   *     {@code lender} is on a borrowed call's entry alone, so no other entry's bytes change. Its
+   *     {@code rowsHash} is then the SHA-256 of {@code [{"text": <passage>}, …]} in order ({@code
+   *     RowsHash.ofPassages}), the hash the connector's own {@code tool_call} line holds for the
+   *     call, so the two records join on it as on the trace id
    * @param ruleVersion the rule version the tool server applied
    * @param rules the names of the rules that matched, {@code []} when none did; null when the call
    *     failed. Readable on a sealed line, as every field but {@code args}
@@ -130,6 +136,7 @@ public record AuditEvent(
       Map<String, Object> args,
       String dataSource,
       Integer rows,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Integer passages,
       String ruleVersion,
       List<String> rules,
       String obligationsHash,
@@ -409,7 +416,7 @@ public record AuditEvent(
 
   /** A refused call's entry: its name and the arguments sent, sealed as a question is. */
   private static Tool attempted(String tool, Map<String, Object> args) {
-    return new Tool(tool, null, args, null, null, null, null, null, null, null, null);
+    return new Tool(tool, null, args, null, null, null, null, null, null, null, null, null);
   }
 
   /** A request with no conversation and no message, turned away before anything ran. */

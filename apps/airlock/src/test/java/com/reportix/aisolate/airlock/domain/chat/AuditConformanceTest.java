@@ -40,7 +40,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -87,6 +86,7 @@ class AuditConformanceTest {
         "openai.json",
         "exchange-borrowed.json",
         "exchange-connector.json",
+        "exchange-connector-passages.json",
         "tool-call-connector.json",
         "tool-call-connector-error.json",
         "refusal-connector.json");
@@ -377,7 +377,38 @@ class AuditConformanceTest {
         forbidden(
             "an exchange's borrowed call with a connector's word",
             "exchange-borrowed.json",
-            line -> call(line, 1).put("error", "server_error")));
+            line -> call(line, 1).put("error", "server_error")),
+        // A call a connector lent that answered passages counts them in passages, which no other
+        // entry of an exchange's line holds, not even as null: so its rows are null, its hash is
+        // the connector's of them, and it failed in nothing
+        forbidden(
+            "passages on a call an airlock lent",
+            "exchange-connector-passages.json",
+            line -> ((ObjectNode) call(line, 0).get("lender")).put("kind", "airlock")),
+        forbidden(
+            "a call lent by a connector with both rows and passages",
+            "exchange-connector-passages.json",
+            line -> call(line, 0).put("rows", 2)),
+        forbidden(
+            "a call lent by a connector with passages and no hash of them",
+            "exchange-connector-passages.json",
+            line -> call(line, 0).putNull("rows_hash")),
+        forbidden(
+            "a call lent by a connector with passages written as null",
+            "exchange-connector-passages.json",
+            line -> call(line, 0).putNull("passages")),
+        forbidden(
+            "a call lent by a connector with passages and an error",
+            "exchange-connector-passages.json",
+            line -> call(line, 0).put("error", "failed")),
+        forbidden(
+            "a call lent by a connector that answered rows, with passages written as null",
+            "exchange-connector.json",
+            line -> call(line, 0).putNull("passages")),
+        forbidden(
+            "an exchange's own call with passages",
+            "exchange.json",
+            line -> call(line, 0).putNull("rows").put("passages", 1)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -399,15 +430,32 @@ class AuditConformanceTest {
     assertThat(refusals).isNotEmpty();
   }
 
-  @Test
-  void givenAnAirlocksBorrowedCallWithEveryRuleFieldNull_whenValidated_thenValid() {
-    // Arrange: an airlock's call that failed holds no rule either, so the schema's rule is on the
-    // connector's kind, never on the rule fields being null
+  /** Each from an example the schema takes as it is. */
+  static Stream<Arguments> lendingFieldsTheSchemaTakes() {
+    return Stream.of(
+        // An airlock's call that failed holds no rule either, so the schema's rule is on the
+        // connector's kind, never on the rule fields being null
+        taken(
+            "an airlock's borrowed call with every rule field null",
+            "exchange-connector.json",
+            line -> ((ObjectNode) call(line, 0).get("lender")).put("kind", "airlock")),
+        // As the asking pod writes it: the passages' number beside null rows, and their hash
+        taken(
+            "a call lent by a connector that answered passages",
+            "exchange-connector-passages.json",
+            line -> {}));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lendingFieldsTheSchemaTakes")
+  void givenALineWhoseLendingFieldsTheSchemaTakes_whenValidated_thenValid(
+      String example, Consumer<ObjectNode> change) {
+    // Arrange
     Schema schema =
         SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
             .getSchema(EXACT.readTree(path("audit-event.schema.json").toFile()));
-    ObjectNode line = (ObjectNode) EXACT.readTree(path("exchange-connector.json").toFile());
-    ((ObjectNode) call(line, 0).get("lender")).put("kind", "airlock");
+    ObjectNode line = (ObjectNode) EXACT.readTree(path(example).toFile());
+    change.accept(line);
 
     // Act
     List<?> refusals = schema.validate(line);
@@ -540,6 +588,10 @@ class AuditConformanceTest {
   }
 
   private static Arguments forbidden(String name, String example, Consumer<ObjectNode> change) {
+    return arguments(named(name, example), change);
+  }
+
+  private static Arguments taken(String name, String example, Consumer<ObjectNode> change) {
     return arguments(named(name, example), change);
   }
 
@@ -794,23 +846,32 @@ class AuditConformanceTest {
   /**
    * The keys the line ({@code at} empty, {@code node} the line) or one of its tool entries ({@link
    * #TOOL}, {@code node} the entry) holds: those the schema requires of it, and each key no part of
-   * the schema ever requires of it (a line's format, caller_system_text, borrower and unavailable,
-   * an entry's lender) where it has it, since it has those only when they are set.
+   * the schema ever requires of a line of its event (a line's format, caller_system_text, borrower
+   * and unavailable, an entry's lender, and an exchange's entry's passages) where it has it, since
+   * it has those only when they are set. A rule whose {@code if} pins another event requires
+   * nothing of this line: a connector's call's entry requires passages on its tool_call line alone.
    */
   private static Set<String> held(JsonNode schema, JsonNode line, JsonNode node, String at) {
     Set<String> held = required(schema, line, at);
     Set<String> everRequired = new HashSet<>();
     schema.at(at + "/required").forEach(name -> everRequired.add(name.asString()));
-    schema
-        .path("allOf")
-        .forEach(rule ->
-            rule.path("then")
-                .at(at + "/required")
-                .forEach(name -> everRequired.add(name.asString())));
+    for (JsonNode rule : schema.path("allOf")) {
+      if (ofItsEvent(line, rule.path("if"))) {
+        rule.path("then").at(at + "/required").forEach(name -> everRequired.add(name.asString()));
+      }
+    }
     names(schema.at(at + "/properties")).stream()
         .filter(name -> node.has(name) && !everRequired.contains(name))
         .forEach(held::add);
     return held;
+  }
+
+  /**
+   * Whether an {@code if} may hold of a line of this one's event: it pins no event, or this one.
+   */
+  private static boolean ofItsEvent(JsonNode line, JsonNode condition) {
+    JsonNode event = condition.path("properties").path("event");
+    return event.isMissingNode() || takes(event, line.path("event"));
   }
 
   /**
@@ -838,19 +899,20 @@ class AuditConformanceTest {
     }
     for (Map.Entry<String, JsonNode> pinned : condition.path("properties").properties()) {
       JsonNode value = line.get(pinned.getKey());
-      JsonNode is = pinned.getValue();
-      if (value == null) continue;
-      if (is.has("const")) {
-        if (!is.get("const").equals(value)) return false;
-      } else if (is.has("enum")) {
-        boolean among = false;
-        for (JsonNode allowed : is.get("enum")) among |= allowed.equals(value);
-        if (!among) return false;
-      } else {
-        throw new IllegalStateException("this runner reads an if's const and enum alone");
-      }
+      if (value != null && !takes(pinned.getValue(), value)) return false;
     }
     return true;
+  }
+
+  /** Whether the value is one a property's {@code const} or {@code enum} pins it to. */
+  private static boolean takes(JsonNode is, JsonNode value) {
+    if (is.has("const")) return is.get("const").equals(value);
+    if (!is.has("enum")) {
+      throw new IllegalStateException("this runner reads an if's const and enum alone");
+    }
+    boolean among = false;
+    for (JsonNode allowed : is.get("enum")) among |= allowed.equals(value);
+    return among;
   }
 
   private static String text(JsonNode node) {

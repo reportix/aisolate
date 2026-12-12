@@ -49,7 +49,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
 
   private final String question;
 
-  /** The tool calls by call id, in order; the evidence of a call fills in its rows. */
+  /** The tool calls by call id, in order; the evidence of a call fills in its rows or passages. */
   private final Map<String, AuditEvent.Tool> tools = new LinkedHashMap<>();
 
   /** Each call's arguments, recorded on its tool once its evidence shows the server ran them. */
@@ -99,7 +99,18 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         tools.put(
             call.id(),
             new AuditEvent.Tool(
-                call.tool(), call.lender(), null, null, null, null, null, null, null, null, null));
+                call.tool(),
+                call.lender(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null));
         arguments.put(call.id(), call.args());
       }
       case ChatEvent.Evidence found -> {
@@ -112,7 +123,10 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
                     tool.lender(),
                     arguments.get(callId),
                     found.dataSource(),
-                    found.rowCount(),
+                    // A tool's passages are counted as passages, never as rows: the line says which
+                    // it got
+                    found.toolPassages() ? null : found.rowCount(),
+                    found.toolPassages() ? found.rowCount() : null,
                     found.ruleVersion(),
                     found.rules(),
                     found.obligationsHash(),
@@ -136,6 +150,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
                       tool.lender(),
                       null,
                       failed.dataSource(),
+                      null,
                       null,
                       null,
                       null,

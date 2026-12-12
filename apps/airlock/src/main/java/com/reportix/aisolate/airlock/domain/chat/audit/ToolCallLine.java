@@ -48,8 +48,9 @@ public record ToolCallLine(
 
   /**
    * An exchange's tool entry ({@link AuditEvent.Tool}), field for field and in its order, so a
-   * reader takes a call at the door as it takes a call the model made; but for {@code lender},
-   * which a call the door or the lending entry relays never has: the version's own tools serve it.
+   * reader takes a call at the door as it takes a call the model made; but for {@code lender} and
+   * {@code passages}, which a call the door or the lending entry relays never has: the version's
+   * own tools serve it, and a connector's call alone answers passages.
    *
    * @param args the arguments the tool server ran the call with; null when the call failed, as in
    *     an exchange, so {@code args} always means what the server ran

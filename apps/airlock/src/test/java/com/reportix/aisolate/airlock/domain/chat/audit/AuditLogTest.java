@@ -84,6 +84,7 @@ class AuditLogTest {
                     Map.of("limit", 10),
                     "hr-documents",
                     1,
+                    null,
                     "7b2280eab4b5",
                     RULES,
                     FINGERPRINT,
@@ -993,6 +994,7 @@ class AuditLogTest {
                     null,
                     null,
                     null,
+                    null,
                     "login_refused"),
                 ran(Map.of(), List.of(), "")));
 
@@ -1597,6 +1599,7 @@ class AuditLogTest {
         args,
         "hr",
         1,
+        null,
         "v1.7b2280eab4b5",
         rules,
         fingerprint,
@@ -1627,6 +1630,7 @@ class AuditLogTest {
             Map.of("entity", ARGUMENT),
             "hr",
             4,
+            null,
             "v2.25d47e24e424",
             List.of("department-totals"),
             "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
@@ -1636,6 +1640,7 @@ class AuditLogTest {
         : new AuditEvent.Tool(
             "hr-contracts/read_headcount",
             LENDER,
+            null,
             null,
             null,
             null,

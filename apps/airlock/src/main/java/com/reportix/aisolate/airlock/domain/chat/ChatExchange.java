@@ -464,7 +464,8 @@ final class ChatExchange implements Exchange {
             null,
             false, // a handler's, never an outside tool server's
             null,
-            null);
+            null,
+            false); // a handler's passages are no call of the line
     browserEvidence.add(forBrowser);
     retained.put(evidenceId, new Evidence(evidenceId, source, contentJson));
     citablePassages.put(evidenceId, new Grounding.Passages(evidenceId, List.copyOf(passages)));
@@ -830,7 +831,8 @@ final class ChatExchange implements Exchange {
               returned.dataSource(),
               outside,
               returned.obligationsHash(),
-              RowsHash.of(returned.rows()));
+              RowsHash.of(returned.rows()),
+              false); // rows, which the line counts as rows
       browserEvidence.add(forBrowser);
       eventSink.accept(forBrowser);
       // A verifier learns whose rows a borrowed tool's are; "" for an own tool's
