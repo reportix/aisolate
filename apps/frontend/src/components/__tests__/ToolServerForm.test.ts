@@ -102,17 +102,21 @@ describe("ToolServerForm", () => {
     ],
     ["another_client", { client_id: "records" }, false],
     ["aisolates_own_client", { client_id: "  " }, false],
-    ["no_stored_secret", { secret_ref: "" }, false],
-  ])("given_a_kept_secret_and_%s_when_edited_then_it_keeps_%s", (_, edit, keeps) => {
-    // Arrange: the secret is its client's at the identity provider, and goes nowhere else
-    const stored = { ...NEW, client_id: "aisolate", secret_ref: "acme-hr-ts-archive-k3x9pa" };
+    ["no_secret_ref", { secret_ref: "" }, false],
+  ])(
+    "given_a_row_with_%s_when_edited_then_a_blank_secret_keeps_the_stored_one_%s",
+    (_, edit, keeps) => {
+      // Arrange: the row as stored, its Secret kept for its client; the secret is that client's
+      // at the identity provider, and goes nowhere else
+      const stored = { ...NEW, client_id: "aisolate", secret_ref: "acme-hr-ts-archive-k3x9pa" };
 
-    // Act
-    const kept = keepsSecret({ ...stored, ...edit }, stored);
+      // Act
+      const kept = keepsSecret({ ...stored, ...edit }, stored);
 
-    // Assert
-    expect(kept).toBe(keeps);
-  });
+      // Assert
+      expect(kept).toBe(keeps);
+    },
+  );
 
   it("given_a_stored_row_when_edited_then_its_id_fixed_and_the_secret_left_blank_to_keep", () => {
     // Arrange

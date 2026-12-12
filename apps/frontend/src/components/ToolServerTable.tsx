@@ -23,14 +23,14 @@ export const toolServerView = (row: ToolServer): SecretViewProps => ({
   keys: [{ name: "clientSecret", label: "Client secret" }],
 });
 
-type Props<R> = {
-  rows: R[];
+type Props = {
+  rows: ToolServer[];
   /** View on each row; its `edit` where the page edits them. */
   actions: Actions;
 };
 
 /** An airlock's tool servers by id; a row's secret never shows, only whether a Secret keeps it. */
-export function ToolServerTable<R extends ToolServer>({ rows, actions }: Props<R>) {
+export function ToolServerTable({ rows, actions }: Props) {
   return (
     <Table>
       <thead>

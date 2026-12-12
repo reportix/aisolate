@@ -45,6 +45,10 @@ export function ToolServerForm({
 }: RowFormProps<ToolServerInput>) {
   const [held, setHeld] = useState<Held>({ row: rows[index], saving: busy });
   const now = settled(held, busy);
+  // What makes a refused save drop the typed secret: the settled hold is stored during this render,
+  // so the secret is gone from the form's state itself, not only from what this render shows. The
+  // test of `settled` it backs: ToolServerForm.test.ts'
+  // given_a_refused_save_when_it_comes_back_then_the_typed_secret_is_gone.
   if (now !== held) setHeld(now);
   const { row } = now;
   const set = (patch: Partial<ToolServerInput>) => setHeld({ ...now, row: { ...row, ...patch } });

@@ -190,6 +190,12 @@ describe("writeOwner", () => {
     },
   ];
   it.each<[string, Part]>([
+    // The Models and Data sources tabs, each saving its own list.
+    ["the models", { llms: [SPACE.llms[0]] }],
+    [
+      "the data sources",
+      { data_sources: [{ id: "hr", url: "jdbc:postgresql://db/hr", secret_ref: "" }] },
+    ],
     // The Overview's Edit, the conversations among its fields, and the lending fields in it.
     ["the roles", { roles: ["hr-lead"] }],
     ["the conversations", { conversations: { keep: true, retention_days: 30 } }],
