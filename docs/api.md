@@ -404,7 +404,8 @@ Content-Type: application/json
   "tables": [],
   "quotes": [],
   "provenance": {"status": "all_sourced", "sourced": 1, "computed": 0, "unsourced": 0, "mismatch": 0},
-  "evidence": [{"id": "ev-1", "source": "read_my_records", "name": "hr.compensation", "rows": 1, "data_source": "hr"}],
+  "evidence": [{"id": "ev-1", "source": "read_my_records", "name": "hr.compensation", "rows": 1, "data_source": "hr",
+                "outside": false}],
   "tool_errors": [],
   "verification": {"verified": false, "verdicts": []},
   "revision": "a2cf258ece3d",
@@ -443,7 +444,9 @@ Content-Type: application/json
 - `evidence` lists provenance only, never rows or text: `source` is the tool (or the context preparator that
   added passages), `name` what it read (the entity; for a tool's passages the result's entity, the connector's tool
   name; the context preparator again for its passages), `rows` the rows or passages it holds, `data_source` the data
-  source a tool read (`null` for a context preparator's passages; a tool's passages name the tool server's id).
+  source a tool read (`null` for a context preparator's passages; a tool's passages name the tool server's id), and
+  `outside`, as the `evidence` frame says it ([SSE events](#sse-events)): `true` for the result of an outside tool
+  server, `false` for everything else, so a conversation kept with this document still holds it when read again.
 - `tool_errors` lists the tool calls that returned no evidence, as the `tool_error` frames below: `call_id`,
   `tool`, `error`; and, when the airlock borrows tools, each borrowed tool it did not offer the model, with a `call_id`
   of `null`, as the stream told them, before the calls'.
@@ -495,7 +498,8 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
   through a connector ([Connectors](connectors.md)), `false` for everything else (an own tool's result, an airlock's
   lent tool, a context preparator's passages). It comes right after `data_source` and is set from the lender's `kind` in
   `borrowed.json`, not from `data_source`. A connector's result names its tool server's id as `data_source`, and the
-  frame has `null` `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` does not hold it.
+  frame has `null` `rule_version`, `rules` and `sql_hash`. The answer document's `evidence` holds it too, right after
+  `data_source`.
 - The tool server's result carries an `obligations_hash` too, the fingerprint of the restrictions the call applied
   ([Security, Audit trail](security.md#audit-trail)); the `evidence` frame does not hold it. It is the audit line's alone, as `rows_hash` is.
 - A tool call that returns no evidence is followed by a `tool_error` frame instead,

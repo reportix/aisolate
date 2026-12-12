@@ -2013,14 +2013,17 @@ What is pinned:
   with `"more": true` after `row_count`, before the rows, when the connector cut them (`a-connectors-cut-rows`), and
   never otherwise. Its evidence event says `outside` `true`, names the tool server as its `data_source` and holds no
   rule version, rules or query hash; every other evidence says `outside` `false`: a handler's passages, an own tool's
-  rows and an airlock lender's (`outside-is-false-for-the-rest`). A figure on its rows cites a cell, and its claim of
-  `self`, of a period and of a unit is neither confirmed nor refused (`a-connectors-rows`; a name, and each claim on its
-  own, in `grounding/connector-rows.json`), while the same claim of `self` on an airlock's rows is judged as before,
-  labels or none: on `budget`'s row, which no `self` marks, it is a mismatch (`the-same-claim-on-an-airlocks-rows`). Its
-  call is on the line with the lender's `kind` `connector`, the tool server as `data_source`, `rule_version`, `rules`,
-  `obligations_hash` and `sql_hash` `null`, and its rows by their `rows_hash`; a failed call keeps its connector lender
-  and names no data source (`a-connectors-failed-call`: the connector's fixed sentence with `isError`, which the model
-  is told). Its empty result is an evidence of 0 rows, and the answer `I don't know` (`a-connectors-empty-result`).
+  rows and an airlock lender's (`outside-is-false-for-the-rest`). The answer document's evidence says the same
+  `outside`, right after `data_source` (`a-connectors-rows`, `a-connectors-passages`,
+  `outside-is-false-for-the-rest`), so a kept answer tells an outside figure as the stream did. A figure on its rows
+  cites a cell, and its claim of `self`, of a period and of a unit is neither confirmed nor refused
+  (`a-connectors-rows`; a name, and each claim on its own, in `grounding/connector-rows.json`), while the same claim
+  of `self` on an airlock's rows is judged as before, labels or none: on `budget`'s row, which no `self` marks, it is
+  a mismatch (`the-same-claim-on-an-airlocks-rows`). Its call is on the line with the lender's `kind` `connector`, the
+  tool server as `data_source`, `rule_version`, `rules`, `obligations_hash` and `sql_hash` `null`, and its rows by
+  their `rows_hash`; a failed call keeps its connector lender and names no data source (`a-connectors-failed-call`:
+  the connector's fixed sentence with `isError`, which the model is told). Its empty result is an evidence of 0 rows,
+  and the answer `I don't know` (`a-connectors-empty-result`).
 - **A connector's passages** (`a-connectors-passages`, `a-quote-not-in-the-passage`, `a-connectors-cut-passages`,
   `a-connectors-passages-escaped`, `a-document-and-a-tools-passages`, `an-answer-from-passages-in-prose`,
   `an-airlocks-passages`, `a-governed-figure-an-outside-figure-and-an-outside-quote`): a connector's passages, by its
