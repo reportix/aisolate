@@ -21,7 +21,7 @@ dependencies = [
     "PyYAML==6.0.4",
     # Seals the audit line's text. The version aisolate-runtime's pyjwt[crypto] brings, named because the airlock
     # imports it.
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
 ]
 
 [dependency-groups]
