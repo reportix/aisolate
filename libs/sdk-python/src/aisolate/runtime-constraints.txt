@@ -10,20 +10,20 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 click==8.5.1
 cryptography==50.0.2
 h11==0.16.0
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
-httpx2==2.16.2
+httpx2==2.18.1
 idna==3.20
 jsonschema-specifications==2025.9.1
 jsonschema==4.26.0
 mcp-types==2.3.0
 mcp==2.3.0
-opentelemetry-api==1.45.2
-opentelemetry-exporter-otlp-proto-common==1.45.2
-opentelemetry-proto==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-semantic-conventions==0.66b2
-pg8000==1.31.6
+opentelemetry-api==1.46.1
+opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-proto==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-semantic-conventions==0.67b1
+pg8000==1.31.8
 prometheus-client==0.26.0
 protobuf==7.36.2
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
@@ -43,4 +43,4 @@ truststore==0.10.5 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6
-uvicorn==0.54.0
+uvicorn==0.56.0
