@@ -5,18 +5,18 @@ java = "25"
 spring-boot = "4.2.0"
 spring-ai = "2.1.0"
 # The MCP SDK Spring AI brings to the tool server; the airlock's client must speak the same.
-mcp = "2.2.0"
+mcp = "2.2.1"
 spotless = "8.12.0"
 archunit = "1.5.1"
 lombok-plugin = "9.8.3"
 picocli = "4.7.7"
-graalvm-native = "1.1.19"
+graalvm-native = "1.1.21"
 fabric8 = "8.0.0"
-josdk = "5.7.0"
+josdk = "5.7.1"
 json-schema-validator = "3.0.9"
 pdfbox = "3.0.8"
 # The AWS SDK for Java 2: the backend's aws-kms key service
-awssdk = "2.55.14"
+awssdk = "2.60.4"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
