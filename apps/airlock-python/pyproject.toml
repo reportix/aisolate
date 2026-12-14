@@ -8,15 +8,15 @@ dependencies = [
     "aisolate",
     "aisolate-runtime",
     "starlette==1.10.0",
-    "uvicorn==0.54.0",
+    "uvicorn==0.56.0",
     # Unused by the airlock's own code (its MCP client is httpx2), but both images ship one pinned set:
     # the constraints a project builds against must hold on either pod.
     "mcp==2.3.0",
-    "httpx2==2.16.2",
+    "httpx2==2.18.1",
     "anyio==4.16.0",
-    "opentelemetry-api==1.45.2",
-    "opentelemetry-sdk==1.45.2",
-    "opentelemetry-exporter-otlp-proto-common==1.45.2",
+    "opentelemetry-api==1.46.1",
+    "opentelemetry-sdk==1.46.1",
+    "opentelemetry-exporter-otlp-proto-common==1.46.1",
     "prometheus-client==0.26.0",
     "PyYAML==6.0.4",
     # Seals the audit line's text. The version aisolate-runtime's pyjwt[crypto] brings, named because the airlock
