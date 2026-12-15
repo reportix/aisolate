@@ -8,7 +8,7 @@ asn1crypto==1.5.1
 attrs==26.1.0
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 click==8.5.1
-cryptography==50.0.2
+cryptography==51.0.1
 h11==0.16.0
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
