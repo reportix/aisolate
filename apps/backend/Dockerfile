@@ -1,7 +1,7 @@
 # The backend, installed with the AIsolate UI: its API, deploy, the apply.
 # Built from the boot jar (./gradlew :apps:backend:bootJar); non-root; only /tmp is ever written.
 # Distroless: a JRE and its libraries, no shell, no package manager.
-FROM gcr.io/distroless/java25-debian13:nonroot@sha256:59bbb349c9752fc57b75744b41b1614c9dabe8bb4869523aabd5a4288f6c09a0
+FROM gcr.io/distroless/java25-debian13:nonroot@sha256:1824306a43ade0e23658a606e8b6bd4422778a5e5d437cfc7c4035dce32396ca
 COPY build/libs/backend.jar /app.jar
 # uid 10001, numeric: runAsNonRoot checks it and no /etc/passwd entry is needed.
 USER 10001:10001
