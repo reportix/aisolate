@@ -25,19 +25,19 @@ opentelemetry-sdk==1.46.2
 opentelemetry-semantic-conventions==0.67b2
 pg8000==1.31.8
 prometheus-client==0.27.0
-protobuf==7.37.0
+protobuf==7.37.1
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
 pydantic-core==2.50.5
 pydantic==2.14.4
 pyjwt==2.15.1
 python-dateutil==4.0.0
-python-multipart==0.0.34
+python-multipart==0.0.37
 pywin32==312 ; sys_platform == 'win32'
 pyyaml==6.0.5
 referencing==0.37.0
 rpds-py==2026.9.1
 scramp==1.5.0
-sse-starlette==3.7.2
+sse-starlette==4.0.1
 starlette==1.11.2
 truststore==0.10.5 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
