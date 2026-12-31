@@ -16,7 +16,7 @@ josdk = "5.7.1"
 json-schema-validator = "3.0.9"
 pdfbox = "3.0.8"
 # The AWS SDK for Java 2: the backend's aws-kms key service
-awssdk = "2.61.9"
+awssdk = "2.61.10"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
