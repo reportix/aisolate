@@ -118,7 +118,8 @@ The review of aisolate!70 left six minor findings. What became of each, in both 
 2. **A row without a subject: the rule changed where the result labels one, the docs where it labels none.** In a
    computed figure, a row whose subject is blank (a vacant post) must hold the name claimed as the others do, whatever
    the other rows are: "the row is not about Executive". An empty text or a dash is blank as a null is; before, it
-   agreed with any name and refused every group its result's other rows share. A cell of such a row keeps today's rule. A result that labels no
+   agreed with any name and refused every group its result's other rows share. A cell, a
+   `max` or a `min` of such a row stays unjudged, an aggregate's aside: a group whose name is blank is about no one. A result that labels no
    subject stays unjudged, in a total as in a cell, and `docs/verification.md` says so: refusing in a sum the name its
    cell may carry would judge a label the rows lack.
 3. **A total of one cell named after a group stays allowed.** In a department of one, its total, average and count are one

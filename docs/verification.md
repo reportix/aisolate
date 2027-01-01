@@ -83,8 +83,8 @@ the lending airlock named ([Develop, Write handlers](develop.md#write-handlers))
   another department; "the rows name Executive in different columns" when one contract's department is Executive and
   another's position is. Part of a text is not enough, and neither is a name a row of the same result is about (a
   manager a contract names, whose own contract is in the result). Two tool results may hold the name in two columns.
-  Rows of a result that labels no subject are not judged by name, in a total as in a cell: a label the rows do not carry
-  cannot disagree.
+  Rows of a result that labels no subject, an aggregate's aside, are not judged by name, in a total as in a cell: a
+  label the rows do not carry cannot disagree. Neither is a cell, a `max` or a `min` whose own row's subject is blank.
 - **When**: "the row is about 2025, not 2026". ISO periods compare by prefix (`2026` holds `2026-03-14`,
   `2026-04` does not); a period in words compares by its years.
 - **What**: "the figure is target_bonus, not gross_salary"; where each row is one concept's figure (a reported
