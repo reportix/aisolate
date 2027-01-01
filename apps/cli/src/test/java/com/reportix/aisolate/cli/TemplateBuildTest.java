@@ -417,8 +417,6 @@ class TemplateBuildTest {
     assumeTrue(spec.plugin() != null, "no tools, no labelled evidence");
     // company-hr's set is still over hr.compensation and hr.leave, entities it no longer has.
     assumeTrue(!spec.template().equals("company-hr"), "the golden set is of its earlier tools");
-    // company-planning has none: borrowing changes nothing of grounding, which the others pin.
-    assumeTrue(!spec.template().equals("company-planning"), "no golden set");
     JsonNode golden =
         JsonMapper.builder()
             .build()
@@ -433,6 +431,9 @@ class TemplateBuildTest {
       JsonNode labels = evidence.path("labels");
       if (labels.isMissingNode() || !labels.path("function").isNull()) {
         continue; // passages, and aggregates: their labels are the group's
+      }
+      if (evidence.path("tool").asString().contains("/")) {
+        continue; // a borrowed tool's: its entity is the lending airlock's, not this code's
       }
       // Act: what the tool server labels a read of these columns with
       Entity entity = plugin.entity(evidence.path("entity").asString()).orElseThrow();
