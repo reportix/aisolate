@@ -182,6 +182,7 @@ public final class FakeToolClient implements McpToolClient {
                 Map.of(),
                 List.of(),
                 null,
+                List.of(),
                 List.of()),
             OBLIGATIONS_HASH));
   }

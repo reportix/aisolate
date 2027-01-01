@@ -77,10 +77,12 @@ public record ToolEvidence(
       Map<String, Integer> decimals,
       List<String> masked,
       String function,
-      List<String> facts) {
+      List<String> facts,
+      List<String> groups) {
 
     static final Labels NONE =
-        new Labels(null, null, null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of());
+        new Labels(
+            null, null, null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of(), List.of());
 
     public Labels {
       units = units == null ? Map.of() : units;
@@ -88,6 +90,7 @@ public record ToolEvidence(
       decimals = decimals == null ? Map.of() : decimals;
       masked = masked == null ? List.of() : masked;
       facts = facts == null ? List.of() : facts;
+      groups = groups == null ? List.of() : groups;
     }
   }
 }

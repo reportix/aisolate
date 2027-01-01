@@ -50,7 +50,10 @@
         "masked": [
           "national_id"
         ],
-        "function": null
+        "function": null,
+        "groups": [
+          "age_group"
+        ]
       },
       "rows": {
         "r1": {
@@ -133,6 +136,9 @@
           "drug",
           "dose",
           "frequency"
+        ],
+        "groups": [
+          "age_group"
         ]
       },
       "rows": {
@@ -214,7 +220,10 @@
         "masked": [
           "national_id"
         ],
-        "function": null
+        "function": null,
+        "groups": [
+          "age_group"
+        ]
       },
       "rows": {
         "r7": {
@@ -276,7 +285,10 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": "avg"
+        "function": "avg",
+        "groups": [
+          "age_group"
+        ]
       },
       "rows": {
         "r10": {
@@ -1081,6 +1093,126 @@
         "f1": "mismatch"
       },
       "reason": "r3 is a row of ev-2, not of ev-4"
+    },
+    {
+      "error": "correct",
+      "name": "an age group's average named after the group",
+      "question": "What is the average blood pressure of the 60-79 age group?",
+      "answer": {
+        "text": "The 60-79 group's average systolic pressure is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-5",
+              "row": "r12",
+              "column": "value"
+            },
+            "about": {
+              "subject": "60-79"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The 60-79 group's average systolic pressure is 139.11 mmHg."
+    },
+    {
+      "error": "wrong_scope",
+      "name": "an age group's average named after another",
+      "question": "What is the average blood pressure of the 40-59 age group?",
+      "answer": {
+        "text": "The 40-59 group's average systolic pressure is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-5",
+              "row": "r12",
+              "column": "value"
+            },
+            "about": {
+              "subject": "40-59"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "avg of a group (60-79), not about 40-59"
+    },
+    {
+      "error": "correct",
+      "name": "the highest average, named after the age group that holds it",
+      "question": "Is the average blood pressure highest in the 60-79 age group?",
+      "answer": {
+        "text": "Yes, the 60-79 group has the highest average systolic pressure: {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "max",
+              "by": {
+                "evidence": "ev-5",
+                "column": "value"
+              }
+            },
+            "about": {
+              "subject": "60-79"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Yes, the 60-79 group has the highest average systolic pressure: 139.11 mmHg."
+    },
+    {
+      "error": "wrong_scope",
+      "name": "two age groups' averages subtracted, named after one",
+      "question": "What is the average blood pressure of the 60-79 age group?",
+      "answer": {
+        "text": "The 60-79 group's average systolic pressure is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-5",
+                  "row": "r12",
+                  "column": "value"
+                },
+                {
+                  "evidence": "ev-5",
+                  "row": "r11",
+                  "column": "value"
+                }
+              ]
+            },
+            "about": {
+              "subject": "60-79"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (40-59), not about 60-79"
     }
   ]
 }

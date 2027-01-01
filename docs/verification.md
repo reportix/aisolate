@@ -39,10 +39,10 @@ A placeholder refers to one of:
 | `table` with `evidence`, `rows`, `columns` and an optional `rank` (`op` `top_n` or `bottom_n`, `by` a column) | Rows of one tool result | A markdown table of their cells |
 | a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a passage, of a document or of a connector's tool result | The words, in quotation marks |
 
-`about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for
-the asking user's own row; for a value computed over cells, also the group its rows share, such as the department
-each of them names), `period`, `concept` (the column, or the concept a row names) and `unit`, each
-optional. It is checked against the row; a claim that disagrees is a mismatch.
+`about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for the
+asking user's own row; for a value computed over cells, also the group its rows share, such as the department each of
+them names; for an aggregate's row, the group it is the value of), `period`, `concept` (the column, or the concept a
+row names) and `unit`, each optional. It is checked against the row; a claim that disagrees is a mismatch.
 
 ## How the format is asked for
 
@@ -71,20 +71,22 @@ the lending airlock named ([Develop, Write handlers](develop.md#write-handlers))
 - **Masked or hidden**: a hidden column never reaches the airlock, so it has no column to cite; a masked one
   arrives as `****` and is refused: "column iban of ev-2 is masked: it cannot be cited". Its figure shows `…`,
   never the stars.
-- **Whom**: "the row is about Eric Lindholm, not Leo Brandt". `self` on a row not marked `self`: "the row is not
-  the asking user's own". Beside the asking user's own row, a figure from another row must name whom it is about:
-  "the row is not the asking user's own, and the figure does not say whom it is about". A group's value (an
-  aggregate) is about no one: "the row is the avg of a group (60-79), not about Julian". A value computed over cells
-  (not a `max` or `min`, which is about the row it picked) may instead name the group its rows share: a name that the
-  rows it takes from one tool result all hold, word for word, in one text column the user may see. A department's
-  personnel cost over its contracts names the department each of them names, also when the department has one contract
-  and the total one cell. Each row is checked: "the row is about Eric Lindholm, not Executive" when none of his
-  contract's texts is Executive; "the row is not about Executive" for a row whose subject is blank (a vacant post) in
-  another department; "the rows name Executive in different columns" when one contract's department is Executive and
-  another's position is. Part of a text is not enough, and neither is a name a row of the same result is about (a
-  manager a contract names, whose own contract is in the result). Two tool results may hold the name in two columns.
-  Rows of a result that labels no subject, an aggregate's aside, are not judged by name, in a total as in a cell: a
-  label the rows do not carry cannot disagree. Neither is a cell, a `max` or a `min` whose own row's subject is blank.
+- **Whom**: "the row is about Eric Lindholm, not Leo Brandt". `self` on a row not marked `self`: "the row is not the
+  asking user's own". Beside the asking user's own row, a figure from another row must name whom it is about: "the row
+  is not the asking user's own, and the figure does not say whom it is about". A group is the value of a column the
+  entity declares as one ([the labels](#the-labels)), and nothing else is. A group's value (an aggregate) is about the
+  group its row names in such a column, and about no one else: "the row is the avg of a group (60-79), not about
+  Julian". A value computed over cells (not a `max` or `min`, which is about the row it picked) may instead name the
+  group its rows share: a name that the rows it takes from one tool result all hold, word for word, in one declared
+  column the user may see. A department's personnel cost over its contracts names the department each of them names,
+  also when the department has one contract and the total one cell. Each row is checked: "the row is about Eric
+  Lindholm, not Executive" when his contract's department is not Executive, whatever its other texts say; "the row is
+  not about Executive" for a row whose subject is blank (a vacant post) in another department; "the rows name Executive
+  in different columns" when the entity declares two and one row holds it in the one, another row in the other. Part of
+  a text is not enough, and neither is a name a row of the same result is about. Two tool results may hold the name in
+  two columns. Rows of a result that labels no subject, an aggregate's aside, are not judged by name, in a total as in a
+  cell: a label the rows do not carry cannot disagree. Neither is a cell, a `max` or a `min` whose own row's subject is
+  blank.
 - **When**: "the row is about 2025, not 2026". ISO periods compare by prefix (`2026` holds `2026-03-14`,
   `2026-04` does not); a period in words compares by its years.
 - **What**: "the figure is target_bonus, not gross_salary"; where each row is one concept's figure (a reported
@@ -128,11 +130,20 @@ A figure's labels come from the entity its tool read, which the plugin declares 
   a drug, a dose, a frequency or a diagnosis: the model must cite one, and a value of it typed in the text is
   unsourced (Typed facts, above). A number column takes no mark, since every number typed is checked, and refuses it.
   No text column is scanned unless marked: a status or category word ("overdue", "payment") is ordinary prose.
+- `Column.asGroup()` (Python `group=True`, or `with_group()`) on a text column whose value names a group the row belongs
+  to, such as a department, an industry or an age band: a total over rows that share the value, and an aggregate by the
+  column, may be about it (Whom, above). An entity may declare several. One that declares none has no group, so a total
+  over its rows named after one is a mismatch. Never mark a person's column, such as a manager's: a total would pass
+  under that name. A number column refuses the mark.
+  A project built with an SDK before 0.1.75 declares no group and keeps running: its totals named after a department
+  show as a mismatch until it takes this release's SDK, marks the column and is deployed again. A borrowed tool's rows
+  carry the labels of the airlock that lends it, so that is the project to change.
 
-The tool server sends them with every result as `labels`, only for the columns the user may see: a masked
-column labels nothing, and a masked fact column is not scanned (its values arrive as stars). An aggregate's rows
-are its groups: the grouping column keys them, `value` is in the aggregated column's fixed unit (a count in none),
-`function` says it is about a group, and no column is a fact.
+The tool server sends them with every result as `labels`, only for the columns the user may see: a masked column labels
+nothing, names no group, and a masked fact column is not scanned (its values arrive as stars). An aggregate's rows are
+its groups: the grouping column keys them, `value` is in the aggregated column's fixed unit (a count in none),
+`function` says it is about a group, `groups` holds the grouping column when the entity declares it as one, and no
+column is a fact.
 
 ## Rows from an outside tool server
 
@@ -213,10 +224,11 @@ Proven, for every figure marked `sourced` or `computed`:
   computes over cells the user already holds.
 - It is written as that cell holds it, or as AIsolate computed it from such cells: no copied-wrong digit, no
   wrong scale, no wrong sign, no unit but the row's.
-- Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a
-  value computed over cells may instead be about the group its rows share, in one column of each tool result that
-  labels a subject. Nothing proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
-  from an outside tool server](#rows-from-an-outside-tool-server)).
+- Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a value
+  computed over cells may instead be about a group its rows share in a column the entity declares as one, the same
+  column for the rows of one tool result, and an aggregate's row is about the group it names in such a column. Nothing
+  proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not
+  judged ([Rows from an outside tool server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
@@ -232,10 +244,8 @@ Not proven:
 - **Whether the evidence is the whole story.** A ranking holds within the rows the tool returned, and a tool
   returns at most 20 or 50; a filter the model chose narrows them. The call's arguments are in the provenance
   for that reason.
-- **That a total's subject is a group.** A value computed over cells may be about a text its rows share, and
-  AIsolate refuses a name the result's own rows are about; a person's name in a column of every row (a manager)
-  whose own row the tool did not return passes as a group. So does any other text that every row used holds in one
-  column: a total over one contract may be named after its position as after its department.
+- **That a declared column is a group.** AIsolate takes the entity's word: a manager's column declared as a group lets a
+  total over the reports' rows pass under the manager's name, unless the manager's own row is in the same result.
 - **Which row the question meant**, when the figure claims nothing. The labels are shown so a reader sees it;
   only a claim (`about`) can be checked.
 - **Numbers in words** ("seventy-eight thousand"), **words of a text column nobody marked as a fact**, and labels
@@ -350,8 +360,9 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ./gradlew :apps:airlock:test --tests '*GoldenSetTest*'
 ```
 
-`company-planning.json` and `group-subject.json` are the sets for a total named after the group its rows share: one
-column per tool result, a department of one, a vacant post, a manager's name refused.
+`company-planning.json` and `group-subject.json` are the sets for a figure named after a group: a column the entity
+declares, one per tool result, a department of one, a vacant post, an aggregate by department; refused, a manager's name
+with the manager's own row in the result or not, a position, and any name over an entity that declares no group.
 
 `connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
 in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a

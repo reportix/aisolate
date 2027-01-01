@@ -110,7 +110,12 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": null
+        "function": null,
+        "groups": [
+          "industry",
+          "country",
+          "product"
+        ]
       },
       "rows": {
         "r4": {

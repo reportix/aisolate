@@ -926,7 +926,8 @@ def _conflict(
 ) -> str | None:
     """Where the model's claim of what a figure is about disagrees with its rows; None when it does
     not. A label the rows do not carry cannot disagree. A figure computed over its rows (group) may
-    instead be about a group they share: a department's total over its contracts."""
+    instead be about a group they share in a column their entity declares as one: a department's total
+    over its contracts."""
     claimed = None if about is None else about.subject
     is_self = claimed is not None and java_strip(claimed).lower() in SELF
     grouped: set[str] = set()  # the tool results whose rows share the claimed name as their group
@@ -943,10 +944,12 @@ def _conflict(
             return "the row is not the asking user's own, and the figure does not say whom it is about"
         subject = _whom(row.source.subject)
         function = row.rows.labels.function
-        # A group's value is about no one: an average is not one patient's reading.
+        # A group's value is about the group, when the entity declares its column as one, and about no one else: an
+        # average is not one patient's reading.
         if claimed is not None and not is_self and subject is None and function is not None:
-            key = "" if row.source.row_key is None else f" ({row.source.row_key})"
-            return f"the row is the {function} of a group{key}, not about {java_strip(claimed)}"
+            if not _columns_holding(row, claimed):
+                key = "" if row.source.row_key is None else f" ({row.source.row_key})"
+                return f"the row is the {function} of a group{key}, not about {java_strip(claimed)}"
         # A row whose subject is blank says nothing alone; in a total it must be of the group named.
         judged = subject is not None or (group and row.rows.labels.subject is not None)
         named = subject is not None and claimed is not None and _same_name(claimed, subject)
@@ -1002,16 +1005,15 @@ def _group_conflict(row: _Resolved, rows: list[_Resolved], claimed: str) -> str 
 
 
 def _columns_holding(row: _Resolved, claimed: str) -> set[str]:
-    """The columns the user may see whose text is the claimed name, word for word. Part of a text is not
-    enough: "Chief" is no group of a "Chief Executive Officer"."""
+    """The group columns of the row's tool result whose text is the claimed name, word for word. The entity
+    declares them: a manager's name or a position is no group. Part of a text is not enough: "Chief" is no
+    group of a "Chief Executive Officer"."""
     claim = _words(POSSESSIVE.sub("", claimed))
-    masked = row.rows.labels.masked
     return {
         column
-        for column, value in row.row.items()
+        for column in row.rows.labels.groups
         if claim
-        and isinstance(value, str)
-        and column not in masked
+        and isinstance(value := row.row.get(column), str)
         and _words(POSSESSIVE.sub("", value)) == claim
     }
 

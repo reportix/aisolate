@@ -1,5 +1,5 @@
 {
-  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee: a total may take it in only under the name of its department, and it is nobody's own; a shift an agency covered names its employee with an empty text or a dash, which is nobody's name either; the ward's costs label no subject, so whom they are about is not judged.",
+  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee: a total may take it in only under the name of its department, and it is nobody's own; a shift an agency covered names its employee with an empty text or a dash, which is nobody's name either; the ward's costs label no subject, so whom they are about is not judged. Three more results say what a group is: the value of a column the entity declares as one. His reports' contracts (ev-4) declare the department, not the position nor the manager, whose own row is not in the result; the contractors (ev-5) declare none, so a total over them is about no department; the averages by department (ev-6) are each about the department their row names, one of them naming none, and the average by manager (ev-7) is about nobody, since a manager's column is declared nowhere.",
   "evidence": [
     {
       "id": "ev-1",
@@ -23,7 +23,11 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": null
+        "function": null,
+        "groups": [
+          "role",
+          "department"
+        ]
       },
       "rows": {
         "r1": {
@@ -88,7 +92,10 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": null
+        "function": null,
+        "groups": [
+          "ward"
+        ]
       },
       "rows": {
         "r6": {
@@ -149,6 +156,164 @@
           "cost_center": "CW-7",
           "item": "Supplies",
           "cost_eur": 12000.0
+        }
+      }
+    },
+    {
+      "id": "ev-4",
+      "tool": "read_reports",
+      "args": {},
+      "entity": "hr.reports",
+      "columns": [
+        "employee",
+        "position",
+        "department",
+        "manager",
+        "salary_eur"
+      ],
+      "labels": {
+        "row_key": "employee",
+        "subject": "employee",
+        "period": null,
+        "units": {
+          "salary_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null,
+        "groups": [
+          "department"
+        ]
+      },
+      "rows": {
+        "r12": {
+          "employee": "Ada Byrne",
+          "position": "Nurse",
+          "department": "Children's Ward",
+          "manager": "Tom Reyes",
+          "salary_eur": 70000.0
+        },
+        "r13": {
+          "employee": "Sam Ortiz",
+          "position": "Clerk",
+          "department": "Children's Ward",
+          "manager": "Tom Reyes",
+          "salary_eur": 65000.0
+        }
+      }
+    },
+    {
+      "id": "ev-5",
+      "tool": "read_contractors",
+      "args": {},
+      "entity": "hr.contractors",
+      "columns": [
+        "employee",
+        "department",
+        "fee_eur"
+      ],
+      "labels": {
+        "row_key": "employee",
+        "subject": "employee",
+        "period": null,
+        "units": {
+          "fee_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r14": {
+          "employee": "Lea Marsh",
+          "department": "Children's Ward",
+          "fee_eur": 12000.0
+        },
+        "r15": {
+          "employee": "Ivo Lang",
+          "department": "Children's Ward",
+          "fee_eur": 8000.0
+        }
+      }
+    },
+    {
+      "id": "ev-6",
+      "tool": "aggregate_staff",
+      "args": {
+        "entity": "hr.staff",
+        "function": "avg",
+        "column": "salary_eur",
+        "group_by": "department"
+      },
+      "entity": "hr.staff",
+      "columns": [
+        "department",
+        "value",
+        "n"
+      ],
+      "labels": {
+        "row_key": "department",
+        "subject": null,
+        "period": null,
+        "units": {
+          "value": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": "avg",
+        "groups": [
+          "department"
+        ]
+      },
+      "rows": {
+        "r16": {
+          "department": "Children's Ward",
+          "value": 75000.0,
+          "n": 3
+        },
+        "r17": {
+          "department": "Administration",
+          "value": 80000.0,
+          "n": 2
+        },
+        "r18": {
+          "department": null,
+          "value": 30000.0,
+          "n": 1
+        }
+      }
+    },
+    {
+      "id": "ev-7",
+      "tool": "aggregate_staff",
+      "args": {
+        "entity": "hr.staff",
+        "function": "avg",
+        "column": "salary_eur",
+        "group_by": "manager"
+      },
+      "entity": "hr.staff",
+      "columns": [
+        "manager",
+        "value",
+        "n"
+      ],
+      "labels": {
+        "row_key": "manager",
+        "subject": null,
+        "period": null,
+        "units": {
+          "value": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": "avg"
+      },
+      "rows": {
+        "r19": {
+          "manager": "Tom Reyes",
+          "value": 67500.0,
+          "n": 2
         }
       }
     }
@@ -974,6 +1139,360 @@
         "f1": "mismatch"
       },
       "reason": "the row is not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "two reports' salaries named after a manager whose own row is not in the result",
+      "question": "What does Tom Reyes earn?",
+      "answer": {
+        "text": "Tom Reyes earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-4",
+                  "row": "r12",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-4",
+                  "row": "r13",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Tom Reyes"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Ada Byrne, not Tom Reyes"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "one contract named after its position, which the entity does not declare",
+      "question": "What does a Nurse earn?",
+      "answer": {
+        "text": "A Nurse earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-4",
+                  "row": "r12",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Nurse"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Ada Byrne, not Nurse"
+    },
+    {
+      "error": "correct",
+      "name": "the same two reports named after their department",
+      "question": "What does the Children's Ward pay Tom's reports?",
+      "answer": {
+        "text": "The Children's Ward pays them {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-4",
+                  "row": "r12",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-4",
+                  "row": "r13",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children's Ward pays them 135,000 EUR."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a department's total over an entity that declares no group",
+      "question": "What does the Children's Ward pay its contractors?",
+      "answer": {
+        "text": "The Children's Ward pays its contractors {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-5",
+                  "row": "r14",
+                  "column": "fee_eur"
+                },
+                {
+                  "evidence": "ev-5",
+                  "row": "r15",
+                  "column": "fee_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Lea Marsh, not Children's Ward"
+    },
+    {
+      "error": "correct",
+      "name": "a department's average from the database named after it, apostrophe as typed",
+      "question": "What is the average salary in the Children's Ward?",
+      "answer": {
+        "text": "The Children’s Ward pays {f1} on average.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-6",
+              "row": "r16",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Children’s Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The Children’s Ward pays 75,000 EUR on average."
+    },
+    {
+      "error": "correct",
+      "name": "the highest average, named after the department that holds it",
+      "question": "Which department has the highest average salary?",
+      "answer": {
+        "text": "Administration, with {f1} on average.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "max",
+              "by": {
+                "evidence": "ev-6",
+                "column": "value"
+              }
+            },
+            "about": {
+              "subject": "Administration"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Administration, with 80,000 EUR on average."
+    },
+    {
+      "error": "correct",
+      "name": "a salary of the department less the department's average, over two tool results",
+      "question": "How far above the Children's Ward's average is its head paid?",
+      "answer": {
+        "text": "The Children's Ward pays its head {f1} above its average.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-6",
+                  "row": "r16",
+                  "column": "value"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children's Ward pays its head 15,000 EUR above its average."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "two departments' averages subtracted, named after one",
+      "question": "What is the average salary in the Children's Ward?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} on average.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-6",
+                  "row": "r16",
+                  "column": "value"
+                },
+                {
+                  "evidence": "ev-6",
+                  "row": "r17",
+                  "column": "value"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (Administration), not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a department's average named after another",
+      "question": "What is the average salary in the Children's Ward?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} on average.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-6",
+              "row": "r17",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (Administration), not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "the average of rows that name no department, named after one",
+      "question": "What is the average salary in the Children's Ward?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} on average.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-6",
+              "row": "r18",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group, not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "an average by a manager, whom the entity does not declare a group, named after the manager",
+      "question": "What does Tom Reyes earn?",
+      "answer": {
+        "text": "Tom Reyes earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-7",
+              "row": "r19",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Tom Reyes"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (Tom Reyes), not about Tom Reyes"
     }
   ]
 }

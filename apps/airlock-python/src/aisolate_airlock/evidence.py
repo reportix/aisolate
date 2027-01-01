@@ -21,6 +21,7 @@ class Labels:
     masked: list[str] = field(default_factory=list)
     function: str | None = None
     facts: list[str] = field(default_factory=list)
+    groups: list[str] = field(default_factory=list)
 
     NONE: ClassVar[Labels]
 
@@ -38,6 +39,7 @@ class Labels:
             masked=node.get("masked") or [],
             function=node.get("function"),
             facts=node.get("facts") or [],
+            groups=node.get("groups") or [],
         )
 
 

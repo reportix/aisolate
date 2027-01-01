@@ -2332,7 +2332,7 @@ random id is no case.
 
 ## Grounding
 
-One file per template (`company-hr`, `company-sales`, `auditor`, `hospital`): 121 cases. The object is `template`,
+One file per template (`company-hr`, `company-sales`, `auditor`, `hospital`): 129 cases. The object is `template`,
 `about`, `evidence[]` and `cases[]`. `concept-wording.json`, over its own evidence and no template, holds one rule's
 cases: a concept claim in the model's words (`gross annual salary`) agrees with the column whose content words it
 contains (`salary_eur`). `connector-rows.json`, likewise, holds rows of an outside tool server, read through a
@@ -2349,10 +2349,10 @@ digits typed from them are unsourced, as from a document; the reasons of a docum
 
 - `evidence[]`, what the exchange gathered before the final turn, in `ev-n` order:
   - a tool result: `id` (`ev-n`), `tool`, `args`, `entity`, `columns[]`, `labels` (`row_key`, `subject`, `period`,
-    `units{}`, `unit_columns{}`, `masked[]`, `function`, `facts[]`: the fact columns, absent when none; `null` or
-    absent: no labels), `outside` (`true` for an outside tool server's rows; absent for an airlock's), `rows` as an
-    object of row handles (`{"r1": {col: value}}`,
-    handles numbered `r1…rn` across the file);
+    `units{}`, `unit_columns{}`, `masked[]`, `function`, `facts[]` and `groups[]`: the fact and the group columns,
+    each absent when none; `null` or absent: no labels), `outside` (`true` for an outside tool server's rows; absent
+    for an airlock's), `rows` as an object of row handles (`{"r1": {col: value}}`, handles numbered `r1…rn` across the
+    file);
   - a document: `id`, `source`, `passages[]` (`title`, `section`, `body`);
   - a tool's passages, a connector's: `id`, `tool`, `args`, `entity`, `outside` (`true`), `passages[]`, each a string.
 - `cases[]`: `name`, `error` (the error class the case exercises, `correct` for none;

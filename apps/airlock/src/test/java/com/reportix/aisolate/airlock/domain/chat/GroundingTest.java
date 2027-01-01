@@ -74,6 +74,7 @@ class GroundingTest {
                     decimals == null ? Map.of() : Map.of("value", decimals),
                     List.of(),
                     function,
+                    List.of(),
                     List.of()),
                 Map.of("r1", row))),
         List.of(),
@@ -101,6 +102,7 @@ class GroundingTest {
                     decimals == null ? Map.of() : Map.of("amount", decimals),
                     List.of(),
                     null,
+                    List.of(),
                     List.of()),
                 Map.of("r1", first, "r2", second))),
         List.of(),
@@ -127,6 +129,7 @@ class GroundingTest {
                     Map.of(),
                     List.of(),
                     null,
+                    List.of(),
                     List.of()),
                 Map.of("r1", row))),
         List.of(),
@@ -146,7 +149,8 @@ class GroundingTest {
             Map.of(),
             List.of("amount"),
             null,
-            List.of("person"));
+            List.of("person"),
+            List.of());
 
     // Act
     Grounding.Rows outside =
@@ -346,7 +350,7 @@ class GroundingTest {
         "ehr.medications",
         columns,
         new ToolEvidence.Labels(
-            null, null, null, Map.of(), Map.of(), Map.of(), List.of(), null, facts),
+            null, null, null, Map.of(), Map.of(), Map.of(), List.of(), null, facts, List.of()),
         new TreeMap<>(rows));
   }
 
@@ -362,6 +366,20 @@ class GroundingTest {
 
     // Assert
     assertThat(read.facts()).isEqualTo(list(facts));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {"{\"groups\":[\"department\"]}|department", "{\"groups\":null}|", "{}|"})
+  void givenToolResultLabels_whenRead_thenGroupsOrEmpty(String labels, String groups) {
+    // Arrange: labels as a tool server writes them; an older one writes no groups
+
+    // Act
+    ToolEvidence.Labels read = JSON.readValue(labels, ToolEvidence.Labels.class);
+
+    // Assert
+    assertThat(read.groups()).isEqualTo(list(groups));
   }
 
   @Test
