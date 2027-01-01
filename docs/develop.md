@@ -145,13 +145,12 @@ its result,
 when a readable column is one), the values as the database gave them (exact numbers, text, booleans, null,
 `YYYY-MM-DD` dates); an empty result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a
 verifier as the connector wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number.
-`obligations_hash` is the
-result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the
-row filter with its bound values, the hidden and masked columns and the minimum group size the governed query applied,
-which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds
-itself carries none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default),
-unless the tool copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no
-document parser and no injection filter: the handler's predicates are the developer's invariant
+`obligations_hash` is the result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256
+of the rule version, the row filter with its bound values, the hidden and masked columns and the minimum group size the
+governed query applied, which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A
+result a tool builds itself carries none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is
+Python's default), unless the tool copies one from a governed query's result, as it can its `rules`. The platform ships
+no retriever, no document parser and no injection filter: the handler's predicates are the developer's invariant
 ([Context preparators](security.md#context-preparators)).
 
 ### Conversations

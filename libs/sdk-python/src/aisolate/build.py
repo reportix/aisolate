@@ -241,8 +241,9 @@ def entity_json(entity: Entity, plugin: ToolPlugin) -> dict[str, Any]:
                 "unit": c.unit,
                 "unit_column": c.unit_column,
                 "decimals": c.decimals,
-                # Only when set, so a manifest built before facts existed still matches its code.
+                # Only when set, so a manifest built before facts or groups existed still matches its code.
                 **({"fact": True} if c.fact else {}),
+                **({"group": True} if c.group else {}),
             }
             for c in entity.columns.values()
         ],

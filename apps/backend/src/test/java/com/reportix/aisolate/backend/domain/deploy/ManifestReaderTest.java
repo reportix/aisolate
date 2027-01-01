@@ -82,6 +82,23 @@ class ManifestReaderTest {
                     List.of("department"))));
   }
 
+  @Test
+  void givenAGroupColumn_whenRead_thenTheArtifactIsTakenAsWithoutIt() {
+    // Arrange: the full name of the first entity, marked as the Python build marks a group
+    ObjectNode manifest = PythonArtifacts.manifest();
+    ((ObjectNode) manifest.path("entities").get(0).path("columns").get(1)).put("group", true);
+
+    // Act
+    JarInspector.Contents contents =
+        ManifestReader.read(PythonArtifacts.write(zip(manifest, PythonArtifacts.files())));
+
+    // Assert
+    assertThat(contents.ruleSets()).containsExactly(new JarInspector.RuleSet("hr.compensation", 1));
+    assertThat(contents.tools())
+        .extracting(JarInspector.Tool::name)
+        .containsExactly("aggregate_records", "read_records");
+  }
+
   static Stream<Arguments> refused() {
     return Stream.of(
         arguments(named("not a zip", (Supplier<byte[]>) () -> "PK?".getBytes()), "not a zip file"),
@@ -161,6 +178,13 @@ class ManifestReaderTest {
                     ((ObjectNode) m.path("entities").get(0).path("columns").get(0))
                         .put("fact", true))),
             "column employee_id is a number: only a text column can be a fact"),
+        arguments(
+            named(
+                "a number column marked a group",
+                edit(m ->
+                    ((ObjectNode) m.path("entities").get(0).path("columns").get(0))
+                        .put("group", true))),
+            "column employee_id is a number: only a text column can be a group"),
         arguments(
             named(
                 "a tool of no listed plugin",

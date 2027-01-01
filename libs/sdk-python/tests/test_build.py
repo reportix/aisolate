@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import shutil
@@ -134,6 +135,36 @@ def test_given_fact_column_when_entity_written_then_fact_only_on_it() -> None:
     # Assert
     assert [c.get("fact") for c in written["columns"]] == [None, True]
     assert "fact" not in written["columns"][0]
+
+
+def test_given_group_column_when_entity_written_then_group_only_on_it() -> None:
+    # Arrange: a manifest built before groups existed must still match its code
+    entity = Entity("hr.staff", "hr.staff s", "id", Column("id", "s.id", ColumnType.NUMBER),
+                    Column("department", "s.department", ColumnType.TEXT, group=True))
+
+    # Act
+    written = build.entity_json(entity, SimpleNamespace(name="hr-tools", data_source="hr"))
+
+    # Assert
+    assert [c.get("group") for c in written["columns"]] == [None, True]
+    assert "group" not in written["columns"][0]
+
+
+def test_given_a_group_column_when_manifest_checked_then_it_must_match_the_code(project: Path) -> None:
+    # Arrange: the pod checks its code against the manifest the backend read, and refuses to start on a difference
+    package = _package(project)
+    marked = PLUGIN.replace('"e.full_name", ColumnType.TEXT)', '"e.full_name", ColumnType.TEXT, group=True)')
+    (project / "src" / package / "tools" / "hr.py").write_text(marked)
+    manifest = json.loads(zipfile.ZipFile(build.build(project)).read("aisolate-manifest.json"))
+    without = copy.deepcopy(manifest)
+    without["entities"][0]["columns"][1].pop("group")
+
+    # Act
+    catalog = build.discover(package)
+
+    # Assert
+    assert build.check(catalog, manifest) == []
+    assert build.check(catalog, without) == ["entity hr.employees differs from the manifest: columns"]
 
 
 def test_given_same_source_when_built_twice_then_same_bytes(project: Path, tmp_path: Path) -> None:

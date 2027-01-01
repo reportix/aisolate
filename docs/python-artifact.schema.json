@@ -73,7 +73,8 @@
                 "unit": {"type": ["string", "null"]},
                 "unit_column": {"type": ["string", "null"]},
                 "decimals": {"type": ["integer", "null"], "minimum": 0},
-                "fact": {"type": "boolean", "description": "A text column whose values, typed in an answer's text, are unsourced; written only when true"}
+                "fact": {"type": "boolean", "description": "A text column whose values, typed in an answer's text, are unsourced; written only when true"},
+                "group": {"type": "boolean", "description": "A text column whose value names a group the row belongs to; written only when true"}
               }
             }
           }

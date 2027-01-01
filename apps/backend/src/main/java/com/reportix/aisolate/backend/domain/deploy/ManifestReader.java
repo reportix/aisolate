@@ -349,7 +349,8 @@ public final class ManifestReader {
                     text(column.path("unit")),
                     text(column.path("unit_column")),
                     decimals,
-                    column.path("fact").asBoolean(false)));
+                    column.path("fact").asBoolean(false),
+                    column.path("group").asBoolean(false)));
         if (previous != null) {
           throw error("entity " + name + ": column " + columnName + " is declared twice");
         }
