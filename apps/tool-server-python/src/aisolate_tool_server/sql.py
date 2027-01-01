@@ -225,11 +225,13 @@ def _read_labels(entity: Entity, obligations: Obligations) -> Labels:
     visible = entity.visible_columns(obligations.hidden)
     masked = [c for c in visible if c in obligations.masked]
     readable = [c for c in visible if c not in obligations.masked]
-    units, unit_columns, decimals, facts = {}, {}, {}, []
+    units, unit_columns, decimals, facts, groups = {}, {}, {}, [], []
     for name in readable:
         column = entity.column(name)
         if column.fact:
             facts.append(name)
+        if column.group:
+            groups.append(name)
         if column.decimals is not None:
             decimals[name] = column.decimals
         if column.unit is not None:
@@ -240,7 +242,7 @@ def _read_labels(entity: Entity, obligations: Obligations) -> Labels:
         entity.row_key if entity.row_key in readable else None,
         entity.subject_name if entity.subject_name in readable else None,
         entity.period if entity.period in readable else None,
-        units, unit_columns, decimals, tuple(masked), None, tuple(facts),
+        units, unit_columns, decimals, tuple(masked), None, tuple(facts), tuple(groups),
     )
 
 
@@ -264,4 +266,5 @@ def _aggregate_labels(entity: Entity, args: AggregateArgs) -> Labels:
         group if group is not None and group == entity.subject_name else None,
         group if group is not None and group == entity.period else None,
         units, unit_columns, decimals, (), args.function.value,
+        groups=(group,) if group is not None and entity.column(group).group else (),
     )

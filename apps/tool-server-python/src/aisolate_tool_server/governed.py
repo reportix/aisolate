@@ -306,8 +306,9 @@ def result_json(result: Result, data_source: str | None) -> str:
             "row_key": labels.row_key, "subject": labels.subject, "period": labels.period,
             "units": dict(labels.units), "unit_columns": dict(labels.unit_columns),
             "decimals": dict(labels.decimals), "masked": list(labels.masked), "function": labels.function,
-            # Only when a fact column is readable, so a result without one is written as before.
+            # Only when a fact or a group column is readable, so a result without one is written as before.
             **({"facts": list(labels.facts)} if labels.facts else {}),
+            **({"groups": list(labels.groups)} if labels.groups else {}),
         },
         "obligations_hash": result.obligations_hash,
         "data_source": data_source,

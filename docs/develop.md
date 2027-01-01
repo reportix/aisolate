@@ -141,10 +141,11 @@ with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded an
 `{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
 its result,
 `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
-`{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
-column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
-result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a verifier as the connector
-wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number. `obligations_hash` is the
+`{row_key, subject, period, units, unit_columns, decimals, masked, function, facts, groups}` (`facts` and `groups` only
+when a readable column is one), the values as the database gave them (exact numbers, text, booleans, null,
+`YYYY-MM-DD` dates); an empty result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a
+verifier as the connector wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number.
+`obligations_hash` is the
 result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the
 row filter with its bound values, the hidden and masked columns and the minimum group size the governed query applied,
 which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds
