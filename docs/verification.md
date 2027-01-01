@@ -134,9 +134,9 @@ A figure's labels come from the entity its tool read, which the plugin declares 
   belongs to, such as a department, an industry or an age band: a total over rows that share the value, and an
   aggregate by the column, may be about it (Whom, above). An entity may declare several. One that declares none has no
   group, so a total over its rows named after one is a mismatch. This holds where the result labels a subject
-  (`withSubjectName`, a column the user may see): rows that do not say whom they are about, an aggregate's aside, are
-  not judged by name, declared groups or not. Never mark a person's column, such as a manager's: a total would pass
-  under that name. A number column refuses the mark.
+  (`withSubjectName`, a column the user may see): the rows of a result that labels none, an aggregate's aside, are not
+  judged by name, declared groups or not. Never mark a person's column, such as a manager's: a total would pass under
+  that name. A number column refuses the mark.
   A project built with an SDK before 0.1.75 declares no group and keeps running: its totals named after a department
   show as a mismatch until it takes this release's SDK, marks the column and is deployed again. A borrowed tool's rows
   carry the labels of the airlock that lends it, so that is the project to change.
@@ -230,9 +230,9 @@ Proven, for every figure marked `sourced` or `computed`:
   computed over cells may instead be about a group its rows share in a column the entity declares as one, the same
   column for the rows of one tool result, and an aggregate's row is about the group it names in such a column. Nothing
   proves that those rows are the whole group. A total is over the rows it cites; an aggregate's row is over the
-  group's rows that the call's filters and the person's rules let in, which the call in the provenance shows. For an
-  outside row, the concept alone: whom, when and the unit are not judged ([Rows from an outside tool
-  server](#rows-from-an-outside-tool-server)).
+  group's rows that the call's filters and the person's rules let in: the tool call shows the filters, and nothing in
+  the answer says what the rules left out. For an outside row, the concept alone: whom, when and the unit are not
+  judged ([Rows from an outside tool server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
@@ -365,8 +365,9 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ```
 
 `company-planning.json` and `group-subject.json` are the sets for a figure named after a group: a column the entity
-declares, one per tool result, a department of one, a vacant post, an aggregate by department; refused, a manager's name
-with the manager's own row in the result or not, a position, and any name over an entity that declares no group.
+declares, one per tool result, a department of one, a vacant post, an aggregate by department; refused, a manager's
+name with the manager's own row in the result or not, a position, and a group's name over an entity that labels a
+subject and declares no group; not judged, the rows of a result that labels no subject, declared group or not.
 
 `connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
 in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
