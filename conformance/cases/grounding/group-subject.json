@@ -1,5 +1,5 @@
 {
-  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee: a total may take it in only under the name of its department, and it is nobody's own; a shift an agency covered names its employee with an empty text or a dash, which is nobody's name either; the ward's costs label no subject, so whom they are about is not judged. Three more results say what a group is: the value of a column the entity declares as one. His reports' contracts (ev-4) declare the department, not the position nor the manager, whose own row is not in the result; the contractors (ev-5) declare none, so a total over them is about no department; the averages by department (ev-6) are each about the department their row names, one of them naming none, and the average by manager (ev-7) is about nobody, since a manager's column is declared nowhere.",
+  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee: a total may take it in only under the name of its department, and it is nobody's own; a shift an agency covered names its employee with an empty text or a dash, which is nobody's name either; the ward's costs label no subject, so whom they are about is not judged. Three more results say what a group is: the value of a column the entity declares as one. His reports' contracts (ev-4) declare the department, not the position nor the manager, whose own row is not in the result; the contractors (ev-5) declare none, so a total over them is about no department; the averages by department (ev-6) are each about the department their row names, one of them naming none, and the average by manager (ev-7) is about nobody, since a manager's column is declared nowhere. The orders (ev-8) declare the department and label no subject: a name is judged only where the rows say whom they are about, so the ward's name passes over another department's orders, unproven.",
   "evidence": [
     {
       "id": "ev-1",
@@ -314,6 +314,40 @@
           "manager": "Tom Reyes",
           "value": 67500.0,
           "n": 2
+        }
+      }
+    },
+    {
+      "id": "ev-8",
+      "tool": "read_orders",
+      "args": {},
+      "entity": "finance.orders",
+      "columns": [
+        "department",
+        "order_eur"
+      ],
+      "labels": {
+        "row_key": null,
+        "subject": null,
+        "period": null,
+        "units": {
+          "order_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null,
+        "groups": [
+          "department"
+        ]
+      },
+      "rows": {
+        "r20": {
+          "department": "Administration",
+          "order_eur": 5000.0
+        },
+        "r21": {
+          "department": "Administration",
+          "order_eur": 3000.0
         }
       }
     }
@@ -1493,6 +1527,43 @@
         "f1": "mismatch"
       },
       "reason": "the row is the avg of a group (Tom Reyes), not about Tom Reyes"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "another department's orders named after the ward, not judged: the result labels no subject, though it declares a group",
+      "question": "What did the Children's Ward order?",
+      "answer": {
+        "text": "The Children's Ward ordered {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-8",
+                  "row": "r20",
+                  "column": "order_eur"
+                },
+                {
+                  "evidence": "ev-8",
+                  "row": "r21",
+                  "column": "order_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children's Ward ordered 8,000 EUR."
     }
   ]
 }

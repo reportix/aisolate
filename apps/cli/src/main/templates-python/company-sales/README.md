@@ -46,8 +46,9 @@ it writes every figure in from the evidence, flags every typed number (`docs/ver
 shows each figure with the labels the entities declare: whose row (`subject_name="client"`), which
 period (`period="issued_on"`) and the unit (`unit="EUR"`). A client's industry, country and
 product are marked groups (`group=True`), so a total over several clients may be about the
-industry they share; the account owner, a person, is not. The verifier is the project's:
-`CustomerVerifier` checks that every figure is about the customer the question names.
+industry they share; the account owner, a person, is not. The prompt here asks for no `about`, so
+this takes effect once it does. The verifier is the project's: `CustomerVerifier` checks that
+every figure is about the customer the question names.
 
 ## Data sources
 

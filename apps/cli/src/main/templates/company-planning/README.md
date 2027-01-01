@@ -88,6 +88,11 @@ on its airlock's Edit. Until the HR team lends it, a deploy of this project is r
 `spec.tools hr-contracts/read_contract_terms is not lent to this airlock`: the same sentence
 whatever the reason, so it tells nothing about the other team's airlock.
 
+A personnel cost is about its department because the HR airlock marks the contracts' `department`
+a group (`asGroup()`), as `company-hr` does; the mark travels with the rows it lends. Over an HR
+airlock built before that mark, every personnel cost named after a department is shown as a
+mismatch until the HR team takes the newer SDK, marks the column and deploys again.
+
 A person needs a role at both airlocks: one that this airlock or its space lists, to ask here, and
 one that the HR airlock or its space lists, for its tool to answer. A person the HR airlock does not
 admit is not offered its tool in that exchange, and the answer says it does not know. The HR

@@ -130,10 +130,12 @@ A figure's labels come from the entity its tool read, which the plugin declares 
   a drug, a dose, a frequency or a diagnosis: the model must cite one, and a value of it typed in the text is
   unsourced (Typed facts, above). A number column takes no mark, since every number typed is checked, and refuses it.
   No text column is scanned unless marked: a status or category word ("overdue", "payment") is ordinary prose.
-- `Column.asGroup()` (Python `group=True`, or `with_group()`) on a text column whose value names a group the row belongs
-  to, such as a department, an industry or an age band: a total over rows that share the value, and an aggregate by the
-  column, may be about it (Whom, above). An entity may declare several. One that declares none has no group, so a total
-  over its rows named after one is a mismatch. Never mark a person's column, such as a manager's: a total would pass
+- `Column.asGroup()` (Python `group=True`, or `with_group()`) on a text column whose value names a group the row
+  belongs to, such as a department, an industry or an age band: a total over rows that share the value, and an
+  aggregate by the column, may be about it (Whom, above). An entity may declare several. One that declares none has no
+  group, so a total over its rows named after one is a mismatch. This holds where the result labels a subject
+  (`withSubjectName`, a column the user may see): rows that do not say whom they are about, an aggregate's aside, are
+  not judged by name, declared groups or not. Never mark a person's column, such as a manager's: a total would pass
   under that name. A number column refuses the mark.
   A project built with an SDK before 0.1.75 declares no group and keeps running: its totals named after a department
   show as a mismatch until it takes this release's SDK, marks the column and is deployed again. A borrowed tool's rows
@@ -227,8 +229,10 @@ Proven, for every figure marked `sourced` or `computed`:
 - Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a value
   computed over cells may instead be about a group its rows share in a column the entity declares as one, the same
   column for the rows of one tool result, and an aggregate's row is about the group it names in such a column. Nothing
-  proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not
-  judged ([Rows from an outside tool server](#rows-from-an-outside-tool-server)).
+  proves that those rows are the whole group. A total is over the rows it cites; an aggregate's row is over the
+  group's rows that the call's filters and the person's rules let in, which the call in the provenance shows. For an
+  outside row, the concept alone: whom, when and the unit are not judged ([Rows from an outside tool
+  server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
