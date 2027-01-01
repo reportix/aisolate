@@ -921,7 +921,7 @@ final class Grounding {
               .anyMatch(r -> Boolean.TRUE.equals(r.get("self")))) {
         return "the row is not the asking user's own, and the figure does not say whom it is about";
       }
-      String subject = row.source().subject();
+      String subject = whom(row.source().subject());
       String function = row.rows().labels().function();
       // A group's value is about no one: an average is not one patient's reading.
       if (claimed != null && !self && subject == null && function != null) {
@@ -932,17 +932,17 @@ final class Grounding {
             + ", not about "
             + claimed.strip();
       }
+      // A row whose subject is blank says nothing alone; in a total it must be of the group named.
+      boolean judged = subject != null || (group && row.rows().labels().subject() != null);
+      boolean named = subject != null && claimed != null && sameName(claimed, subject);
       if (claimed != null
           && !self
-          && subject != null
-          && !grouped.contains(row.rows().evidence())
-          && !sameName(claimed, subject)) {
-        Resolved other = group ? outsideGroup(row, rows, claimed) : row;
-        if (other != null && other.source().subject() == null) {
-          return "the row is not about " + claimed.strip();
-        }
-        if (other != null) {
-          return "the row is about " + other.source().subject() + ", not " + claimed.strip();
+          && judged
+          && !named
+          && !grouped.contains(row.rows().evidence())) {
+        String conflict = group ? groupConflict(row, rows, claimed) : notAbout(row, claimed);
+        if (conflict != null) {
+          return conflict;
         }
         grouped.add(row.rows().evidence());
       }
@@ -969,30 +969,47 @@ final class Grounding {
   }
 
   /**
-   * The first of the rows used from this row's tool result that keeps the claimed name from being
-   * their group; null when it is. Each of them holds the name in one and the same column, a row
-   * that names no subject too: a position called Executive does not make its holder one of the
-   * Executive department. A name the result's rows are about is no group: a contract's manager is
-   * the subject of the manager's own row.
+   * Whom a row is about; null when its subject is blank: an empty text or a dash is nobody's name.
    */
-  private static Resolved outsideGroup(Resolved row, List<Resolved> rows, String claimed) {
+  private static String whom(String subject) {
+    return subject == null || words(subject).isEmpty() ? null : subject;
+  }
+
+  private static String notAbout(Resolved row, String claimed) {
+    String subject = whom(row.source().subject());
+    return subject == null
+        ? "the row is not about " + claimed.strip()
+        : "the row is about " + subject + ", not " + claimed.strip();
+  }
+
+  /**
+   * Why the claimed name is not the group of the rows used from this row's tool result; null when
+   * it is. Each of them holds the name, a row whose subject is blank too, and all in one column:
+   * beside a department called Executive, a position called Executive is no member of it. A name
+   * the result's rows are about is no group: a contract's manager is the subject of the manager's
+   * own row.
+   */
+  private static String groupConflict(Resolved row, List<Resolved> rows, String claimed) {
     String label = row.rows().labels().subject();
     for (Map<String, Object> any : row.rows().byHandle().values()) {
-      String subject = text(any.get(label));
+      String subject = whom(text(any.get(label)));
       if (subject != null && sameName(claimed, subject)) {
-        return row;
+        return notAbout(row, claimed);
       }
     }
     Set<String> shared = null;
     for (Resolved used : rows) {
       if (used.rows().evidence().equals(row.rows().evidence())) {
         Set<String> held = columnsHolding(used, claimed);
+        if (held.isEmpty()) {
+          return notAbout(used, claimed);
+        }
         if (shared != null) {
           held.retainAll(shared);
         }
         shared = held;
         if (shared.isEmpty()) {
-          return used;
+          return "the rows name " + claimed.strip() + " in different columns";
         }
       }
     }

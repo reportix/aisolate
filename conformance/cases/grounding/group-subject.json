@@ -1,5 +1,5 @@
 {
-  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee, and its department still counts; the ward's costs label no subject, so whom they are about is not judged.",
+  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the role, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result. The rows a total takes from one tool result name the department in one column: Sam Ortiz's role is Administration, his department is not. Two results may name it in two (department, ward). A vacant post has no employee: a total may take it in only under the name of its department, and it is nobody's own; a shift an agency covered names its employee with an empty text, which is nobody's name either; the ward's costs label no subject, so whom they are about is not judged.",
   "evidence": [
     {
       "id": "ev-1",
@@ -102,6 +102,18 @@
           "employee": "Sam Ortiz",
           "ward": "Children's Ward",
           "overtime_eur": 2000.0
+        },
+        "r8": {
+          "self": false,
+          "employee": "Ben Adler",
+          "ward": "Surgical Ward",
+          "overtime_eur": 4000.0
+        },
+        "r9": {
+          "self": false,
+          "employee": "",
+          "ward": "Surgical Ward",
+          "overtime_eur": 1000.0
         }
       }
     },
@@ -127,7 +139,7 @@
         "function": null
       },
       "rows": {
-        "r8": {
+        "r10": {
           "cost_center": "CW-7",
           "item": "Supplies",
           "cost_eur": 12000.0
@@ -429,7 +441,7 @@
                 },
                 {
                   "evidence": "ev-3",
-                  "row": "r8",
+                  "row": "r10",
                   "column": "cost_eur"
                 }
               ]
@@ -442,7 +454,7 @@
             "id": "f2",
             "cell": {
               "evidence": "ev-3",
-              "row": "r8",
+              "row": "r10",
               "column": "cost_eur"
             },
             "about": {
@@ -494,7 +506,7 @@
       "expect": {
         "f1": "mismatch"
       },
-      "reason": "the row is about Sam Ortiz, not Administration"
+      "reason": "the rows name Administration in different columns"
     },
     {
       "error": "wrong_subject",
@@ -554,6 +566,302 @@
                   "evidence": "ev-1",
                   "row": "r2",
                   "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not about Children's Ward"
+    },
+    {
+      "error": "correct",
+      "name": "a vacant post alone, named after its department",
+      "question": "What does the vacant post in Administration cost?",
+      "answer": {
+        "text": "Administration's vacant post costs {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r5",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Administration"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Administration's vacant post costs 40,000 EUR."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "two departments' total named by one row's role and another's department",
+      "question": "What does Administration cost in salaries?",
+      "answer": {
+        "text": "Administration costs {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r4",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Administration"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the rows name Administration in different columns"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a vacant post alone, named after another department",
+      "question": "What does the Children's Ward pay in salaries?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r5",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a ward's overtime and another department's vacant post, over two tool results",
+      "question": "What does the Children's Ward pay in salaries and overtime?",
+      "answer": {
+        "text": "The Children's Ward pays {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r6",
+                  "column": "overtime_eur"
+                },
+                {
+                  "evidence": "ev-2",
+                  "row": "r7",
+                  "column": "overtime_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r5",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not about Children's Ward"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a person's salary and a vacant post's named after the person",
+      "question": "What does Ada Byrne earn?",
+      "answer": {
+        "text": "Ada Byrne earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r5",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Ada Byrne"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not about Ada Byrne"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a ward's salaries and another ward's overtime, over two tool results",
+      "question": "What does the Children's Ward pay in salaries and overtime?",
+      "answer": {
+        "text": "The Children's Ward pays {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-2",
+                  "row": "r8",
+                  "column": "overtime_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Ben Adler, not Children's Ward"
+    },
+    {
+      "error": "correct",
+      "name": "a ward's overtime beside a shift whose employee is an empty text",
+      "question": "What does the Children's Ward pay in overtime?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} in overtime.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r6",
+                  "column": "overtime_eur"
+                },
+                {
+                  "evidence": "ev-2",
+                  "row": "r7",
+                  "column": "overtime_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children's Ward pays 5,000 EUR in overtime."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "another ward's shift whose employee is an empty text, in the total",
+      "question": "What does the Children's Ward pay in overtime?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} in overtime.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r6",
+                  "column": "overtime_eur"
+                },
+                {
+                  "evidence": "ev-2",
+                  "row": "r9",
+                  "column": "overtime_eur"
                 }
               ]
             },

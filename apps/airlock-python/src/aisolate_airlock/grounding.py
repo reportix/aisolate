@@ -941,24 +941,19 @@ def _conflict(
         # Beside the user's own row, a figure from another row must say whom it is about.
         if claimed is None and not own and any(r.get("self") is True for r in row.rows.by_handle.values()):
             return "the row is not the asking user's own, and the figure does not say whom it is about"
-        subject = row.source.subject
+        subject = _whom(row.source.subject)
         function = row.rows.labels.function
         # A group's value is about no one: an average is not one patient's reading.
         if claimed is not None and not is_self and subject is None and function is not None:
             key = "" if row.source.row_key is None else f" ({row.source.row_key})"
             return f"the row is the {function} of a group{key}, not about {java_strip(claimed)}"
-        if (
-            claimed is not None
-            and not is_self
-            and subject is not None
-            and row.rows.evidence not in grouped
-            and not _same_name(claimed, subject)
-        ):
-            other = _outside_group(row, rows, claimed) if group else row
-            if other is not None and other.source.subject is None:
-                return f"the row is not about {java_strip(claimed)}"
-            if other is not None:
-                return f"the row is about {other.source.subject}, not {java_strip(claimed)}"
+        # A row whose subject is blank says nothing alone; in a total it must be of the group named.
+        judged = subject is not None or (group and row.rows.labels.subject is not None)
+        named = subject is not None and claimed is not None and _same_name(claimed, subject)
+        if claimed is not None and not is_self and judged and not named and row.rows.evidence not in grouped:
+            conflict = _group_conflict(row, rows, claimed) if group else _not_about(row, claimed)
+            if conflict is not None:
+                return conflict
             grouped.add(row.rows.evidence)
     if about is None:
         return None
@@ -973,24 +968,36 @@ def _conflict(
     return None
 
 
-def _outside_group(row: _Resolved, rows: list[_Resolved], claimed: str) -> _Resolved | None:
-    """The first of the rows used from this row's tool result that keeps the claimed name from being
-    their group; None when it is. Each of them holds the name in one and the same column, a row that
-    names no subject too: a position called Executive does not make its holder one of the Executive
-    department. A name the result's rows are about is no group: a contract's manager is the subject of
-    the manager's own row."""
+def _whom(subject: str | None) -> str | None:
+    """Whom a row is about; None when its subject is blank: an empty text or a dash is nobody's name."""
+    return subject if subject is not None and _words(subject) else None
+
+
+def _not_about(row: _Resolved, claimed: str) -> str:
+    subject = _whom(row.source.subject)
+    name = java_strip(claimed)
+    return f"the row is not about {name}" if subject is None else f"the row is about {subject}, not {name}"
+
+
+def _group_conflict(row: _Resolved, rows: list[_Resolved], claimed: str) -> str | None:
+    """Why the claimed name is not the group of the rows used from this row's tool result; None when it
+    is. Each of them holds the name, a row whose subject is blank too, and all in one column: beside a
+    department called Executive, a position called Executive is no member of it. A name the result's rows
+    are about is no group: a contract's manager is the subject of the manager's own row."""
     label = row.rows.labels.subject
     for any_row in row.rows.by_handle.values():
-        subject = _text(any_row.get(label))
+        subject = _whom(_text(any_row.get(label)))
         if subject is not None and _same_name(claimed, subject):
-            return row
+            return _not_about(row, claimed)
     shared: set[str] | None = None
     for used in rows:
         if used.rows.evidence == row.rows.evidence:
             held = _columns_holding(used, claimed)
+            if not held:
+                return _not_about(used, claimed)
             shared = held if shared is None else shared & held
             if not shared:
-                return used
+                return f"the rows name {java_strip(claimed)} in different columns"
     return None
 
 

@@ -78,12 +78,13 @@ the lending airlock named ([Develop, Write handlers](develop.md#write-handlers))
   (not a `max` or `min`, which is about the row it picked) may instead name the group its rows share: a name that the
   rows it takes from one tool result all hold, word for word, in one text column the user may see. A department's
   personnel cost over its contracts names the department each of them names, also when the department has one contract
-  and the total one cell. Each row is checked: "the row is about Eric Lindholm, not Executive" when his department is
-  another, even if his position is called Executive; "the row is not about Executive" for a row that names nobody (a
-  vacant post) in another department. Part of a text is not enough, and neither is a name a row of the same result is
-  about (a manager a contract names, whose own contract is in the result). Two tool results may hold the name in two
-  columns. A result that labels no subject is not judged, in a total as in a cell: a label the rows do not carry cannot
-  disagree.
+  and the total one cell. Each row is checked: "the row is about Eric Lindholm, not Executive" when none of his
+  contract's texts is Executive; "the row is not about Executive" for a row whose subject is blank (a vacant post) in
+  another department; "the rows name Executive in different columns" when one contract's department is Executive and
+  another's position is. Part of a text is not enough, and neither is a name a row of the same result is about (a
+  manager a contract names, whose own contract is in the result). Two tool results may hold the name in two columns.
+  Rows of a result that labels no subject are not judged by name, in a total as in a cell: a label the rows do not carry
+  cannot disagree.
 - **When**: "the row is about 2025, not 2026". ISO periods compare by prefix (`2026` holds `2026-03-14`,
   `2026-04` does not); a period in words compares by its years.
 - **What**: "the figure is target_bonus, not gross_salary"; where each row is one concept's figure (a reported
@@ -213,8 +214,8 @@ Proven, for every figure marked `sourced` or `computed`:
 - It is written as that cell holds it, or as AIsolate computed it from such cells: no copied-wrong digit, no
   wrong scale, no wrong sign, no unit but the row's.
 - Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a
-  value computed over cells may instead be about the group its rows share, in one column of each tool result.
-  Nothing proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
+  value computed over cells may instead be about the group its rows share, in one column of each tool result that
+  labels a subject. Nothing proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
   from an outside tool server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
@@ -233,7 +234,8 @@ Not proven:
   for that reason.
 - **That a total's subject is a group.** A value computed over cells may be about a text its rows share, and
   AIsolate refuses a name the result's own rows are about; a person's name in a column of every row (a manager)
-  whose own row the tool did not return passes as a group.
+  whose own row the tool did not return passes as a group. So does any other text that every row used holds in one
+  column: a total over one contract may be named after its position as after its department.
 - **Which row the question meant**, when the figure claims nothing. The labels are shown so a reader sees it;
   only a claim (`about`) can be checked.
 - **Numbers in words** ("seventy-eight thousand"), **words of a text column nobody marked as a fact**, and labels
