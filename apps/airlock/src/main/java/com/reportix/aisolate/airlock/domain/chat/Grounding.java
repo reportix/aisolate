@@ -894,13 +894,15 @@ final class Grounding {
   /**
    * Where the model's claim of what a figure is about disagrees with the rows it rests on; null
    * when it does not. A label the rows do not carry cannot disagree. A figure computed over its
-   * rows ({@code group}) may instead be about a value every one of them holds: a department's total
-   * over its contracts.
+   * rows ({@code group}) may instead be about a group they share: a department's total over its
+   * contracts.
    */
   private static String conflict(
       About about, List<Resolved> rows, String unit, List<String> columns, boolean group) {
     String claimed = about == null ? null : about.subject();
     boolean self = claimed != null && SELF.contains(claimed.strip().toLowerCase(Locale.ROOT));
+    // The tool results whose rows share the claimed name as their group
+    Set<String> grouped = new HashSet<>();
     for (Resolved row : rows) {
       if (row.rows().outside()) {
         // Whom an outside row is about AIsolate cannot know (design 6.2): a claim of self or of a
@@ -919,7 +921,7 @@ final class Grounding {
               .anyMatch(r -> Boolean.TRUE.equals(r.get("self")))) {
         return "the row is not the asking user's own, and the figure does not say whom it is about";
       }
-      String subject = row.source().subject();
+      String subject = whom(row.source().subject());
       String function = row.rows().labels().function();
       // A group's value is about no one: an average is not one patient's reading.
       if (claimed != null && !self && subject == null && function != null) {
@@ -930,12 +932,19 @@ final class Grounding {
             + ", not about "
             + claimed.strip();
       }
+      // A row whose subject is blank says nothing alone; in a total it must be of the group named.
+      boolean judged = subject != null || (group && row.rows().labels().subject() != null);
+      boolean named = subject != null && claimed != null && sameName(claimed, subject);
       if (claimed != null
           && !self
-          && subject != null
-          && !sameName(claimed, subject)
-          && !(group && holds(row, claimed))) {
-        return "the row is about " + subject + ", not " + claimed.strip();
+          && judged
+          && !named
+          && !grouped.contains(row.rows().evidence())) {
+        String conflict = group ? groupConflict(row, rows, claimed) : notAbout(row, claimed);
+        if (conflict != null) {
+          return conflict;
+        }
+        grouped.add(row.rows().evidence());
       }
     }
     if (about == null) {
@@ -960,27 +969,71 @@ final class Grounding {
   }
 
   /**
-   * The row holds the claimed name as one of its visible texts, word for word: the department each
-   * of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
-   * Executive Officer"), and a name the result's rows are about is no group: a contract's manager
-   * is the subject of the manager's own row.
+   * Whom a row is about; null when its subject is blank: an empty text or a dash is nobody's name.
    */
-  private static boolean holds(Resolved row, String claimed) {
+  private static String whom(String subject) {
+    return subject == null || words(subject).isEmpty() ? null : subject;
+  }
+
+  private static String notAbout(Resolved row, String claimed) {
+    String subject = whom(row.source().subject());
+    return subject == null
+        ? "the row is not about " + claimed.strip()
+        : "the row is about " + subject + ", not " + claimed.strip();
+  }
+
+  /**
+   * Why the claimed name is not the group of the rows used from this row's tool result; null when
+   * it is. Each of them holds the name, a row whose subject is blank too, and all in one column:
+   * beside a department called Executive, a position called Executive is no member of it. A name
+   * the result's rows are about is no group: a contract's manager is the subject of the manager's
+   * own row.
+   */
+  private static String groupConflict(Resolved row, List<Resolved> rows, String claimed) {
+    String label = row.rows().labels().subject();
+    for (Map<String, Object> any : row.rows().byHandle().values()) {
+      String subject = whom(text(any.get(label)));
+      if (subject != null && sameName(claimed, subject)) {
+        return notAbout(row, claimed);
+      }
+    }
+    Set<String> shared = null;
+    for (Resolved used : rows) {
+      if (used.rows().evidence().equals(row.rows().evidence())) {
+        Set<String> held = columnsHolding(used, claimed);
+        if (held.isEmpty()) {
+          return notAbout(used, claimed);
+        }
+        if (shared != null) {
+          held.retainAll(shared);
+        }
+        shared = held;
+        if (shared.isEmpty()) {
+          return "the rows name " + claimed.strip() + " in different columns";
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The columns the user may see whose text is the claimed name, word for word. Part of a text is
+   * not enough: "Chief" is no group of a "Chief Executive Officer".
+   */
+  private static Set<String> columnsHolding(Resolved row, String claimed) {
     Set<String> claim = words(claimed.replaceAll("['’]s\\b", ""));
     List<String> masked = row.rows().labels().masked();
-    boolean held =
-        !claim.isEmpty()
-            && row.row().entrySet().stream()
-                .anyMatch(cell ->
-                    cell.getValue() instanceof String text
-                        && !masked.contains(cell.getKey())
-                        && words(text.replaceAll("['’]s\\b", "")).equals(claim));
-    String label = row.rows().labels().subject();
-    return held
-        && (label == null
-            || row.rows().byHandle().values().stream()
-                .map(other -> text(other.get(label)))
-                .noneMatch(subject -> subject != null && sameName(claimed, subject)));
+    Set<String> columns = new HashSet<>();
+    row.row()
+        .forEach((column, value) -> {
+          if (!claim.isEmpty()
+              && value instanceof String text
+              && !masked.contains(column)
+              && words(text.replaceAll("['’]s\\b", "")).equals(claim)) {
+            columns.add(column);
+          }
+        });
+    return columns;
   }
 
   /**

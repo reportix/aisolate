@@ -105,3 +105,29 @@ no column), the model used it in five answers out of five, every figure checked.
 0.1.58: the prompt's sentence and its first example in both templates, the golden case of that example, and a
 `wrong_concept` case pinning "personnel cost" on the total. The model's sentence then reads "The salary and bonus of
 Management is ..." rather than "The personnel cost of ...": the text is the model's, unchecked.
+
+## 7. The review's deferred findings (2027-01-01)
+
+The review of aisolate!70 left six minor findings. What became of each, in both airlocks:
+
+1. **One column per tool result: the rule changed.** The rows a figure takes from one tool result must hold the group's
+   name in the same column. Before, each row could hold it in any: Eric of Engineering, his position "Executive", passed
+   in Executive's total: now "the rows name Executive in different columns". Per result and not per figure, since two
+   tools may call the column differently (`department`, `ward`). One contract alone may still be named after its
+   position: nothing says which of its texts is a group, item 6's residual, written beside it in "Not proven".
+2. **A row without a subject: the rule changed where the result labels one, the docs where it labels none.** In a
+   computed figure, a row whose subject is blank (a vacant post) must hold the name claimed as the others do, whatever
+   the other rows are: "the row is not about Executive". An empty text or a dash is blank as a null is; before, it
+   agreed with any name and refused every group its result's other rows share. A cell, a
+   `max` or a `min` of such a row stays unjudged, an aggregate's aside: a group whose name is blank is about no one. A result that labels no
+   subject stays unjudged, in a total as in a cell, and `docs/verification.md` says so: refusing in a sum the name its
+   cell may carry would judge a label the rows lack.
+3. **A total of one cell named after a group stays allowed.** In a department of one, its total, average and count are one
+   cell each; the operation says the figure is the department's, where a cell is one person's and stays refused. Nothing
+   proves that the rows are the whole group, for one row as for many. Pinned for `sum`, `average` and `count`.
+4. **`TemplateBuildTest` compares `company-planning`'s labels** with its entity, the borrowed evidence aside.
+5. **The golden gaps are closed** in `company-planning.json`: `count`, `min`, "Executive and Engineering", `self` on a
+   department's total, a budget less a contract (right, and with either one another department's).
+6. **The manager whose own row is not in the result stays the residual**, in `docs/verification.md`, "Not proven". A group
+   column the entity declares would close it, in the SDK, both runtimes, the tool servers and the templates: a design of
+   its own, not started.
