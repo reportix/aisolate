@@ -427,6 +427,7 @@ class TemplateBuildTest {
       plugin = (ToolPlugin) loader.loadClass(spec.plugin()).getDeclaredConstructor().newInstance();
     }
 
+    int compared = 0;
     for (JsonNode evidence : golden.path("evidence")) {
       JsonNode labels = evidence.path("labels");
       if (labels.isMissingNode() || !labels.path("function").isNull()) {
@@ -466,7 +467,9 @@ class TemplateBuildTest {
       assertThat(strings(labels.path("units"))).as(what).isEqualTo(units);
       assertThat(strings(labels.path("unit_columns"))).as(what).isEqualTo(unitColumns);
       assertThat(list(labels.path("facts"))).as(what).isEqualTo(facts);
+      compared++;
     }
+    assertThat(compared).as("the evidence of %s compared", spec.template()).isPositive();
   }
 
   private static String text(JsonNode node, String field) {
