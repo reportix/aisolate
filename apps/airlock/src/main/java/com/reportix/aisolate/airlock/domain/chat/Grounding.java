@@ -894,13 +894,15 @@ final class Grounding {
   /**
    * Where the model's claim of what a figure is about disagrees with the rows it rests on; null
    * when it does not. A label the rows do not carry cannot disagree. A figure computed over its
-   * rows ({@code group}) may instead be about a value every one of them holds: a department's total
-   * over its contracts.
+   * rows ({@code group}) may instead be about a group they share: a department's total over its
+   * contracts.
    */
   private static String conflict(
       About about, List<Resolved> rows, String unit, List<String> columns, boolean group) {
     String claimed = about == null ? null : about.subject();
     boolean self = claimed != null && SELF.contains(claimed.strip().toLowerCase(Locale.ROOT));
+    // The tool results whose rows share the claimed name as their group
+    Set<String> grouped = new HashSet<>();
     for (Resolved row : rows) {
       if (row.rows().outside()) {
         // Whom an outside row is about AIsolate cannot know (design 6.2): a claim of self or of a
@@ -933,9 +935,16 @@ final class Grounding {
       if (claimed != null
           && !self
           && subject != null
-          && !sameName(claimed, subject)
-          && !(group && holds(row, claimed))) {
-        return "the row is about " + subject + ", not " + claimed.strip();
+          && !grouped.contains(row.rows().evidence())
+          && !sameName(claimed, subject)) {
+        Resolved other = group ? outsideGroup(row, rows, claimed) : row;
+        if (other != null && other.source().subject() == null) {
+          return "the row is not about " + claimed.strip();
+        }
+        if (other != null) {
+          return "the row is about " + other.source().subject() + ", not " + claimed.strip();
+        }
+        grouped.add(row.rows().evidence());
       }
     }
     if (about == null) {
@@ -960,27 +969,54 @@ final class Grounding {
   }
 
   /**
-   * The row holds the claimed name as one of its visible texts, word for word: the department each
-   * of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
-   * Executive Officer"), and a name the result's rows are about is no group: a contract's manager
-   * is the subject of the manager's own row.
+   * The first of the rows used from this row's tool result that keeps the claimed name from being
+   * their group; null when it is. Each of them holds the name in one and the same column, a row
+   * that names no subject too: a position called Executive does not make its holder one of the
+   * Executive department. A name the result's rows are about is no group: a contract's manager is
+   * the subject of the manager's own row.
    */
-  private static boolean holds(Resolved row, String claimed) {
+  private static Resolved outsideGroup(Resolved row, List<Resolved> rows, String claimed) {
+    String label = row.rows().labels().subject();
+    for (Map<String, Object> any : row.rows().byHandle().values()) {
+      String subject = text(any.get(label));
+      if (subject != null && sameName(claimed, subject)) {
+        return row;
+      }
+    }
+    Set<String> shared = null;
+    for (Resolved used : rows) {
+      if (used.rows().evidence().equals(row.rows().evidence())) {
+        Set<String> held = columnsHolding(used, claimed);
+        if (shared != null) {
+          held.retainAll(shared);
+        }
+        shared = held;
+        if (shared.isEmpty()) {
+          return used;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The columns the user may see whose text is the claimed name, word for word. Part of a text is
+   * not enough: "Chief" is no group of a "Chief Executive Officer".
+   */
+  private static Set<String> columnsHolding(Resolved row, String claimed) {
     Set<String> claim = words(claimed.replaceAll("['’]s\\b", ""));
     List<String> masked = row.rows().labels().masked();
-    boolean held =
-        !claim.isEmpty()
-            && row.row().entrySet().stream()
-                .anyMatch(cell ->
-                    cell.getValue() instanceof String text
-                        && !masked.contains(cell.getKey())
-                        && words(text.replaceAll("['’]s\\b", "")).equals(claim));
-    String label = row.rows().labels().subject();
-    return held
-        && (label == null
-            || row.rows().byHandle().values().stream()
-                .map(other -> text(other.get(label)))
-                .noneMatch(subject -> subject != null && sameName(claimed, subject)));
+    Set<String> columns = new HashSet<>();
+    row.row()
+        .forEach((column, value) -> {
+          if (!claim.isEmpty()
+              && value instanceof String text
+              && !masked.contains(column)
+              && words(text.replaceAll("['’]s\\b", "")).equals(claim)) {
+            columns.add(column);
+          }
+        });
+    return columns;
   }
 
   /**

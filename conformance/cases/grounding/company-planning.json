@@ -691,6 +691,408 @@
       "expect": {
         "u1": "unsourced"
       }
+    },
+    {
+      "error": "correct",
+      "name": "a department of one: its total is one cell",
+      "question": "What does Engineering pay in salaries?",
+      "answer": {
+        "text": "Engineering pays {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Engineering pays 78,000 EUR in salaries."
+    },
+    {
+      "error": "correct",
+      "name": "a department of one: its average is one cell",
+      "question": "What is the average salary in Engineering?",
+      "answer": {
+        "text": "The average salary in Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "average",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The average salary in Engineering is 78,000 EUR."
+    },
+    {
+      "error": "correct",
+      "name": "a department of one: its count is one cell",
+      "question": "How many people work in Engineering?",
+      "answer": {
+        "text": "People in Engineering: {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "count",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "employee"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "People in Engineering: 1."
+    },
+    {
+      "error": "correct",
+      "name": "a department's people counted",
+      "question": "How many people work in Executive?",
+      "answer": {
+        "text": "Executive has {f1} people.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "count",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "employee"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "employee"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Executive has 2 people."
+    },
+    {
+      "error": "correct",
+      "name": "a department's budget less one of its contracts, over two tool results",
+      "question": "What is left of Engineering's personnel budget after Eric's salary?",
+      "answer": {
+        "text": "Engineering has {f1} left.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r7",
+                  "column": "budget_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Engineering has 12,000 EUR left."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "two departments' people counted as one's",
+      "question": "How many people work in Executive?",
+      "answer": {
+        "text": "Executive has {f1} people.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "count",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "employee"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "employee"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "employee"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Eric Lindholm, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a min is about the row it picked, not the department",
+      "question": "What is the lowest salary in Executive?",
+      "answer": {
+        "text": "The lowest salary in Executive is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "min",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Leo Brandt, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a claim wider than the text each row holds",
+      "question": "What do Executive and Engineering pay in salaries?",
+      "answer": {
+        "text": "Executive and Engineering pay {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive and Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Nora Varga, not Executive and Engineering"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a department's total as the asker's own",
+      "question": "What do I earn?",
+      "answer": {
+        "text": "You earn {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "self"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is not the asking user's own"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a department's budget less another department's contract",
+      "question": "What is left of Executive's personnel budget after Leo's salary?",
+      "answer": {
+        "text": "Executive has {f1} left.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r4",
+                  "column": "budget_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Eric Lindholm, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "another department's budget less a department's contract",
+      "question": "What is left of Executive's personnel budget after Leo's salary?",
+      "answer": {
+        "text": "Executive has {f1} left.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-2",
+                  "row": "r7",
+                  "column": "budget_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Engineering, not Executive"
     }
   ]
 }

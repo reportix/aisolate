@@ -40,8 +40,8 @@ A placeholder refers to one of:
 | a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a passage, of a document or of a connector's tool result | The words, in quotation marks |
 
 `about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for
-the asking user's own row; for a value computed over cells, also what every row it is computed from names, such as
-their department), `period`, `concept` (the column, or the concept a row names) and `unit`, each
+the asking user's own row; for a value computed over cells, also the group its rows share, such as the department
+each of them names), `period`, `concept` (the column, or the concept a row names) and `unit`, each
 optional. It is checked against the row; a claim that disagrees is a mismatch.
 
 ## How the format is asked for
@@ -75,11 +75,15 @@ the lending airlock named ([Develop, Write handlers](develop.md#write-handlers))
   the asking user's own". Beside the asking user's own row, a figure from another row must name whom it is about:
   "the row is not the asking user's own, and the figure does not say whom it is about". A group's value (an
   aggregate) is about no one: "the row is the avg of a group (60-79), not about Julian". A value computed over cells
-  (not a `max` or `min`, which is about the row it picked) may instead name what every row it is computed from
-  holds, word for word, in a text column the user may see: a department's personnel cost over its contracts names
-  the department each of them names. Each row is checked: "the row is about Eric Lindholm, not Executive" when one
-  of them names another; part of a text is not enough, and neither is a name a row of the same result is about (a
-  manager a contract names, whose own contract is in the result).
+  (not a `max` or `min`, which is about the row it picked) may instead name the group its rows share: a name that the
+  rows it takes from one tool result all hold, word for word, in one text column the user may see. A department's
+  personnel cost over its contracts names the department each of them names, also when the department has one contract
+  and the total one cell. Each row is checked: "the row is about Eric Lindholm, not Executive" when his department is
+  another, even if his position is called Executive; "the row is not about Executive" for a row that names nobody (a
+  vacant post) in another department. Part of a text is not enough, and neither is a name a row of the same result is
+  about (a manager a contract names, whose own contract is in the result). Two tool results may hold the name in two
+  columns. A result that labels no subject is not judged, in a total as in a cell: a label the rows do not carry cannot
+  disagree.
 - **When**: "the row is about 2025, not 2026". ISO periods compare by prefix (`2026` holds `2026-03-14`,
   `2026-04` does not); a period in words compares by its years.
 - **What**: "the figure is target_bonus, not gross_salary"; where each row is one concept's figure (a reported
@@ -209,8 +213,8 @@ Proven, for every figure marked `sourced` or `computed`:
 - It is written as that cell holds it, or as AIsolate computed it from such cells: no copied-wrong digit, no
   wrong scale, no wrong sign, no unit but the row's.
 - Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a
-  value computed over cells may instead be about what every row it is computed from holds. Nothing proves that
-  those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
+  value computed over cells may instead be about the group its rows share, in one column of each tool result.
+  Nothing proves that those rows are the whole group. For an outside row, the concept alone: whom, when and the unit are not judged ([Rows
   from an outside tool server](#rows-from-an-outside-tool-server)).
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
@@ -343,6 +347,9 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 ```
 ./gradlew :apps:airlock:test --tests '*GoldenSetTest*'
 ```
+
+`company-planning.json` and `group-subject.json` are the sets for a total named after the group its rows share: one
+column per tool result, a department of one, a vacant post, a manager's name refused.
 
 `connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
 in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
