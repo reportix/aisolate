@@ -3,6 +3,8 @@ package com.acme.sales.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.reportix.aisolate.sdk.Column;
+import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Filter;
 import com.reportix.aisolate.sdk.GovernedQuery;
 import com.reportix.aisolate.sdk.Result;
@@ -10,6 +12,7 @@ import com.reportix.aisolate.sdk.Tool;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -63,6 +66,35 @@ class SalesToolsTest {
 
     // Assert
     assertThat(query.calls).containsExactly("read clients.invoices [] 20");
+  }
+
+  @Test
+  void givenEntities_whenColumns_thenTheirGroupColumnsAreWhatATotalMayBeNamedAfter() {
+    // Arrange: AIsolate lets a total be about the value of a group column and of no other, so
+    // the account owner, who is a person, is none
+    SalesTools plugin = new SalesTools();
+
+    // Act
+    Map<String, List<String>> groups =
+        plugin.entities().stream()
+            .collect(
+                Collectors.toMap(
+                    Entity::name,
+                    entity ->
+                        entity.columns().values().stream()
+                            .filter(Column::group)
+                            .map(Column::name)
+                            .sorted()
+                            .toList()));
+
+    // Assert
+    assertThat(groups)
+        .isEqualTo(
+            Map.of(
+                "clients.accounts",
+                List.of("country", "industry", "product"),
+                "clients.invoices",
+                List.of()));
   }
 
   private static Tool tool(String name) {

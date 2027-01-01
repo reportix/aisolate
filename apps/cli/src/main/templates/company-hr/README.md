@@ -87,8 +87,10 @@ reads the rows the asking user may see, at most 50, with the filters the questio
 identity join: the token's e-mail is it. So AIsolate marks the asking user's own row `self`: a
 figure the model says is about `self` must come from that row. Each figure is shown with the labels
 the entities declare: whose row (`withSubjectName("employee")`) and the unit (`withUnit("EUR")`,
-`hours`, `days`, `months`). The plugin names its data source, `hr`, and holds no credential and no
-SQL: every query goes through the governed query AIsolate hands the tool.
+`hours`, `days`, `months`). `department` is marked a group (`asGroup()`), so a total over several
+contracts may be about the department they share, and about no other text of theirs, such as the
+position. The plugin names its data source, `hr`, and holds no credential and no SQL: every query
+goes through the governed query AIsolate hands the tool.
 
 ## The verifier
 

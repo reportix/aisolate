@@ -444,9 +444,13 @@ class TemplateBuildTest {
       Map<String, String> units = new HashMap<>();
       Map<String, String> unitColumns = new HashMap<>();
       List<String> facts = new ArrayList<>();
+      List<String> groups = new ArrayList<>();
       for (String column : shown) {
         if (entity.columns().containsKey(column) && entity.column(column).fact()) {
           facts.add(column);
+        }
+        if (entity.columns().containsKey(column) && entity.column(column).group()) {
+          groups.add(column);
         }
         if (entity.columns().containsKey(column) && entity.column(column).unit() != null) {
           units.put(column, entity.column(column).unit());
@@ -467,6 +471,7 @@ class TemplateBuildTest {
       assertThat(strings(labels.path("units"))).as(what).isEqualTo(units);
       assertThat(strings(labels.path("unit_columns"))).as(what).isEqualTo(unitColumns);
       assertThat(list(labels.path("facts"))).as(what).isEqualTo(facts);
+      assertThat(list(labels.path("groups"))).as(what).isEqualTo(groups);
       compared++;
     }
     assertThat(compared).as("the evidence of %s compared", spec.template()).isPositive();

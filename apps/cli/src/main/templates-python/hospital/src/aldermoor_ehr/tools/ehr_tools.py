@@ -26,7 +26,7 @@ def _patient_entity(table: str, alias: str, care_teams: list[str], *own: Column,
         Column("patient", "p.full_name", TEXT),
         Column("patient_id", "p.id", NUMBER),
         Column("national_id", "p.national_id", TEXT),
-        Column("age_group", AGE_GROUP, TEXT),
+        Column("age_group", AGE_GROUP, TEXT, group=True),
     ]
     for department in care_teams:
         team = f"{department}_team"

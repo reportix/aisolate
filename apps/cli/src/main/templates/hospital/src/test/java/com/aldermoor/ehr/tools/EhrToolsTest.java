@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -286,6 +287,31 @@ class EhrToolsTest {
 
     // Assert
     assertThat(marked).containsExactlyElementsOf(List.of(facts.split(",")));
+  }
+
+  @Test
+  void givenEntities_whenColumns_thenTheirGroupColumnsAreWhatATotalMayBeNamedAfter() {
+    // Arrange: AIsolate lets a figure be about the value of a group column and of no other;
+    // the chief's averages are by age group
+    EhrTools plugin = new EhrTools();
+
+    // Act
+    Map<String, List<String>> groups =
+        plugin.entities().stream()
+            .collect(
+                Collectors.toMap(
+                    Entity::name,
+                    entity ->
+                        entity.columns().values().stream()
+                            .filter(Column::group)
+                            .map(Column::name)
+                            .sorted()
+                            .toList()));
+
+    // Assert
+    assertThat(groups)
+        .hasSize(6)
+        .allSatisfy((name, marked) -> assertThat(marked).as(name).containsExactly("age_group"));
   }
 
   private static Tool tool(String name) {

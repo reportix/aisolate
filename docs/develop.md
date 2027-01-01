@@ -80,12 +80,15 @@ A tool plugin implements `ToolPlugin` from the SDK. It declares:
   and its subject when a row is about someone other than its row key names (`withSubject("patient_id")`):
   a minimum group counts distinct subjects, and only an entity whose subject is named like the identity
   attribute has rows marked `self`;
-- each entity's labels, which AIsolate shows every figure an answer cites with and checks the model's claims
-  against: the column naming whom a row is about for a reader (`withSubjectName("full_name")`), its period
-  (`withPeriod("year")`) and each amount's unit, fixed (`Column.withUnit("EUR")`, `"days"`, `"%"`) or from a
-  column of the row (`withUnitFrom("currency")`); and its fact columns, text columns whose values the model must
-  cite, not type (`Column.asFact()`, Python `fact=True`: a drug, a dose, a diagnosis)
-  ([Verification](verification.md#the-labels));
+- each entity's labels, which AIsolate shows every figure an answer cites with and checks the model's claims against:
+  the column naming whom a row is about for a reader (`withSubjectName("full_name")`), its period
+  (`withPeriod("year")`) and each amount's unit, fixed (`Column.withUnit("EUR")`, `"days"`, `"%"`) or from a column of
+  the row (`withUnitFrom("currency")`); its fact columns, text columns whose values the model must cite, not type
+  (`Column.asFact()`, Python `fact=True`: a drug, a dose, a diagnosis); and its group columns, text columns whose
+  value names a group a row belongs to (`Column.asGroup()`, Python `group=True`: a department, an industry): a total
+  is named after nothing else, so an entity that marks none has no group and a total named after one is a mismatch.
+  Never a person's column, such as a manager's. A project built with an SDK before 0.1.75 marks none: take this
+  release's SDK into `libs/`, mark the column and deploy again ([Verification](verification.md#the-labels));
 - `dataSource()`: the id of the data source the entities live in, one the airlock resolves;
 - the identity join: the token's e-mail to the organisation's business key, on that data source;
 - the tools: each `Tool` with its name and its arguments.

@@ -46,8 +46,10 @@ retention; switch `conversations.keep` off in `aisolate.yaml` and nothing is kep
 without a backend they live in the pod's memory and are gone at a restart. Grounding is AIsolate's:
 it writes every figure in from the evidence, flags every typed number (`docs/verification.md`) and
 shows each figure with the labels the entities declare: whose row (`withSubjectName("client")`),
-which period (`withPeriod("issued_on")`) and the unit (`withUnit("EUR")`). The verifier is the
-project's: `CustomerVerifier` checks that every figure is about the customer the question names.
+which period (`withPeriod("issued_on")`) and the unit (`withUnit("EUR")`). A client's industry,
+country and product are marked groups (`asGroup()`), so a total over several clients may be about
+the industry they share; the account owner, a person, is not. The verifier is the project's:
+`CustomerVerifier` checks that every figure is about the customer the question names.
 
 ## Data sources
 

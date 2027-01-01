@@ -28,7 +28,7 @@ public final class ContractTools implements ToolPlugin {
               new Column("employee", "t.employee", Column.Type.TEXT),
               new Column("email", "t.email", Column.Type.TEXT),
               new Column("position", "t.position", Column.Type.TEXT),
-              new Column("department", "t.department", Column.Type.TEXT),
+              new Column("department", "t.department", Column.Type.TEXT).asGroup(),
               new Column("start_date", "t.start_date::text", Column.Type.TEXT),
               new Column("salary_eur", "t.salary_eur", Column.Type.NUMBER).withUnit("EUR"),
               new Column("bonus_eur", "t.bonus_eur", Column.Type.NUMBER).withUnit("EUR"),

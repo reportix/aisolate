@@ -25,9 +25,9 @@ public final class SalesTools implements ToolPlugin {
               "account_id",
               new Column("account_id", "a.id", Column.Type.NUMBER),
               new Column("name", "a.name", Column.Type.TEXT),
-              new Column("industry", "a.industry", Column.Type.TEXT),
-              new Column("country", "a.country", Column.Type.TEXT),
-              new Column("product", "a.product", Column.Type.TEXT),
+              new Column("industry", "a.industry", Column.Type.TEXT).asGroup(),
+              new Column("country", "a.country", Column.Type.TEXT).asGroup(),
+              new Column("product", "a.product", Column.Type.TEXT).asGroup(),
               new Column("account_owner", "a.account_owner", Column.Type.TEXT),
               new Column("contract_value_eur", "a.contract_value_eur", Column.Type.NUMBER)
                   .withUnit("EUR"),

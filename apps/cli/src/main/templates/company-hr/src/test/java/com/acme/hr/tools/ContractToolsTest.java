@@ -3,6 +3,8 @@ package com.acme.hr.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.argumentSet;
 
+import com.reportix.aisolate.sdk.Column;
+import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Filter;
 import com.reportix.aisolate.sdk.GovernedQuery;
 import com.reportix.aisolate.sdk.Result;
@@ -10,6 +12,7 @@ import com.reportix.aisolate.sdk.Tool;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -92,6 +95,30 @@ class ContractToolsTest {
     assertThat(query.calls).containsExactly(new RecordingQuery.Read("hr.salary", filters, 50));
     assertThat(ContractTools.SALARY.columns().keySet())
         .containsExactlyInAnyOrder("employee", "email", "salary_eur");
+  }
+
+  @Test
+  void givenEntities_whenColumns_thenTheirGroupColumnsAreWhatATotalMayBeNamedAfter() {
+    // Arrange: AIsolate lets a total be about the value of a group column and of no other, so
+    // the position, which is a person's own, is none
+    ContractTools plugin = new ContractTools();
+
+    // Act
+    Map<String, List<String>> groups =
+        plugin.entities().stream()
+            .collect(
+                Collectors.toMap(
+                    Entity::name,
+                    entity ->
+                        entity.columns().values().stream()
+                            .filter(Column::group)
+                            .map(Column::name)
+                            .sorted()
+                            .toList()));
+
+    // Assert
+    assertThat(groups)
+        .isEqualTo(Map.of("hr.contract_terms", List.of("department"), "hr.salary", List.of()));
   }
 
   @Test

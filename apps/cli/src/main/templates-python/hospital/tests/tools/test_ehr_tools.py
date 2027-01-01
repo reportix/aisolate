@@ -199,5 +199,17 @@ def test_given_entity_when_columns_then_its_fact_columns_are_the_clinical_values
     assert marked == facts
 
 
+def test_given_entities_when_columns_then_their_group_columns_are_what_a_total_may_be_named_after():
+    # Arrange: AIsolate lets a figure be about the value of a group column and of no other; the chief's averages
+    # are by age group
+    plugin = EhrTools()
+
+    # Act
+    groups = {e.name: sorted(c.name for c in e.columns.values() if c.group) for e in plugin.entities}
+
+    # Assert
+    assert groups == dict.fromkeys(ENTITY_NAMES, ["age_group"])
+
+
 def tool(name):
     return next(t for t in EhrTools().tools() if t.name == name)

@@ -31,5 +31,17 @@ def test_given_limit_above_20_when_read_records_then_at_most_20_rows():
     assert query.calls == [("read", "clients.invoices", [], 20)]
 
 
+def test_given_entities_when_columns_then_their_group_columns_are_what_a_total_may_be_named_after():
+    # Arrange: AIsolate lets a total be about the value of a group column and of no other, so the account
+    # owner, who is a person, is none
+    plugin = SalesTools()
+
+    # Act
+    groups = {e.name: sorted(c.name for c in e.columns.values() if c.group) for e in plugin.entities}
+
+    # Assert
+    assert groups == {"clients.accounts": ["country", "industry", "product"], "clients.invoices": []}
+
+
 def tool(name):
     return next(t for t in SalesTools().tools() if t.name == name)
