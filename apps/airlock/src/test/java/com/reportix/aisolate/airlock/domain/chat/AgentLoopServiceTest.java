@@ -2435,7 +2435,8 @@ class AgentLoopServiceTest {
                 "9d4e1f0a2b3c",
                 "acme_hr",
                 new ToolEvidence.Labels(
-                    null, "team", null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of()),
+                    null, "team", null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of(),
+                    List.of()),
                 ""));
   }
 

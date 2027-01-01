@@ -48,6 +48,18 @@ def test_given_arguments_when_fetch_salary_then_reads_the_salary_entity(args, fi
     assert set(SALARY.columns) == {"employee", "email", "salary_eur"}
 
 
+def test_given_entities_when_columns_then_their_group_columns_are_what_a_total_may_be_named_after():
+    # Arrange: AIsolate lets a total be about the value of a group column and of no other, so the position,
+    # which is a person's own, is none
+    plugin = ContractTools()
+
+    # Act
+    groups = {e.name: sorted(c.name for c in e.columns.values() if c.group) for e in plugin.entities}
+
+    # Assert
+    assert groups == {"hr.contract_terms": ["department"], "hr.salary": []}
+
+
 def test_given_the_plugin_when_the_subject_is_its_identity_then_the_asking_users_row_is_marked_self():
     # Arrange: AIsolate marks a row self only when the entity's subject is the plugin's identity attribute
     plugin = ContractTools()

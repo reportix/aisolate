@@ -894,8 +894,8 @@ final class Grounding {
   /**
    * Where the model's claim of what a figure is about disagrees with the rows it rests on; null
    * when it does not. A label the rows do not carry cannot disagree. A figure computed over its
-   * rows ({@code group}) may instead be about a group they share: a department's total over its
-   * contracts.
+   * rows ({@code group}) may instead be about a group they share in a column their entity declares
+   * as one: a department's total over its contracts.
    */
   private static String conflict(
       About about, List<Resolved> rows, String unit, List<String> columns, boolean group) {
@@ -923,8 +923,13 @@ final class Grounding {
       }
       String subject = whom(row.source().subject());
       String function = row.rows().labels().function();
-      // A group's value is about no one: an average is not one patient's reading.
-      if (claimed != null && !self && subject == null && function != null) {
+      // A group's value is about the group, when the entity declares its column as one, and about
+      // no one else: an average is not one patient's reading.
+      if (claimed != null
+          && !self
+          && subject == null
+          && function != null
+          && columnsHolding(row, claimed).isEmpty()) {
         return "the row is the "
             + function
             + " of a group"
@@ -1017,22 +1022,20 @@ final class Grounding {
   }
 
   /**
-   * The columns the user may see whose text is the claimed name, word for word. Part of a text is
-   * not enough: "Chief" is no group of a "Chief Executive Officer".
+   * The group columns of the row's tool result whose text is the claimed name, word for word. The
+   * entity declares them: a manager's name or a position is no group. Part of a text is not enough:
+   * "Chief" is no group of a "Chief Executive Officer".
    */
   private static Set<String> columnsHolding(Resolved row, String claimed) {
     Set<String> claim = words(claimed.replaceAll("['’]s\\b", ""));
-    List<String> masked = row.rows().labels().masked();
     Set<String> columns = new HashSet<>();
-    row.row()
-        .forEach((column, value) -> {
-          if (!claim.isEmpty()
-              && value instanceof String text
-              && !masked.contains(column)
-              && words(text.replaceAll("['’]s\\b", "")).equals(claim)) {
-            columns.add(column);
-          }
-        });
+    for (String column : row.rows().labels().groups()) {
+      if (!claim.isEmpty()
+          && row.row().get(column) instanceof String text
+          && words(text.replaceAll("['’]s\\b", "")).equals(claim)) {
+        columns.add(column);
+      }
+    }
     return columns;
   }
 

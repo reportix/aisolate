@@ -31,6 +31,17 @@ class SqlCompilerTest {
           new Column("drug", "m.drug", Column.Type.TEXT).asFact(),
           new Column("dose", "m.dose", Column.Type.TEXT).asFact());
 
+  private static final Entity STAFF =
+      new Entity(
+          "hr.staff",
+          "hr.staff s",
+          "id",
+          new Column("id", "s.id", Column.Type.NUMBER),
+          new Column("department", "s.department", Column.Type.TEXT).asGroup(),
+          new Column("site", "s.site", Column.Type.TEXT).asGroup(),
+          new Column("position", "s.position", Column.Type.TEXT),
+          new Column("salary", "s.salary", Column.Type.NUMBER));
+
   private final SqlCompiler compiler = new SqlCompiler();
 
   private static Obligations ownRow() {
@@ -225,5 +236,66 @@ class SqlCompilerTest {
     // Assert
     assertThat(labels.facts()).isEmpty();
     assertThat(GovernedToolsConfig.RESULT_JSON.valueToTree(labels).has("facts")).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      nullValues = "NULL",
+      value = {
+        "NULL|NULL|department,site",
+        "department|NULL|site",
+        "NULL|site|department",
+        "department|site|NULL"
+      })
+  void givenGroupColumns_whenCompileRead_thenLabelsListTheReadableOnesOnlyWhenAny(
+      String hidden, String masked, String groups) {
+    // Arrange
+    Obligations obligations =
+        new Obligations(
+            true,
+            List.of(),
+            hidden == null ? Set.of() : Set.of(hidden),
+            masked == null ? Set.of() : Set.of(masked),
+            null,
+            List.of("all"));
+    List<String> readable = groups == null ? List.of() : List.of(groups.split(","));
+
+    // Act
+    Result.Labels labels =
+        compiler
+            .compileRead(STAFF, obligations, new ToolArgs.ReadArgs(List.of(), 10), null)
+            .labels();
+    JsonNode written = GovernedToolsConfig.RESULT_JSON.valueToTree(labels);
+
+    // Assert: absent when none, so a result without groups is written as before
+    assertThat(labels.groups()).isEqualTo(readable);
+    assertThat(written.path("groups").valueStream().map(JsonNode::asString).toList())
+        .isEqualTo(readable);
+    assertThat(written.has("groups")).isEqualTo(groups != null);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      nullValues = "NULL",
+      value = {"department|department", "position|NULL", "NULL|NULL"})
+  void givenAnAggregate_whenCompiled_thenItsGroupingColumnIsAGroupOnlyWhenDeclared(
+      String groupBy, String groups) {
+    // Arrange
+    Obligations obligations =
+        new Obligations(true, List.of(), Set.of(), Set.of(), null, List.of("all"));
+    ToolArgs.AggregateArgs args = new ToolArgs.AggregateArgs(Fn.AVG, "salary", groupBy, List.of());
+    List<String> declared = groups == null ? List.of() : List.of(groups);
+
+    // Act
+    Result.Labels labels = compiler.compileAggregate(STAFF, obligations, args).labels();
+    JsonNode written = GovernedToolsConfig.RESULT_JSON.valueToTree(labels);
+
+    // Assert
+    assertThat(labels.groups()).isEqualTo(declared);
+    assertThat(written.path("groups").valueStream().map(JsonNode::asString).toList())
+        .isEqualTo(declared);
+    assertThat(written.has("groups")).isEqualTo(groups != null);
   }
 }

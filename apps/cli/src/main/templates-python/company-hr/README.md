@@ -71,9 +71,11 @@ answers a salary question and nothing else. Who sees which rows is `rules/hr.con
 and `rules/hr.salary.json`, by role: `employee` reads the row whose `email` is the token's
 (`email == principal.email`), `ceo` every row; both hide the e-mail column. The e-mail is each
 entity's subject and the plugin's identity attribute, so AIsolate marks the asking user's own row
-`self`: a figure the model says is about `self` must come from that row. The plugin names its data
-source, `hr`, and holds no credential and no SQL: every query goes through the governed query
-AIsolate hands the tool.
+`self`: a figure the model says is about `self` must come from that row. `department` is marked a
+group (`group=True`), so a total over several contracts may be about the department they share,
+and about no other text of theirs, such as the position. The plugin names its data source, `hr`,
+and holds no credential and no SQL: every query goes through the governed query AIsolate hands the
+tool.
 
 ## The verifier
 

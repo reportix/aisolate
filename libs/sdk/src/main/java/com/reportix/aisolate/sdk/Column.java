@@ -12,6 +12,10 @@ package com.reportix.aisolate.sdk;
  * @param fact a text column whose values, typed into an answer's text instead of cited, are shown
  *     as unsourced (a drug, a diagnosis). A NUMBER column refuses it: every typed number is checked
  *     anyway.
+ * @param group a text column whose value names a group the row belongs to (a department, an
+ *     industry): a figure over rows that share the value may be about it, and a name in any other
+ *     column names no group. Never a person's name, such as a manager's. A NUMBER column refuses
+ *     it: a figure is about a name.
  */
 public record Column(
     String name,
@@ -20,7 +24,8 @@ public record Column(
     String unit,
     String unitColumn,
     Integer decimals,
-    boolean fact) {
+    boolean fact,
+    boolean group) {
 
   public enum Type {
     TEXT,
@@ -37,22 +42,38 @@ public record Column(
       throw new IllegalArgumentException(
           "column " + name + " is a number: only a text column can be a fact");
     }
+    if (group && type != Type.TEXT) {
+      throw new IllegalArgumentException(
+          "column " + name + " is a number: only a text column can be a group");
+    }
   }
 
   /** A column without a unit. */
   public Column(String name, String expression, Type type) {
-    this(name, expression, type, null, null, null, false);
+    this(name, expression, type, null, null, null, false, false);
   }
 
   /** A column that is no fact: the constructor before facts, so older plugin code compiles. */
   public Column(
       String name, String expression, Type type, String unit, String unitColumn, Integer decimals) {
-    this(name, expression, type, unit, unitColumn, decimals, false);
+    this(name, expression, type, unit, unitColumn, decimals, false, false);
+  }
+
+  /** A column that is no group: the constructor before groups, so older plugin code compiles. */
+  public Column(
+      String name,
+      String expression,
+      Type type,
+      String unit,
+      String unitColumn,
+      Integer decimals,
+      boolean fact) {
+    this(name, expression, type, unit, unitColumn, decimals, fact, false);
   }
 
   /** The same column, every value in {@code unit}: {@code EUR}, {@code ng/L}, {@code %}. */
   public Column withUnit(String unit) {
-    return new Column(name, expression, type, unit, null, decimals, fact);
+    return new Column(name, expression, type, unit, null, decimals, fact, group);
   }
 
   /**
@@ -60,16 +81,24 @@ public record Column(
    * withUnitFrom("currency")} beside an amount, {@code withUnitFrom("unit")} beside a lab value.
    */
   public Column withUnitFrom(String column) {
-    return new Column(name, expression, type, null, column, decimals, fact);
+    return new Column(name, expression, type, null, column, decimals, fact, group);
   }
 
   /** The same column, shown with {@code decimals} decimals: {@code 2} for money, cents kept. */
   public Column withDecimals(int decimals) {
-    return new Column(name, expression, type, unit, unitColumn, decimals, fact);
+    return new Column(name, expression, type, unit, unitColumn, decimals, fact, group);
   }
 
   /** The same column, a fact: a value of it typed into an answer's text is shown as unsourced. */
   public Column asFact() {
-    return new Column(name, expression, type, unit, unitColumn, decimals, true);
+    return new Column(name, expression, type, unit, unitColumn, decimals, true, group);
+  }
+
+  /**
+   * The same column, a group: a figure over rows that share its value may be about that value, as a
+   * department's total is about the department.
+   */
+  public Column asGroup() {
+    return new Column(name, expression, type, unit, unitColumn, decimals, fact, true);
   }
 }

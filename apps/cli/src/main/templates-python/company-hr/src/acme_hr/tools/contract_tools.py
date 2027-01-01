@@ -15,7 +15,7 @@ TERMS = Entity(
     Column("employee", "t.employee", TEXT),
     Column("email", "t.email", TEXT),
     Column("position", "t.position", TEXT),
-    Column("department", "t.department", TEXT),
+    Column("department", "t.department", TEXT, group=True),
     Column("start_date", "t.start_date::text", TEXT),
     Column("salary_eur", "t.salary_eur", NUMBER, unit="EUR"),
     Column("bonus_eur", "t.bonus_eur", NUMBER, unit="EUR"),

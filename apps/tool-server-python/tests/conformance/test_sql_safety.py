@@ -102,6 +102,58 @@ def test_given_fact_column_when_aggregated_then_labels_carry_no_facts() -> None:
     assert labels.facts == () and "facts" not in written
 
 
+STAFF = Entity(
+    "hr.staff", "hr.staff s", "id", Column("id", "s.id", ColumnType.NUMBER),
+    Column("department", "s.department", ColumnType.TEXT, group=True),
+    Column("site", "s.site", ColumnType.TEXT).with_group(),
+    Column("position", "s.position", ColumnType.TEXT), Column("salary", "s.salary", ColumnType.NUMBER),
+)
+
+
+@pytest.mark.parametrize(
+    ("hidden", "masked", "groups"),
+    [
+        (set(), set(), ["department", "site"]),
+        ({"department"}, set(), ["site"]),
+        (set(), {"site"}, ["department"]),
+        ({"department"}, {"site"}, "absent"),
+    ],
+)
+def test_given_group_columns_when_read_then_labels_list_the_readable_ones_only_when_any(
+    hidden: set[str], masked: set[str], groups: list[str] | str
+) -> None:
+    # Arrange
+    obligations = Obligations(True, (), frozenset(hidden), frozenset(masked), None, ("all",))
+    shaped = sql.ToolArgs(STAFF, STAFF.queryable_columns(hidden, masked)).read([], 10)
+
+    # Act
+    labels = sql.compile_read(STAFF, obligations, shaped, None).labels
+    written = json.loads(result_json(Result("", 0, (), (), "", (), "", labels), None))["labels"]
+
+    # Assert: absent when none, so a result without groups is written as before
+    assert labels.groups == (() if groups == "absent" else tuple(groups))
+    assert written.get("groups", "absent") == groups
+
+
+@pytest.mark.parametrize(
+    ("group_by", "groups"), [("department", ["department"]), ("position", "absent"), (None, "absent")]
+)
+def test_given_an_aggregate_when_compiled_then_its_grouping_column_is_a_group_only_when_declared(
+    group_by: str | None, groups: list[str] | str
+) -> None:
+    # Arrange
+    obligations = Obligations(True, (), frozenset(), frozenset(), None, ("all",))
+    shaped = sql.ToolArgs(STAFF, list(STAFF.columns)).aggregate(Fn.AVG, "salary", group_by, [])
+
+    # Act
+    labels = sql.compile_aggregate(STAFF, obligations, shaped).labels
+    written = json.loads(result_json(Result("", 0, (), (), "", (), "", labels), None))["labels"]
+
+    # Assert
+    assert labels.groups == (() if groups == "absent" else tuple(groups))
+    assert written.get("groups", "absent") == groups
+
+
 @pytest.mark.parametrize(
     ("statement", "params", "expected"),
     [

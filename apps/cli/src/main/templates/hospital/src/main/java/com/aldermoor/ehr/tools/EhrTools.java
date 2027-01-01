@@ -255,7 +255,7 @@ public final class EhrTools implements ToolPlugin {
                 new Column("patient", "p.full_name", Column.Type.TEXT),
                 new Column("patient_id", "p.id", Column.Type.NUMBER),
                 new Column("national_id", "p.national_id", Column.Type.TEXT),
-                new Column("age_group", AGE_GROUP, Column.Type.TEXT)));
+                new Column("age_group", AGE_GROUP, Column.Type.TEXT).asGroup()));
     for (String department : careTeams) {
       String team = department + "_team";
       from.append(" LEFT JOIN ehr.care_team ")

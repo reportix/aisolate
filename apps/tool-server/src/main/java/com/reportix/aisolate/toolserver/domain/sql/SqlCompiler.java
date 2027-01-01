@@ -119,10 +119,14 @@ public class SqlCompiler {
     Map<String, String> unitColumns = new LinkedHashMap<>();
     Map<String, Integer> decimals = new LinkedHashMap<>();
     List<String> facts = new ArrayList<>();
+    List<String> groups = new ArrayList<>();
     for (String name : readable) {
       Column column = entity.column(name);
       if (column.fact()) {
         facts.add(name);
+      }
+      if (column.group()) {
+        groups.add(name);
       }
       if (column.decimals() != null) {
         decimals.put(name, column.decimals());
@@ -142,13 +146,14 @@ public class SqlCompiler {
         decimals,
         masked,
         null,
-        facts);
+        facts,
+        groups);
   }
 
   /**
    * An aggregate's rows are its groups: the grouping column keys them, and labels them when it is
-   * the subject's name or the period. {@code value} is in the aggregated column's unit and
-   * decimals, a count in neither.
+   * the subject's name or the period; it is a group when the entity declares it as one. {@code
+   * value} is in the aggregated column's unit and decimals, a count in neither.
    */
   private static Result.Labels aggregateLabels(Entity entity, ToolArgs.AggregateArgs args) {
     String group = args.groupBy();
@@ -181,7 +186,8 @@ public class SqlCompiler {
         decimals,
         List.of(),
         args.function().name().toLowerCase(Locale.ROOT),
-        List.of());
+        List.of(),
+        group != null && entity.column(group).group() ? List.of(group) : List.of());
   }
 
   private static String operator(Filter.Op op) {

@@ -24,7 +24,11 @@ class Column:
     value's own (an average: two). Negative is a ValueError.
     ``fact``: a text column whose values, typed into an answer's text instead of cited, are shown as
     unsourced (a drug, a diagnosis). A NUMBER column is a ValueError: every typed number is checked
-    anyway. Java: ``Column``.
+    anyway.
+    ``group``: a text column whose value names a group the row belongs to (a department, an
+    industry): a figure over rows that share the value may be about it, and a name in any other
+    column names no group. Never a person's name, such as a manager's. A NUMBER column is a
+    ValueError: a figure is about a name. Java: ``Column``.
     """
 
     name: str
@@ -34,6 +38,7 @@ class Column:
     unit_column: str | None = None
     decimals: int | None = None
     fact: bool = False
+    group: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "type", ColumnType(self.type))
@@ -43,6 +48,8 @@ class Column:
             raise ValueError(f"decimals of column {self.name} cannot be negative")
         if self.fact and self.type != ColumnType.TEXT:
             raise ValueError(f"column {self.name} is a number: only a text column can be a fact")
+        if self.group and self.type != ColumnType.TEXT:
+            raise ValueError(f"column {self.name} is a number: only a text column can be a group")
 
     def with_unit(self, unit: str) -> Column:
         """The same column, every value in ``unit``; clears ``unit_column``."""
@@ -59,6 +66,11 @@ class Column:
     def with_fact(self) -> Column:
         """The same column, a fact: a value of it typed into an answer's text is shown as unsourced."""
         return replace(self, fact=True)
+
+    def with_group(self) -> Column:
+        """The same column, a group: a figure over rows that share its value may be about that value,
+        as a department's total is about the department."""
+        return replace(self, group=True)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -178,6 +190,9 @@ class Filter:
 class Labels:
     """A result's columns as the entity declares them, each only when the result has that column.
 
+    ``groups``: the readable columns that are a group, in column order, or an aggregate's grouping
+    column when it is one: only a value of one of them can be the group a figure is about.
+
     Java: ``Result.Labels``; the wire JSON is the tool result of docs/develop.md, "Write handlers".
     """
 
@@ -190,6 +205,7 @@ class Labels:
     masked: tuple[str, ...] = ()
     function: str | None = None
     facts: tuple[str, ...] = ()
+    groups: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "units", dict(self.units or {}))
@@ -197,6 +213,7 @@ class Labels:
         object.__setattr__(self, "decimals", dict(self.decimals or {}))
         object.__setattr__(self, "masked", tuple(self.masked or ()))
         object.__setattr__(self, "facts", tuple(self.facts or ()))
+        object.__setattr__(self, "groups", tuple(self.groups or ()))
 
 
 @dataclass(frozen=True, slots=True)

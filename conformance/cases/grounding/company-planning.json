@@ -34,7 +34,10 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": null
+        "function": null,
+        "groups": [
+          "department"
+        ]
       },
       "rows": {
         "r1": {

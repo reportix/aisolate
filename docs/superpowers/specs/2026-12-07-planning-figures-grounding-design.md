@@ -130,4 +130,4 @@ The review of aisolate!70 left six minor findings. What became of each, in both 
    department's total, a budget less a contract (right, and with either one another department's).
 6. **The manager whose own row is not in the result stays the residual**, in `docs/verification.md`, "Not proven". A group
    column the entity declares would close it, in the SDK, both runtimes, the tool servers and the templates: a design of
-   its own, not started.
+   its own, not started. Closed by `2027-01-01-declared-group-columns-design.md`: only a declared column names a group.

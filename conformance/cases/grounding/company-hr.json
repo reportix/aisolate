@@ -48,7 +48,10 @@
         "masked": [
           "iban"
         ],
-        "function": null
+        "function": null,
+        "groups": [
+          "department"
+        ]
       },
       "rows": {
         "r1": {
@@ -129,7 +132,10 @@
         },
         "unit_columns": {},
         "masked": [],
-        "function": null
+        "function": null,
+        "groups": [
+          "department"
+        ]
       },
       "rows": {
         "r5": {
@@ -192,7 +198,10 @@
         "units": {},
         "unit_columns": {},
         "masked": [],
-        "function": "avg"
+        "function": "avg",
+        "groups": [
+          "department"
+        ]
       },
       "rows": {
         "r8": {
@@ -1254,6 +1263,126 @@
         "f1": "mismatch"
       },
       "reason": "does not hold the highest"
+    },
+    {
+      "error": "correct",
+      "name": "a department's average named after the department",
+      "question": "What is the average salary in Engineering?",
+      "answer": {
+        "text": "The average gross salary in Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-4",
+              "row": "r8",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The average gross salary in Engineering is 74,500."
+    },
+    {
+      "error": "wrong_scope",
+      "name": "a department's average named after another",
+      "question": "What is the average salary in Sales?",
+      "answer": {
+        "text": "The average gross salary in Sales is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-4",
+              "row": "r8",
+              "column": "value"
+            },
+            "about": {
+              "subject": "Sales"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (Engineering), not about Sales"
+    },
+    {
+      "error": "correct",
+      "name": "the highest average, named after the department that holds it",
+      "question": "Which department has the highest average salary?",
+      "answer": {
+        "text": "Engineering has the highest average gross salary: {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "max",
+              "by": {
+                "evidence": "ev-4",
+                "column": "value"
+              }
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Engineering has the highest average gross salary: 74,500."
+    },
+    {
+      "error": "wrong_scope",
+      "name": "two departments' averages subtracted, named after one",
+      "question": "What is the average salary in Engineering?",
+      "answer": {
+        "text": "The average gross salary in Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "subtract",
+              "of": [
+                {
+                  "evidence": "ev-4",
+                  "row": "r8",
+                  "column": "value"
+                },
+                {
+                  "evidence": "ev-4",
+                  "row": "r9",
+                  "column": "value"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is the avg of a group (Sales), not about Engineering"
     }
   ]
 }

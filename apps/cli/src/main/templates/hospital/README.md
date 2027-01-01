@@ -72,8 +72,10 @@ they live in the pod's memory and are gone at a restart.
 
 Every entity joins its patient: `patient` (the name, filtered with `ilike`), `patient_id`,
 `national_id` and `age_group` (0-17, 18-39, 40-59, 60-79, 80+, from the birth date), the care
-team, then its own columns. A read returns at most 20 rows, in id order: the prompt has the model
-filter by date for the latest values.
+team, then its own columns. `age_group` is marked a group (`asGroup()`), so an average by age
+group may be about the group its row names; the prompt here leaves `about` out, so this takes
+effect once a prompt asks for it. A read returns at most 20 rows, in id order: the prompt has the
+model filter by date for the latest values.
 
 ## Verifiers
 

@@ -74,6 +74,9 @@ public record Result(
    *     group's value, about no one subject; null for a read
    * @param facts the readable columns that are a {@link Column#fact}, in column order: a value of
    *     one typed into an answer's text is unsourced; empty for an aggregate
+   * @param groups the readable columns that are a {@link Column#group}, in column order, or an
+   *     aggregate's grouping column when it is one: only a value of one of them can be the group a
+   *     figure is about
    */
   public record Labels(
       String rowKey,
@@ -84,7 +87,8 @@ public record Result(
       Map<String, Integer> decimals,
       List<String> masked,
       String function,
-      List<String> facts) {
+      List<String> facts,
+      List<String> groups) {
 
     public Labels {
       units = units == null ? Map.of() : Map.copyOf(units);
@@ -92,6 +96,7 @@ public record Result(
       decimals = decimals == null ? Map.of() : Map.copyOf(decimals);
       masked = masked == null ? List.of() : List.copyOf(masked);
       facts = facts == null ? List.of() : List.copyOf(facts);
+      groups = groups == null ? List.of() : List.copyOf(groups);
     }
 
     /** Labels without facts: the constructor before facts, so older plugin code compiles. */
@@ -105,6 +110,30 @@ public record Result(
         List<String> masked,
         String function) {
       this(rowKey, subject, period, units, unitColumns, decimals, masked, function, List.of());
+    }
+
+    /** Labels without groups: the constructor before groups, so older plugin code compiles. */
+    public Labels(
+        String rowKey,
+        String subject,
+        String period,
+        Map<String, String> units,
+        Map<String, String> unitColumns,
+        Map<String, Integer> decimals,
+        List<String> masked,
+        String function,
+        List<String> facts) {
+      this(
+          rowKey,
+          subject,
+          period,
+          units,
+          unitColumns,
+          decimals,
+          masked,
+          function,
+          facts,
+          List.of());
     }
   }
 }

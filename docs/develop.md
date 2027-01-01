@@ -80,11 +80,16 @@ A tool plugin implements `ToolPlugin` from the SDK. It declares:
   and its subject when a row is about someone other than its row key names (`withSubject("patient_id")`):
   a minimum group counts distinct subjects, and only an entity whose subject is named like the identity
   attribute has rows marked `self`;
-- each entity's labels, which AIsolate shows every figure an answer cites with and checks the model's claims
-  against: the column naming whom a row is about for a reader (`withSubjectName("full_name")`), its period
-  (`withPeriod("year")`) and each amount's unit, fixed (`Column.withUnit("EUR")`, `"days"`, `"%"`) or from a
-  column of the row (`withUnitFrom("currency")`); and its fact columns, text columns whose values the model must
-  cite, not type (`Column.asFact()`, Python `fact=True`: a drug, a dose, a diagnosis)
+- each entity's labels, which AIsolate shows every figure an answer cites with and checks the model's claims against:
+  the column naming whom a row is about for a reader (`withSubjectName("full_name")`), its period
+  (`withPeriod("year")`) and each amount's unit, fixed (`Column.withUnit("EUR")`, `"days"`, `"%"`) or from a column of
+  the row (`withUnitFrom("currency")`); its fact columns, text columns whose values the model must cite, not type
+  (`Column.asFact()`, Python `fact=True`: a drug, a dose, a diagnosis); and its group columns, text columns whose
+  value names a group a row belongs to (`Column.asGroup()`, Python `group=True`: a department, an industry): a total
+  is named after nothing else, so an entity that marks none has no group and a total named after one is a mismatch. An
+  aggregate's aside, names are judged only where the result carries the name of whom its rows are about
+  (`withSubjectName`, a column the person may read). Never a person's column, such as a manager's. A project built
+  with an SDK before 0.1.75 marks none: take this release's SDK into `libs/`, mark the column and deploy again
   ([Verification](verification.md#the-labels));
 - `dataSource()`: the id of the data source the entities live in, one the airlock resolves;
 - the identity join: the token's e-mail to the organisation's business key, on that data source;
@@ -141,16 +146,16 @@ with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded an
 `{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
 its result,
 `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
-`{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
-column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
-result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a verifier as the connector
-wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number. `obligations_hash` is the
-result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the
-row filter with its bound values, the hidden and masked columns and the minimum group size the governed query applied,
-which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds
-itself carries none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default),
-unless the tool copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no
-document parser and no injection filter: the handler's predicates are the developer's invariant
+`{row_key, subject, period, units, unit_columns, decimals, masked, function, facts, groups}` (`facts` and `groups` only
+when a readable column is one), the values as the database gave them (exact numbers, text, booleans, null,
+`YYYY-MM-DD` dates); an empty result has `entity` `""`, `row_count` 0 and `labels` null; a connector's passages reach a
+verifier as the connector wrote them, `{entity, row_count, passages, truncated, data_source}`, `row_count` their number.
+`obligations_hash` is the result's fingerprint (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256
+of the rule version, the row filter with its bound values, the hidden and masked columns and the minimum group size the
+governed query applied, which the airlock writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A
+result a tool builds itself carries none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is
+Python's default), unless the tool copies one from a governed query's result, as it can its `rules`. The platform ships
+no retriever, no document parser and no injection filter: the handler's predicates are the developer's invariant
 ([Context preparators](security.md#context-preparators)).
 
 ### Conversations

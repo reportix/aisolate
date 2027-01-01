@@ -151,6 +151,18 @@ def test_given_tool_result_labels_when_read_then_facts_or_empty(labels, facts):
     assert read.facts == facts
 
 
+@pytest.mark.parametrize(
+    ("labels", "groups"),
+    [({"groups": ["department"]}, ["department"]), ({"groups": None}, []), ({}, []), (None, [])],
+)
+def test_given_tool_result_labels_when_read_then_groups_or_empty(labels, groups):
+    # Arrange / Act: an older tool server writes no groups
+    read = Labels.of(labels)
+
+    # Assert
+    assert read.groups == groups
+
+
 def test_given_dose_typed_when_grounded_then_one_unsourced_figure_naming_the_row_that_holds_it():
     # Arrange
     answer = _typed("Julian takes 5 mg.")
