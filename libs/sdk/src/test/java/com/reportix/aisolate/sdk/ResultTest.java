@@ -60,4 +60,37 @@ class ResultTest {
                 null,
                 List.of()));
   }
+
+  @Test
+  void givenTheLabelsConstructorsBeforeGroups_whenLabelsAreBuilt_thenTheyListNoGroups() {
+    // Arrange: the eight and nine arguments a plugin compiled against an earlier SDK passes
+
+    // Act
+    Result.Labels eight =
+        new Result.Labels("id", "name", null, Map.of(), Map.of(), Map.of(), List.of(), null);
+    Result.Labels nine =
+        new Result.Labels(
+            "id", "name", null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of("drug"));
+
+    // Assert
+    assertThat(eight)
+        .isEqualTo(
+            new Result.Labels(
+                "id", "name", null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of(),
+                List.of()));
+    assertThat(nine)
+        .isEqualTo(
+            new Result.Labels(
+                "id",
+                "name",
+                null,
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                List.of(),
+                null,
+                List.of("drug"),
+                null));
+    assertThat(nine.groups()).isEmpty();
+  }
 }

@@ -43,6 +43,29 @@ def test_given_text_column_when_with_fact_then_a_fact_and_nothing_else_changed()
     assert fact == Column("drug", "m.drug", TEXT, fact=True)
 
 
+def test_given_number_column_when_marked_a_group_then_value_error() -> None:
+    # Arrange / Act / Assert: a figure's subject is a name, and no number is one
+    with pytest.raises(ValueError, match="column year is a number: only a text column can be a group"):
+        Column("year", "b.year", NUMBER, group=True)
+    with pytest.raises(ValueError, match="column year is a number: only a text column can be a group"):
+        Column("year", "b.year", NUMBER).with_group()
+
+
+def test_given_text_column_when_with_group_then_a_group_and_nothing_else_changed() -> None:
+    # Arrange
+    column = Column("department", "e.department", TEXT)
+
+    # Act
+    group = column.with_group()
+
+    # Assert
+    assert (column.group, group.group) == (False, True)
+    assert group == Column("department", "e.department", TEXT, group=True)
+    marked = [group.with_unit("mg"), group.with_unit_from("unit"), group.with_decimals(1), group.with_fact()]
+    assert all(c.group for c in marked)
+    assert column.with_fact().with_group() == Column("department", "e.department", TEXT, None, None, None, True, True)
+
+
 def test_given_unit_column_when_with_unit_then_unit_column_cleared() -> None:
     # Arrange
     column = Column("salary", "c.salary", NUMBER).with_unit_from("currency")
@@ -147,11 +170,12 @@ def test_given_a_result_built_without_the_fingerprint_when_read_then_it_carries_
 
 def test_given_lists_when_result_and_labels_made_then_held_as_tuples() -> None:
     # Arrange / Act
-    result = Result("e", 1, ["a"], [{"a": 1}], "v", ["r"], "h", Labels(masked=["iban"], facts=["drug"]))
+    result = Result("e", 1, ["a"], [{"a": 1}], "v", ["r"], "h", Labels(masked=["iban"], facts=["drug"], groups=["department"]))
 
     # Assert
     assert (result.columns, result.rules, result.labels.masked) == (("a",), ("r",), ("iban",))
     assert (result.labels.facts, Labels().facts) == (("drug",), ())
+    assert (result.labels.groups, Labels().groups) == (("department",), ())
 
 
 class _Base(ToolPlugin):
