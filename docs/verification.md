@@ -367,7 +367,8 @@ injected error or none, with the status every figure must get. `GoldenSetTest` r
 `company-planning.json` and `group-subject.json` are the sets for a figure named after a group: a column the entity
 declares, one per tool result, a department of one, a vacant post, an aggregate by department; refused, a manager's
 name with the manager's own row in the result or not, a position, and a group's name over an entity that labels a
-subject and declares no group; not judged, the rows of a result that labels no subject, declared group or not.
+subject and declares no group; not judged, the rows of a result that labels no subject, an aggregate's aside, declared
+group or not.
 
 `connector-passages.json` is the set for a connector's passages (13 cases): a quote that holds, with other spaces, not
 in its passage, across two or past the last, a figure, a table and a computation refused, digits typed from a
